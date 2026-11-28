@@ -1040,7 +1040,10 @@ module GoodJob
       return true if GoodJob.preserve_job_records == true
       return true if result.unhandled_error && GoodJob.preserve_job_records == :on_unhandled_error
       return true if GoodJob.preserve_job_records.respond_to?(:call) && begin
-        GoodJob.preserve_job_records.call(result.active_job, result.handled_error || result.unhandled_error, result.error_event)
+        CurrentThread.within do |current_thread|
+          current_thread.reset(job: self, active_job: result.active_job)
+          GoodJob.preserve_job_records.call(result.active_job, result.handled_error || result.unhandled_error, result.error_event)
+        end
       rescue StandardError => e
         GoodJob._on_thread_error(e)
         true

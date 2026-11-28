@@ -36,6 +36,19 @@ RSpec.describe 'Batches' do
       expect(good_job.batch_id).to eq batch.id
     end
 
+    it 'can preserve only jobs that belong to a batch' do
+      TestJob.include GoodJob::ActiveJobExtensions::Batches
+      GoodJob.preserve_job_records = ->(job, _error, _event) { job.batch.present? }
+      standalone = TestJob.perform_later
+      batch = GoodJob::Batch.enqueue { TestJob.perform_later }
+
+      GoodJob.perform_inline
+
+      expect(batch.reload).to be_finished
+      expect(GoodJob::Job.where(batch_id: batch.id).finished.count).to eq 1
+      expect(GoodJob::Job.exists?(standalone.job_id)).to be false
+    end
+
     it 'supports perform_all_later', skip: !ActiveJob.respond_to?(:perform_all_later) do
       batch = GoodJob::Batch.enqueue do
         ActiveJob.perform_all_later([TestJob.new, TestJob.new])
