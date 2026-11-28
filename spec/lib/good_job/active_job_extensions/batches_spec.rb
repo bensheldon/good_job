@@ -32,6 +32,24 @@ RSpec.describe GoodJob::ActiveJobExtensions::Batches do
       expect(RESULTS).to eq %w[Apple Apple]
     end
 
+    it "still returns the batch after the job has finished performing" do
+      stub_const("TestJob", Class.new(ActiveJob::Base) do
+        include GoodJob::ActiveJobExtensions::Batches
+
+        def perform
+          batch
+          RESULTS << self
+        end
+      end)
+
+      batch = Rails.application.executor.wrap do
+        GoodJob::Batch.enqueue { TestJob.perform_later }
+      end
+
+      expect(GoodJob::CurrentThread.job).to be_nil
+      expect(RESULTS.first.batch).to have_attributes(id: batch.id)
+    end
+
     it "does not leak batch into perform_now" do
       stub_const("WrapperJob", Class.new(ActiveJob::Base) do
         include GoodJob::ActiveJobExtensions::Batches
