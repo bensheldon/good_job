@@ -782,7 +782,7 @@ module GoodJob
 
         job_performed_at = Time.current
         monotonic_start = ::Process.clock_gettime(::Process::CLOCK_MONOTONIC)
-        GoodJob::CurrentThread.within do |current_thread|
+        execution, result, preserve = GoodJob::CurrentThread.within do |current_thread|
           current_thread.reset
           current_thread.job = self
 
@@ -907,20 +907,28 @@ module GoodJob
             job_attributes[:finished_at] = nil
           end
 
+          # Decide retention while this job is still the current job, so that
+          # `job.batch` resolves in a `preserve_job_records` callback.
+          # Decide before assigning the completion attributes, so that a callback
+          # that adds the job to a batch cannot persist its completion early.
+          preserve = reenqueued || cron_key.present? || preserve_job_record?(result)
           assign_attributes(job_attributes)
-          if finished_at.blank? || cron_key.present? || preserve_job_record?(result)
-            transaction do
-              execution.save!
-              save!
-            end
-          else
-            destroy!
-          end
 
-          release_concurrency_claims
-
-          result
+          [execution, result, preserve]
         end
+
+        if preserve
+          transaction do
+            execution.save!
+            save!
+          end
+        else
+          destroy!
+        end
+
+        release_concurrency_claims
+
+        result
       end
     end
 

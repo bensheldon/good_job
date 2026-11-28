@@ -50,6 +50,30 @@ RSpec.describe GoodJob::ActiveJobExtensions::Batches do
       expect(RESULTS.first.batch).to have_attributes(id: batch.id)
     end
 
+    it "follows the job when it adds itself to another batch" do
+      stub_const("TestJob", Class.new(ActiveJob::Base) do
+        include GoodJob::ActiveJobExtensions::Batches
+
+        def perform(other_batch)
+          RESULTS << batch.id
+          other_batch.add(self)
+          RESULTS << batch.id
+        end
+      end)
+      allow(GoodJob).to receive(:preserve_job_records).and_return(lambda do |job, _error, _error_event|
+        RESULTS << job.batch.id
+        true
+      end)
+
+      other_batch = GoodJob::Batch.new
+      other_batch.save
+      batch = Rails.application.executor.wrap do
+        GoodJob::Batch.enqueue { TestJob.perform_later(other_batch) }
+      end
+
+      expect(RESULTS).to eq [batch.id, other_batch.id, other_batch.id]
+    end
+
     it "does not leak batch into perform_now" do
       stub_const("WrapperJob", Class.new(ActiveJob::Base) do
         include GoodJob::ActiveJobExtensions::Batches

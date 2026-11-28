@@ -1078,6 +1078,25 @@ RSpec.describe GoodJob::Job do
         expect { good_job.reload }.to raise_error ActiveRecord::RecordNotFound
       end
 
+      it 'does not pass an earlier interruption on to a job that the preserve_job_records callback performs' do
+        good_job.update!(performed_at: 1.minute.ago) # the job was interrupted earlier
+        stub_const 'AnotherTestJob', (Class.new(ActiveJob::Base) do
+          include GoodJob::ActiveJobExtensions::InterruptErrors
+
+          def perform
+            RUN_JOBS << :another_test_job
+          end
+        end)
+        allow(GoodJob).to receive(:preserve_job_records).and_return(lambda do |_active_job, _error, _error_event|
+          AnotherTestJob.perform_now
+          true
+        end)
+
+        good_job.perform(lock_id: process_id)
+
+        expect(RUN_JOBS).to include(:another_test_job)
+      end
+
       it 'destroys the job when preserving record only on error' do
         allow(GoodJob).to receive(:preserve_job_records).and_return(:on_unhandled_error)
         good_job.perform(lock_id: process_id)

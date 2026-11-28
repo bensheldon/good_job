@@ -13,10 +13,14 @@ module GoodJob
       end
 
       def batch
-        @_batch ||= begin
-          current_job = CurrentThread.job
-          current_job.batch&.to_batch if current_job && current_job.active_job_id == job_id
-        end
+        current_job = CurrentThread.job
+
+        # While this job is executing, follow its record because the job can move
+        # itself into another batch. Afterwards, keep returning the last batch it read.
+        executing = current_job && current_job.active_job_id == job_id
+        @_batch = current_job.batch&.to_batch if executing && @_batch&.id != current_job.batch_id
+
+        @_batch
       end
       alias batch? batch
     end
