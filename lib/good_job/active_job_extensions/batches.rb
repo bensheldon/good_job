@@ -17,8 +17,10 @@ module GoodJob
 
         # While this job is executing, follow its record because the job can move
         # itself into another batch. Afterwards, keep returning the last batch it read.
+        # Reload the association, because Rails 6.1 keeps returning the previous batch
+        # after the record's `batch_id` changes.
         executing = current_job && current_job.active_job_id == job_id
-        @_batch = current_job.batch&.to_batch if executing && @_batch&.id != current_job.batch_id
+        @_batch = current_job.reload_batch&.to_batch if executing && @_batch&.id != current_job.batch_id
 
         @_batch
       end
