@@ -14,6 +14,20 @@ RSpec.describe GoodJob::Process do
       it 'returns inactive processes' do
         expect(described_class.inactive.count).to eq 0
       end
+
+      it 'does not include an advisory process that lost its lock but is still heartbeating' do
+        # e.g. after a database restart, which drops the advisory locks of live processes too
+        process = described_class.create!(id: SecureRandom.uuid, lock_type: :advisory, state: {})
+
+        expect(described_class.inactive).not_to include(process)
+      end
+
+      it 'includes an advisory process without a lock once its heartbeat is older than the grace interval' do
+        process = described_class.create!(id: SecureRandom.uuid, lock_type: :advisory, state: {},
+                                          updated_at: (described_class::UNLOCKED_GRACE_INTERVAL + 1.second).ago)
+
+        expect(described_class.inactive).to include(process)
+      end
     end
   end
 

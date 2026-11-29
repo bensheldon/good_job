@@ -12,6 +12,10 @@ module GoodJob # :nodoc:
     STALE_INTERVAL = 30.seconds
     # Interval until the process record is treated as expired
     EXPIRED_INTERVAL = 5.minutes
+    # How long an advisory-locked process must also go without a heartbeat before cleanup treats it as dead.
+    # A database restart drops every session's advisory locks, including those of live processes; they keep
+    # refreshing updated_at every STALE_INTERVAL, so this keeps cleanup from releasing jobs they are still running.
+    UNLOCKED_GRACE_INTERVAL = STALE_INTERVAL * 2
     PROCESS_MEMORY = case RUBY_PLATFORM
                      when /linux/
                        lambda do |pid|
@@ -66,7 +70,7 @@ module GoodJob # :nodoc:
     # @return [ActiveRecord::Relation]
     scope :inactive, (lambda do
       query = joins_advisory_locks
-      query.where(lock_type: :advisory).advisory_unlocked
+      query.where(lock_type: :advisory).advisory_unlocked.where(arel_table[:updated_at].lt(UNLOCKED_GRACE_INTERVAL.ago))
         .or(query.where(lock_type: nil).where(arel_table[:updated_at].lt(EXPIRED_INTERVAL.ago)))
     end)
 
