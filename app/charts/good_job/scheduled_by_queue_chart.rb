@@ -61,15 +61,12 @@ module GoodJob
         type: "line",
         data: {
           labels: labels,
-          datasets: queues_data.map do |queue, data|
-            label = queue || '(none)'
+          datasets: with_series_colors(queues_data.map do |queue, data|
             {
-              label: label,
+              label: queue || '(none)',
               data: data,
-              backgroundColor: string_to_hsl(label),
-              borderColor: string_to_hsl(label),
             }
-          end,
+          end),
         },
         options: {
           scales: {
