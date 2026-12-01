@@ -2,7 +2,9 @@ version: 2
 multi-ecosystem-groups:
   all:
     schedule:
-      interval: "monthly"
+      interval: "cron"
+      cronjob: "55 8 1 * *"
+      timezone: "America/Los_Angeles"
 updates:
   - package-ecosystem: "bundler"
     directory: "/"
