@@ -3,8 +3,8 @@ multi-ecosystem-groups:
   all:
     schedule:
       interval: "cron"
-      cronjob: "30 10 1 * *"
-      timezone: "Etc/UTC"
+      cronjob: "55 10 1 * *"
+      timezone: "America/Los_Angeles"
 updates:
   - package-ecosystem: "bundler"
     directory: "/"
