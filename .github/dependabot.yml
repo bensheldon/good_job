@@ -1,16 +1,18 @@
 version: 2
+multi-ecosystem-groups:
+  all:
+    schedule:
+      interval: "monthly"
 updates:
   - package-ecosystem: "bundler"
     directory: "/"
-    schedule:
-      interval: "monthly"
     allow:
       - dependency-type: "all"
-    groups:
-      all:
-        patterns:
-          - "*"
-  - package-ecosystem: github-actions
+    patterns:
+      - "*"
+    multi-ecosystem-group: "all"
+  - package-ecosystem: "github-actions"
     directory: "/"
-    schedule:
-      interval: monthly
+    patterns:
+      - "*"
+    multi-ecosystem-group: "all"
