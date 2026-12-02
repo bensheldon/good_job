@@ -326,10 +326,8 @@ nl:
         performance: Prestatie
         processes: Processen
         theme:
-          auto: Auto
-          dark: Donker
-          light: Licht
-          theme: Thema
+          dark: Donkere modus
+          light: Lichte modus
       pending_migrations: GoodJob heeft databasemigraties in behandeling.
       secondary_navbar:
         inspiration: 'Onthoud: jij levert ook goed werk!'

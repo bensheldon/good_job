@@ -352,10 +352,8 @@ ru:
         performance: Производительность
         processes: Процессы
         theme:
-          auto: Авто
-          dark: Темный
-          light: Светлая
-          theme: Тема офрмдления
+          dark: Тёмная тема
+          light: Светлая тема
       pending_migrations: У GoodJob есть ожидающие миграции базы данных.
       secondary_navbar:
         inspiration: Благодаря вам Good Job становится лучше! Спасибо!

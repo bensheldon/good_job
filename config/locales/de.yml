@@ -326,10 +326,8 @@ de:
         performance: Leistung
         processes: Prozesse
         theme:
-          auto: Auto
-          dark: Dunkel
-          light: Hell
-          theme: Theme
+          dark: Dunkelmodus
+          light: Hellmodus
       pending_migrations: GoodJob hat ausstehende Datenbankmigrationen.
       secondary_navbar:
         inspiration: Denk daran, auch du machst einen guten Job!
