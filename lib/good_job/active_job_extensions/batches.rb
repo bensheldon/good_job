@@ -13,7 +13,11 @@ module GoodJob
       end
 
       def batch
-        @_batch ||= CurrentThread.job&.batch&.to_batch if CurrentThread.job.present? && CurrentThread.job.active_job_id == job_id
+        current_job = CurrentThread.job
+        return @_batch unless current_job && current_job.active_job_id == job_id
+
+        @_batch = nil if @_batch&.id != current_job.batch_id
+        @_batch ||= current_job.reload_batch&.to_batch
       end
       alias batch? batch
     end

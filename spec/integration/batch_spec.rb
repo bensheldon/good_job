@@ -36,6 +36,36 @@ RSpec.describe 'Batches' do
       expect(good_job.batch_id).to eq batch.id
     end
 
+    it 'can preserve only jobs that belong to a batch' do
+      TestJob.include GoodJob::ActiveJobExtensions::Batches
+      GoodJob.preserve_job_records = ->(job, _error, _event) { job.batch.present? }
+      standalone = TestJob.perform_later
+      batch = GoodJob::Batch.enqueue { TestJob.perform_later }
+
+      GoodJob.perform_inline
+
+      expect(batch.reload).to be_finished
+      expect(GoodJob::Job.where(batch_id: batch.id).finished.count).to eq 1
+      expect(GoodJob::Job.exists?(standalone.job_id)).to be false
+    end
+
+    it 'does not finish the job early when the retention callback adds it to a batch' do
+      review_batch = GoodJob::Batch.new
+      review_batch.save
+      finished_at_in_callback = :not_called
+      GoodJob.preserve_job_records = lambda do |job, _error, _event|
+        review_batch.add(job)
+        finished_at_in_callback = GoodJob::Job.where(id: job.provider_job_id).pick(:finished_at)
+        true
+      end
+      active_job = TestJob.perform_later
+
+      GoodJob.perform_inline
+
+      expect(finished_at_in_callback).to be_nil
+      expect(GoodJob::Job.find(active_job.job_id)).to have_attributes(batch_id: review_batch.id, finished_at: be_present)
+    end
+
     it 'supports perform_all_later', skip: !ActiveJob.respond_to?(:perform_all_later) do
       batch = GoodJob::Batch.enqueue do
         ActiveJob.perform_all_later([TestJob.new, TestJob.new])

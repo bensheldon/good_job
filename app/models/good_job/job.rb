@@ -782,7 +782,7 @@ module GoodJob
 
         job_performed_at = Time.current
         monotonic_start = ::Process.clock_gettime(::Process::CLOCK_MONOTONIC)
-        execution, result = GoodJob::CurrentThread.within do |current_thread|
+        execution, result, preserve = GoodJob::CurrentThread.within do |current_thread|
           current_thread.reset
           current_thread.job = self
 
@@ -804,7 +804,7 @@ module GoodJob
             executions.where(finished_at: nil).where.not(performed_at: nil).update_all(interrupted_execution_attrs) # rubocop:disable Rails/SkipsModelValidations
           end
 
-          new_execution = transaction do
+          execution = transaction do
             execution_attrs = {
               job_class: job_class,
               queue_name: queue_name,
@@ -828,7 +828,7 @@ module GoodJob
             created_execution
           end
 
-          execution_result = ActiveSupport::Notifications.instrument("perform_job.good_job", { job: self, execution: new_execution, process_id: current_thread.process_id, thread_name: current_thread.thread_name }) do |instrument_payload|
+          result = ActiveSupport::Notifications.instrument("perform_job.good_job", { job: self, execution: execution, process_id: current_thread.process_id, thread_name: current_thread.thread_name }) do |instrument_payload|
             value = ActiveJob::Base.execute(active_job_data)
             active_job = current_thread.active_job
 
@@ -875,43 +875,49 @@ module GoodJob
             ExecutionResult.new(value: nil, active_job: active_job, unhandled_error: e, error_event: error_event)
           end
 
-          [new_execution, execution_result]
+          job_attributes = { locked_by_id: nil, locked_at: nil }
+          job_attributes[:lock_type] = nil if self.class.lock_type_column_exists?
+
+          job_error = result.handled_error || result.unhandled_error
+          if job_error
+            error_string = self.class.format_error(job_error)
+
+            job_attributes[:error] = error_string
+            job_attributes[:error_event] = result.error_event
+
+            execution.error = error_string
+            execution.error_event = result.error_event
+            execution.error_backtrace = job_error.backtrace
+          else
+            job_attributes[:error] = nil
+            job_attributes[:error_event] = nil
+          end
+
+          job_finished_at = Time.current
+          monotonic_duration = (::Process.clock_gettime(::Process::CLOCK_MONOTONIC) - monotonic_start).seconds
+          job_attributes[:finished_at] = job_finished_at
+
+          execution.finished_at = job_finished_at
+          execution.duration = monotonic_duration
+
+          retry_unhandled_error = result.unhandled_error && GoodJob.retry_on_unhandled_error
+          reenqueued = result.retried? || retry_unhandled_error
+          if reenqueued
+            job_attributes[:performed_at] = nil
+            job_attributes[:finished_at] = nil
+          end
+
+          # Decide retention while this job is still the current job, so that
+          # `job.batch` resolves in a `preserve_job_records` callback.
+          # Decide before assigning the completion attributes, so that a callback
+          # that adds the job to a batch cannot persist its completion early.
+          preserve = reenqueued || cron_key.present? || preserve_job_record?(result)
+          assign_attributes(job_attributes)
+
+          [execution, result, preserve]
         end
 
-        job_attributes = { locked_by_id: nil, locked_at: nil }
-        job_attributes[:lock_type] = nil if self.class.lock_type_column_exists?
-
-        job_error = result.handled_error || result.unhandled_error
-        if job_error
-          error_string = self.class.format_error(job_error)
-
-          job_attributes[:error] = error_string
-          job_attributes[:error_event] = result.error_event
-
-          execution.error = error_string
-          execution.error_event = result.error_event
-          execution.error_backtrace = job_error.backtrace
-        else
-          job_attributes[:error] = nil
-          job_attributes[:error_event] = nil
-        end
-
-        job_finished_at = Time.current
-        monotonic_duration = (::Process.clock_gettime(::Process::CLOCK_MONOTONIC) - monotonic_start).seconds
-        job_attributes[:finished_at] = job_finished_at
-
-        execution.finished_at = job_finished_at
-        execution.duration = monotonic_duration
-
-        retry_unhandled_error = result.unhandled_error && GoodJob.retry_on_unhandled_error
-        reenqueued = result.retried? || retry_unhandled_error
-        if reenqueued
-          job_attributes[:performed_at] = nil
-          job_attributes[:finished_at] = nil
-        end
-
-        assign_attributes(job_attributes)
-        if finished_at.blank? || cron_key.present? || preserve_job_record?(result)
+        if preserve
           transaction do
             execution.save!
             save!

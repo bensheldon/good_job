@@ -70,6 +70,25 @@ RSpec.describe GoodJob::ActiveJobExtensions::InterruptErrors do
     end
   end
 
+  context 'when an interrupted job without the extension performs another job that has it' do
+    before do
+      stub_const 'AnotherTestJob', (Class.new(ActiveJob::Base) do
+        def perform
+          TestJob.perform_now
+        end
+      end)
+
+      active_job = AnotherTestJob.perform_later
+      good_job = GoodJob::Job.find_by(active_job_id: active_job.job_id)
+      good_job.update!(performed_at: Time.current, finished_at: nil)
+    end
+
+    it 'does not raise, because the other job was not interrupted' do
+      expect { GoodJob.perform_inline }.not_to raise_error
+      expect(GoodJob::Job.last).to have_attributes(error: nil, finished_at: be_present)
+    end
+  end
+
   context 'when dequeued job does not have performed at' do
     before do
       TestJob.perform_later
