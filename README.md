@@ -1316,7 +1316,7 @@ By default, GoodJob creates a single thread execution pool that will execute job
     bundle exec good_job --queues="+transactional_messages,batch_processing"
     ```
 
-    Note: queue-ordering with `+` can have significant performance problems (see #1094 and the discussion in #1091), so it is usable but not particularly recommended. Prefer separate pools/processes per queue when possible.
+    Note: queue-ordering with `+` can have performance problems due to index ordering (see #1094 and #1091).
 
     Configuration can be injected by environment variables too:
 
