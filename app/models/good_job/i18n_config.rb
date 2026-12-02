@@ -27,8 +27,10 @@ module GoodJob
     # application's I18n config. Ignore writes made while the Dashboard is rendering
     # (e.g. a gem lazily running `I18n.available_locales |= [...]`) so they don't
     # replace the application's settings with the Dashboard's.
-    def available_locales=(_locales); end
+    def available_locales=(_locales)
+    end
 
-    def default_locale=(_locale); end
+    def default_locale=(_locale)
+    end
   end
 end
