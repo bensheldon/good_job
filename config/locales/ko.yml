@@ -326,10 +326,8 @@ ko:
         performance: 성능
         processes: 프로세스
         theme:
-          auto: 자동
-          dark: 어두운
-          light: 밝은
-          theme: 테마
+          dark: 다크 모드
+          light: 라이트 모드
       pending_migrations: GoodJob에 보류 중인 데이터베이스 마이그레이션 작업이 있습니다.
       secondary_navbar:
         inspiration: 기억하세요, 당신도 좋은 일을 하고 있습니다!

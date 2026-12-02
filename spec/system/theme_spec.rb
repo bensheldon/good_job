@@ -3,17 +3,24 @@
 require 'rails_helper'
 
 describe 'Light and Dark Themes', :js do
-  specify do
+  let(:toggle) { 'button[data-theme-target="button"]' }
+
+  it 'overrides the system theme and returns to following it' do
     visit good_job.jobs_path
     expect(page).to have_css('html[data-bs-theme="light"]')
-    expect(page).to have_css('button[data-theme-value-param="auto"].active', visible: :all)
+    expect(page).to have_button('Dark mode')
 
-    find('button[data-theme-target="dropdown"]').click
-    click_button 'Dark'
+    find(toggle).click
     expect(page).to have_css('html[data-bs-theme="dark"]')
+    expect(page).to have_button('Light mode')
+    expect(page.evaluate_script("localStorage.getItem('good_job-theme')")).to eq 'dark'
 
     visit good_job.jobs_path
     expect(page).to have_css('html[data-bs-theme="dark"]')
+
+    find(toggle).click
+    expect(page).to have_css('html[data-bs-theme="light"]')
+    expect(page.evaluate_script("localStorage.getItem('good_job-theme')")).to be_nil
   end
 
   it 'follows a theme chosen in another tab' do
@@ -25,13 +32,13 @@ describe 'Light and Dark Themes', :js do
       window.dispatchEvent(new StorageEvent('storage', { key: 'good_job-theme' }));
     JS
     expect(page).to have_css('html[data-bs-theme="dark"]')
-    expect(page).to have_css('button[data-theme-value-param="dark"].active', visible: :all)
+    expect(page).to have_button('Light mode')
 
     page.execute_script(<<~JS)
       localStorage.clear();
       window.dispatchEvent(new StorageEvent('storage', { key: null }));
     JS
     expect(page).to have_css('html[data-bs-theme="light"]')
-    expect(page).to have_css('button[data-theme-value-param="auto"].active', visible: :all)
+    expect(page).to have_button('Dark mode')
   end
 end

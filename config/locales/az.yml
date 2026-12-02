@@ -326,10 +326,8 @@ az:
         performance: Məhsuldarlıq
         processes: Proseslər
         theme:
-          auto: Avtomatik
-          dark: Tünd
-          light: Açıq
-          theme: Mövzu
+          dark: Tünd rejim
+          light: Açıq rejim
       pending_migrations: GoodJob üçün icra edilməmiş verilənlər bazası miqrasiyaları var.
       secondary_navbar:
         inspiration: Unutmayın, siz də yaxşı iş görürsünüz!

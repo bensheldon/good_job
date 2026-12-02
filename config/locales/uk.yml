@@ -352,10 +352,8 @@ uk:
         performance: Продуктивність
         processes: Процеси
         theme:
-          auto: Авто
-          dark: Темний
-          light: світло
-          theme: Тема
+          dark: Темна тема
+          light: Світла тема
       pending_migrations: GoodJob має невиконані міграції бази даних.
       secondary_navbar:
         inspiration: Пам'ятайте, ви теж робите хорошу роботу!
