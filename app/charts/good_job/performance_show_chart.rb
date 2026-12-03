@@ -55,12 +55,7 @@ module GoodJob
         type: "bar",
         data: {
           labels: labels,
-          datasets: [{
-            label: @job_class,
-            data: bucket_data,
-            backgroundColor: string_to_hsl(@job_class),
-            borderColor: string_to_hsl(@job_class),
-          }],
+          datasets: with_series_colors([{ label: @job_class, data: bucket_data }]),
         },
         options: {
           plugins: {
