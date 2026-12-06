@@ -13,6 +13,11 @@ module GoodJob
       10**8 # About 3 years
     ].freeze
 
+    # Create a new chart for a job class.
+    # @param job_class The job class name.
+    # @param range The time range to chart.
+    # @param metric The latency metric to chart.
+    #: (String job_class, ?GoodJob::PerformanceRange range, ?GoodJob::LatencyMetric::Base metric) -> void
     def initialize(job_class, range = GoodJob::PerformanceRange.new, metric = GoodJob::LatencyMetric.default)
       super()
       @job_class = job_class
@@ -20,6 +25,8 @@ module GoodJob
       @metric = metric
     end
 
+    # Chart.js configuration for a histogram of job latencies.
+    #: -> Hash[Symbol, untyped]
     def data
       table_name = GoodJob::Execution.table_name
 

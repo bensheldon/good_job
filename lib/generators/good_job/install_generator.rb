@@ -18,12 +18,15 @@ module GoodJob
     class_option :database, type: :string, aliases: %i(--db), desc: "The database for your migration. By default, the current environment's primary database is used."
 
     # Generates monolithic migration file that contains all database changes.
+    #: -> void
     def create_migration_file
       migration_template 'migrations/create_good_jobs.rb.erb', File.join(db_migrate_path, "create_good_jobs.rb")
     end
 
     private
 
+    # The migration version for the current Rails version, e.g. +[7.1]+.
+    #: -> String
     def migration_version
       "[#{ActiveRecord::VERSION::STRING.to_f}]"
     end

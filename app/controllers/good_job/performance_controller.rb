@@ -5,6 +5,8 @@ module GoodJob
   class PerformanceController < ApplicationController
     before_action :set_performance_range
 
+    # Lists performance aggregates by job class and by queue.
+    #: () -> void
     def index
       executions = @performance_range.apply(GoodJob::Execution)
       aggregates = GoodJob::LatencyMetric.table_aggregates_sql
@@ -15,9 +17,11 @@ module GoodJob
       @chart_data = GoodJob::PerformanceIndexChart.new(@performance_range, @chart_metric).data
     end
 
+    # Shows the latency charts for a single job class.
+    #: () -> void
     def show
       representative_job = GoodJob::Job.find_by!(job_class: request.path_parameters.fetch(:id))
-      @job_class = representative_job.job_class
+      @job_class = representative_job.job_class.to_s
       @charts = GoodJob::LatencyMetric.options.to_h do |metric|
         [metric.key, GoodJob::PerformanceShowChart.new(@job_class, @performance_range, metric).data]
       end
@@ -25,6 +29,9 @@ module GoodJob
 
     private
 
+    # Sets the performance range and chart metric from the request.
+    # Redirects to the canonical URL when the query parameters are not canonical.
+    #: () -> void
     def set_performance_range
       locale = request.query_parameters["locale"]
       @performance_range_context = locale.is_a?(String) ? { "locale" => locale } : {}

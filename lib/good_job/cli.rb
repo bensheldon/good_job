@@ -35,12 +35,15 @@ module GoodJob
       attr_accessor :log_to_stdout
 
       # Whether the CLI's default logger logs to STDOUT.
-      # @return [Boolean, nil]
+      # @return Whether to log to STDOUT.
+      #: -> bool?
       def log_to_stdout?
         GoodJob::CLI.log_to_stdout.nil? ? GoodJob::CLI.within_exe? : GoodJob::CLI.log_to_stdout
       end
 
+      # Tell Thor to exit with a failure status when a command fails.
       # @!visibility private
+      #: -> bool
       def exit_on_failure?
         true
       end
@@ -116,6 +119,7 @@ module GoodJob
                   banner: 'COUNT',
                   desc: "The number of queued jobs to select when polling for a job to run. (env var: GOOD_JOB_QUEUE_SELECT_LIMIT, default: 1000)"
 
+    #: -> void
     def start
       set_up_application!
       GoodJob.configuration.options.merge!(options.symbolize_keys)
@@ -155,8 +159,9 @@ module GoodJob
       capsule.start
       systemd.start
 
-      if configuration.probe_port
-        probe_server = GoodJob::ProbeServer.new(app: configuration.probe_app, port: configuration.probe_port, handler: configuration.probe_handler)
+      probe_port = configuration.probe_port
+      if probe_port
+        probe_server = GoodJob::ProbeServer.new(app: configuration.probe_app, port: probe_port, handler: configuration.probe_handler)
         probe_server.start
       end
 
@@ -198,6 +203,7 @@ module GoodJob
                   banner: 'SECONDS',
                   desc: "Destroy discarded records finished more than this many seconds ago (env var: GOOD_JOB_CLEANUP_DISCARDED_JOBS_BEFORE_SECONDS_AGO, default: same as --before-seconds-ago)"
 
+    #: -> void
     def cleanup_preserved_jobs
       set_up_application!
       GoodJob.configuration.options.merge!(options.symbolize_keys)
@@ -211,6 +217,7 @@ module GoodJob
       #
       # GoodJob components that need access to constants, classes, etc. from
       # Rails or from the application can be set up here.
+      #: -> void
       def set_up_application!
         require RAILS_ENVIRONMENT_RB
         return unless GoodJob::CLI.log_to_stdout?

@@ -36,12 +36,16 @@ module GoodJob
     scope :granted, -> { where(state: GRANTED) }
     scope :waiting, -> { where(state: WAITING) }
 
-    # @return [Symbol] +:waiting+, +:granted+, or +:promoted+
+    # The display name of the claim's state.
+    # @return +:waiting+, +:granted+, or +:promoted+
+    #: -> Symbol
     def state_name
       STATE_NAMES.fetch(state)
     end
 
-    # @return [String, nil] the label, if the claim is on a concurrency label
+    # The label of the claim.
+    # @return the label, if the claim is on a concurrency label
+    #: -> String?
     def label
       key.delete_prefix(LABEL_KEY_PREFIX) if key.start_with?(LABEL_KEY_PREFIX)
     end
@@ -53,8 +57,13 @@ module GoodJob
       # that do not write claims (e.g. during a rolling deploy) are included. Running jobs that are
       # waiting on the key (rejected, but still finishing their execution) are excluded.
       # Must be called while holding the key's advisory lock, and committed before releasing it.
-      # @param scope [ActiveRecord::Relation<GoodJob::Job>] the jobs counted against the limit
-      # @return [Boolean] whether the claim was granted
+      # @param key The concurrency key to claim.
+      # @param limit Maximum number of running jobs.
+      # @param scope the jobs counted against the limit
+      # @param job_id The ActiveJob job ID.
+      # @param locked_by_id ID of the process that performs the job.
+      # @return whether the claim was granted
+      #: (key: String, limit: Integer | Float, scope: GoodJob::Job::PrivateRelation, job_id: String, locked_by_id: String?) -> bool
       def claim(key:, limit:, scope:, job_id:, locked_by_id:)
         held_count = scope.running
                           .where.not(id: job_id)
@@ -72,8 +81,8 @@ module GoodJob
       end
 
       # Releases the job's granted claims and promotes a waiting job for each released key.
-      # @param job_id [String] the ActiveJob job ID
-      # @return [void]
+      # @param job_id the ActiveJob job ID
+      #: (String job_id) -> void
       def release_job(job_id)
         keys = granted.where(job_id: job_id).pluck(:key)
         return if keys.empty?
@@ -83,7 +92,8 @@ module GoodJob
       end
 
       # Releases claims held by a process that is no longer running.
-      # @return [void]
+      # @param locked_by_id ID of the process.
+      #: (String locked_by_id) -> void
       def release_process(locked_by_id)
         keys = granted.where(locked_by_id: locked_by_id).pluck(:key)
         return if keys.empty?
@@ -95,8 +105,8 @@ module GoodJob
       # Called after a job's execution has finished and been saved.
       # Releases its granted claims, removes the claims of a finished job, and runs a
       # rescheduled job immediately if it was promoted while finishing its rejected execution.
-      # @param job [GoodJob::Job]
-      # @return [void]
+      # @param job The finished job.
+      #: (GoodJob::Job job) -> void
       def job_finished(job)
         release_job(job.id)
 
@@ -118,13 +128,15 @@ module GoodJob
       end
 
       # Deletes claims whose job no longer exists or has finished.
-      # @return [Integer] number of deleted rows
+      # @return number of deleted rows
+      #: -> Integer
       def cleanup_orphaned
         where.not(job_id: GoodJob::Job.where(finished_at: nil).select(:id)).delete_all
       end
 
       private
 
+      #: (key: String, job_id: String, locked_by_id: String?, state: Integer) -> void
       def upsert_claim(key:, job_id:, locked_by_id:, state:)
         # Raw SQL because `upsert(update_only:)` requires Rails 7.0+
         now = Time.current
@@ -138,6 +150,7 @@ module GoodJob
 
       # Makes the oldest waiting job for the key runnable now. This does not reserve the
       # released slot for it; it is checked again when it runs and can be overtaken.
+      #: (String key) -> void
       def promote_next(key)
         loop do
           promoted_job_id = transaction do
@@ -165,13 +178,15 @@ module GoodJob
         end
       end
 
-      # @return [Boolean] whether a queued job was updated
+      # @return whether a queued job was updated
+      #: (String job_id) -> bool
       def schedule_now(job_id)
         GoodJob::Job.where(id: job_id, performed_at: nil, finished_at: nil)
                     .update_all(scheduled_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
                     .positive?
       end
 
+      #: (String? job_id) -> void
       def notify(job_id)
         return unless GoodJob.configuration.enable_listen_notify
 

@@ -21,9 +21,9 @@ module GoodJob
       retry_now
     ].freeze
 
-    # @!attribute [rw] cron_at
+    # @!attribute [rw] active_job
     #   @!scope class
-    #   Cron At
+    #   Active Job
     #   @return [ActiveJob::Base, nil]
     thread_mattr_accessor :active_job
 
@@ -57,7 +57,7 @@ module GoodJob
     #   @return [Exception, nil]
     thread_mattr_accessor :error_on_retry_stopped
 
-    # @!attribute [rw] jobs
+    # @!attribute [rw] job
     #   @!scope class
     #   Execution
     #   @return [GoodJob::Job, nil]
@@ -82,8 +82,8 @@ module GoodJob
     thread_mattr_accessor :retry_now
 
     # Resets attributes
-    # @param [Hash] values to assign
-    # @return [void]
+    # @param values Values to assign, keyed by accessor name.
+    #: (?Hash[Symbol, untyped] values) -> void
     def self.reset(values = {})
       ACCESSORS.each do |accessor|
         send(:"#{accessor}=", values[accessor])
@@ -91,36 +91,41 @@ module GoodJob
     end
 
     # Exports values to hash
-    # @return [Hash]
+    #: -> Hash[Symbol, untyped]
     def self.to_h
       ACCESSORS.index_with do |accessor|
         send(accessor)
       end
     end
 
-    # @return [String] UUID of the currently executing GoodJob::Job
+    # @return UUID of the currently executing GoodJob::Job
+    #: -> String?
     def self.active_job_id
       job&.active_job_id
     end
 
-    # @return [Integer] Current process ID
+    # @return Current process ID
+    #: -> Integer
     def self.process_id
       ::Process.pid
     end
 
-    # @return [String] Current thread name
+    # @return Current thread name
+    #: -> String
     def self.thread_name
       (Thread.current.name.presence || Thread.current.object_id).to_s
     end
 
     # Wrap the yielded block with CurrentThread values and reset after the block
-    # @yield [self]
-    # @return [void]
-    def self.within
+    # @yield Block to run. It receives this module.
+    #: [T] { (singleton(GoodJob::CurrentThread)) -> T } -> T
+    def self.within(&block)
       original_values = to_h
-      yield(self)
-    ensure
-      reset(original_values)
+      begin
+        yield(self)
+      ensure
+        reset(original_values)
+      end
     end
   end
 end

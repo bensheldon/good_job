@@ -8,7 +8,8 @@ module GoodJob
   class Adapter
     include InstanceRegistry
 
-    # @param execution_mode [Symbol, nil] specifies how and where jobs should be executed. You can also set this with the environment variable +GOOD_JOB_EXECUTION_MODE+.
+    # Create a new Adapter.
+    # @param execution_mode specifies how and where jobs should be executed. You can also set this with the environment variable +GOOD_JOB_EXECUTION_MODE+.
     #
     #  - +:inline+ executes jobs immediately in whatever process queued them (usually the web server process). This should only be used in test and development environments.
     #  - +:external+ causes the adapter to enqueue jobs, but not execute them. When using this option (the default for production environments), you'll need to use the command-line tool to actually execute your jobs.
@@ -22,8 +23,9 @@ module GoodJob
     #   -+test+: +:inline+
     #  - +production+ and all other environments: +:external+
     #
-    # @param _capsule [GoodJob::Capsule, nil] Capsule to use instead of {GoodJob.capsule}. An adapter with
+    # @param _capsule Capsule to use instead of {GoodJob.capsule}. An adapter with
     #   its own capsule cannot be made Ractor-shareable.
+    #: (?execution_mode: Symbol?, ?_capsule: GoodJob::Capsule?) -> void
     def initialize(execution_mode: nil, _capsule: nil) # rubocop:disable Lint/UnderscorePrefixedVariableName
       @_execution_mode_override = execution_mode
       GoodJob::Configuration.validate_execution_mode(@_execution_mode_override) if @_execution_mode_override
@@ -35,21 +37,24 @@ module GoodJob
 
     # Enqueues the ActiveJob job to be performed.
     # For use by Rails; you should generally not call this directly.
-    # @param active_job [ActiveJob::Base] the job to be enqueued from +#perform_later+
-    # @return [GoodJob::Job]
+    # @param active_job the job to be enqueued from +#perform_later+
+    # @return The enqueued job, +false+ if a cron job with the same key was already enqueued, or +nil+ if a {Bulk} captured the job.
+    #: (ActiveJob::Base active_job) -> (GoodJob::Job | false)?
     def enqueue(active_job)
       enqueue_at(active_job, nil)
     end
 
     # Defines if enqueueing this job from inside an Active Record transaction
     # automatically defers the enqueue to after the transaction commit.
+    #: -> bool
     def enqueue_after_transaction_commit?
       GoodJob.configuration.enqueue_after_transaction_commit
     end
 
     # Enqueues multiple ActiveJob instances at once
-    # @param active_jobs [Array<ActiveJob::Base>] jobs to be enqueued
-    # @return [Integer] number of jobs that were successfully enqueued
+    # @param active_jobs jobs to be enqueued
+    # @return number of jobs that were successfully enqueued, or +nil+ if a {Bulk} captured the jobs.
+    #: (ActiveJob::Base | Array[ActiveJob::Base] active_jobs) -> Integer?
     def enqueue_all(active_jobs)
       active_jobs = Array(active_jobs)
       return 0 if active_jobs.empty?
@@ -98,7 +103,7 @@ module GoodJob
             jobs = jobs.select(&:persisted?) # prune unpersisted jobs
             next [] unless execute_inline?
 
-            jobs_to_inline = jobs.select { |job| job.scheduled_at.nil? || job.scheduled_at <= Time.current }
+            jobs_to_inline = jobs.select { |job| (scheduled_at = job.scheduled_at).nil? || scheduled_at <= Time.current }
             if lock_strategy != :advisory && lock_id && jobs_to_inline.any?
               GoodJob::Job.where(id: jobs_to_inline.map(&:id)).update_all( # rubocop:disable Rails/SkipsModelValidations
                 locked_by_id: lock_id, locked_at: current_time, lock_type: GoodJob::Job.lock_types[lock_strategy.to_s]
@@ -163,9 +168,10 @@ module GoodJob
 
     # Enqueues an ActiveJob job to be run at a specific time.
     # For use by Rails; you should generally not call this directly.
-    # @param active_job [ActiveJob::Base] the job to be enqueued from +#perform_later+
-    # @param timestamp [Integer, nil] the epoch time to perform the job
-    # @return [GoodJob::Job]
+    # @param active_job the job to be enqueued from +#perform_later+
+    # @param timestamp the epoch time to perform the job
+    # @return The enqueued job, +false+ if a cron job with the same key was already enqueued, or +nil+ if a {Bulk} captured the job.
+    #: (ActiveJob::Base active_job, Numeric? timestamp) -> (GoodJob::Job | false)?
     def enqueue_at(active_job, timestamp)
       scheduled_at = timestamp ? Time.zone.at(timestamp) : nil
 
@@ -197,7 +203,7 @@ module GoodJob
                     GoodJob::Job.enqueue(active_job, scheduled_at: scheduled_at, create_with_advisory_lock: true)
                   end
             InlineBuffer.perform_now_or_defer do
-              perform_inline(job, notify: send_notify?(active_job), already_claimed: lock_strategy != :advisory, advisory_unlock: lock_strategy != :skiplocked)
+              perform_inline(job, notify: send_notify?(active_job), already_claimed: lock_strategy != :advisory, advisory_unlock: lock_strategy != :skiplocked) if job
             ensure
               unregister_tracker if tracker_registered.make_false
             end
@@ -225,8 +231,9 @@ module GoodJob
     # is paused. This is intended to be called from within the context of a
     # performing job. Jobs can call this while performing via
     # `queue_adapter.stopping?` to support job continuations/iterations.
-    # @param active_job [ActiveJob::Base, nil]
-    # @return [Symbol, false]
+    # @param active_job The job to check for a pause.
+    # @return +:stopping+, +:force_discarded+, whether the job is paused, or +false+.
+    #: (?ActiveJob::Base? active_job) -> (Symbol | bool)
     def stopping?(active_job = nil)
       return :stopping if GoodJob.current_thread_shutting_down?
       return :force_discarded if CurrentThread.job&.finished_at
@@ -236,31 +243,31 @@ module GoodJob
     end
 
     # Shut down the thread pool executors.
-    # @param timeout [nil, Numeric, NONE] Seconds to wait for active threads.
+    # @param timeout Seconds to wait for active threads.
     #   * +nil+ trigger a shutdown but not wait for it to complete.
     #   * +-1+ wait until the shutdown is complete.
     #   * +0+ immediately shutdown and stop any threads.
     #   * A positive number will wait that many seconds before stopping any remaining active threads.
-    # @return [void]
+    #: (?timeout: Numeric | Module | nil) -> void
     def shutdown(timeout: NONE)
       capsule.shutdown(timeout: timeout)
     end
 
     # This adapter's execution mode
-    # @return [Symbol, nil]
+    #: -> Symbol?
     def execution_mode
       @_execution_mode_override || GoodJob.configuration.execution_mode
     end
 
     # Whether in +:async+ execution mode.
-    # @return [Boolean]
+    #: -> bool?
     def execute_async?
       execution_mode == :async_all ||
         (execution_mode.in?([:async, :async_server]) && GoodJob.configuration.in_webserver?)
     end
 
     # Whether in +:external+ execution mode.
-    # @return [Boolean]
+    #: -> bool?
     def execute_externally?
       execution_mode.nil? ||
         execution_mode == :external ||
@@ -268,13 +275,13 @@ module GoodJob
     end
 
     # Whether in +:inline+ execution mode.
-    # @return [Boolean]
+    #: -> bool
     def execute_inline?
       execution_mode == :inline
     end
 
     # Start async executors
-    # @return [void]
+    #: -> void
     def start_async
       return unless execute_async?
 
@@ -283,13 +290,14 @@ module GoodJob
     end
 
     # Whether the async executors are running
-    # @return [Boolean]
+    #: -> bool
     def async_started?
       GoodJob::Ractors.on_main(self) { capsule.running? }
     end
 
     # Adapters are retained until Rails has initialized so that async adapters can be started.
-    # @return [Boolean]
+    # @return Whether Rails has initialized.
+    #: -> bool
     def prunable?
       GoodJob.async_ready?
     end
@@ -298,17 +306,24 @@ module GoodJob
 
     # The capsule is resolved on each use (rather than stored) so the adapter
     # remains Ractor-shareable. Only call from the main Ractor.
-    # @return [GoodJob::Capsule]
+    #: -> GoodJob::Capsule
     def capsule
       @_capsule || GoodJob.capsule
     end
 
+    # Create a thread for the job on the capsule.
     # The capsule is not Ractor-shareable, so it is always used on the main Ractor.
+    # @param state The job state to pass to the scheduler.
+    # @return Whether the capsule started work. See {Scheduler#create_thread}.
+    #: (Hash[Symbol, untyped] state) -> bool?
     def create_capsule_thread(state)
       job_state = GoodJob::Ractors.main? ? state : GoodJob::Ractors.make_shareable(state.dup)
-      GoodJob::Ractors.on_main(self) { capsule&.create_thread(job_state) }
+      GoodJob::Ractors.on_main(self) { capsule.create_thread(job_state) }
     end
 
+    # Register the adapter with the capsule tracker.
+    # @return The tracker's lock ID.
+    #: -> String?
     def register_tracker
       GoodJob::Ractors.on_main(self) do
         tracker = capsule.tracker
@@ -317,15 +332,23 @@ module GoodJob
       end
     end
 
+    # Unregister the adapter from the capsule tracker.
+    #: -> void
     def unregister_tracker
       GoodJob::Ractors.on_main(self) { capsule.tracker.unregister }
     end
 
+    # The capsule tracker's lock ID.
+    #: -> String?
     def tracker_id_for_lock
       GoodJob::Ractors.on_main(self) { capsule.tracker.id_for_lock }
     end
 
+    # Insert jobs one at a time and skip duplicates.
     # Active Record does not support +insert_all+ outside of the main Ractor.
+    # @param jobs The jobs to insert.
+    # @return The +id+ and +active_job_id+ of each inserted job.
+    #: (Array[GoodJob::Job] jobs) -> Array[Hash[String, String?]]
     def insert_individually(jobs)
       jobs.filter_map do |job|
         GoodJob::Job.transaction(requires_new: true) { job.save!(validate: false) }
@@ -335,6 +358,9 @@ module GoodJob
       end
     end
 
+    # @param active_job The job to check. Jobs without {ActiveJobExtensions::NotifyOptions} always notify.
+    # @return Whether to send a NOTIFY event for the job.
+    #: (untyped active_job) -> bool
     def send_notify?(active_job)
       return false unless GoodJob.configuration.enable_listen_notify
       return true unless active_job.respond_to?(:good_job_notify)
@@ -342,18 +368,26 @@ module GoodJob
       !(active_job.good_job_notify == false || (active_job.class.good_job_notify == false && active_job.good_job_notify.nil?))
     end
 
-    # @param job [GoodJob::Job] the job to perform, which must be enqueued and advisory locked already
-    # @param notify [Boolean] whether to send a NOTIFY event for a retried job
+    # Perform a job in the current thread, then perform any retries that are due.
+    # @param job the job to perform, which must be enqueued and advisory locked already
+    # @param notify whether to send a NOTIFY event for a retried job
+    # @param already_claimed whether the job is already locked by this process
+    # @param advisory_unlock whether to release the advisory lock afterward
+    # @raise [Exception] the unhandled error raised by the job, if any
+    # @return The result of the last execution.
+    #: (GoodJob::Job job, ?notify: bool, ?already_claimed: bool, ?advisory_unlock: bool) -> GoodJob::ExecutionResult
     def perform_inline(job, notify: true, already_claimed: false, advisory_unlock: true)
       result = job.perform(lock_id: tracker_id_for_lock, already_claimed: already_claimed)
-      retried_job = result.retried_job
-      while retried_job&.scheduled_at && retried_job.scheduled_at <= Time.current
+      retried_job = result.retried_job #: GoodJob::Job?
+      retry_at = retried_job&.scheduled_at #: ActiveSupport::TimeWithZone?
+      while retried_job && retry_at && retry_at <= Time.current
         job = retried_job
         result = job.perform(lock_id: tracker_id_for_lock) # only skip lock-write on first iteration
-        retried_job = result.retried_job
+        retried_job = result.retried_job #: GoodJob::Job?
+        retry_at = retried_job&.scheduled_at
       end
 
-      Notifier.notify(retried_job.job_state) if notify && retried_job&.scheduled_at && retried_job.scheduled_at > Time.current
+      Notifier.notify(retried_job.job_state) if notify && retried_job && retry_at && retry_at > Time.current
       result
     ensure
       job.advisory_unlock if advisory_unlock

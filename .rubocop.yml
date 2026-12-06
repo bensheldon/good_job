@@ -177,3 +177,6 @@ Style/TrailingCommaInArrayLiteral:
 
 Style/TrailingCommaInHashLiteral:
   EnforcedStyleForMultiline: comma
+
+Layout/LeadingCommentSpace:
+  AllowRBSInlineAnnotation: true

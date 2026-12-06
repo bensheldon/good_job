@@ -61,6 +61,11 @@ module GoodJob
 
     attr_reader :end_time, :interval_seconds, :key, :label_format, :label_style, :start_time
 
+    # Resolve a chart time range from request parameters.
+    # @param params Request parameters. Defaults to +parameter_keywords+.
+    # @param query_string The raw query string, used to detect repeated parameters.
+    # @param parameter_keywords Parameters given as keywords when +params+ is +nil+.
+    #: (?(ActionController::Parameters | Hash[untyped, untyped])? params, ?query_string: String?, **untyped parameter_keywords) -> void
     def initialize(params = nil, query_string: nil, **parameter_keywords)
       @params = params || parameter_keywords
       @repeated_parameter_keys = repeated_parameter_keys(query_string)
@@ -68,25 +73,39 @@ module GoodJob
       resolve
     end
 
+    # Limit a relation to executions scheduled within the range.
+    # @param relation A model class or relation with a +scheduled_at+ column.
+    # @return The filtered relation.
+    #: (singleton(ActiveRecord::Base) | ActiveRecord::Relation relation) -> ActiveRecord::Relation
     def apply(relation)
       relation.where(scheduled_at: start_time...end_time)
     end
 
+    # @param query_parameters The request query parameters.
+    # @return Whether the query parameters already match the canonical parameters.
+    #: (Hash[String, untyped] query_parameters) -> bool
     def canonical_parameters?(query_parameters)
       query_parameters.slice(*INPUT_PARAMETER_KEYS) == to_params
     end
 
+    # Format a timestamp as a chart label.
+    # @param timestamp The timestamp to format.
+    #: (Time | ActiveSupport::TimeWithZone timestamp) -> String
     def chart_timestamp_label(timestamp)
       timestamp.in_time_zone.strftime(label_format)
     end
 
+    # Format timestamps as chart labels.
+    # Labels that repeat with different UTC offsets get the offset appended.
+    # @param timestamps The timestamps to format.
+    #: (Array[Time | ActiveSupport::TimeWithZone] timestamps) -> Array[String]
     def chart_timestamp_labels(timestamps)
       labels = timestamps.map { |timestamp| chart_timestamp_label(timestamp) }
 
       labels.each_index.group_by { |index| labels[index] }.each_value do |indices|
         next unless indices.many?
 
-        offsets = indices.map { |index| timestamps[index].in_time_zone.formatted_offset }
+        offsets = indices.map { |index| timestamps.fetch(index).in_time_zone.formatted_offset }
         next unless offsets.uniq.many?
 
         indices.zip(offsets).each do |index, offset|
@@ -97,16 +116,23 @@ module GoodJob
       labels
     end
 
+    # Format a timestamp as ISO 8601 for URL parameters.
+    # @param timestamp The timestamp to format.
+    #: (Time | ActiveSupport::TimeWithZone timestamp) -> String
     def canonical_timestamp(timestamp)
       timestamp = timestamp.in_time_zone
       # ISO 8601 cannot preserve the sub-minute historical offsets present in some IANA zones.
       timestamp.utc_offset.remainder(60).zero? ? timestamp.iso8601 : timestamp.utc.iso8601
     end
 
+    # @return Whether the range uses custom bounds instead of a preset.
+    #: -> bool
     def custom?
       key.nil?
     end
 
+    # URL parameters for the custom start and end times.
+    #: -> Hash[String, String]
     def custom_params
       {
         "chart_start" => canonical_timestamp(start_time),
@@ -114,18 +140,26 @@ module GoodJob
       }
     end
 
+    # @return Whether the range is the default range.
+    #: -> bool
     def default?
       to_params.empty?
     end
 
+    # Display label for the end time.
+    #: -> String
     def end_label
       range_label(end_time)
     end
 
+    # End time formatted for a +datetime-local+ input.
+    #: -> String
     def end_local_value
       local_value(end_time)
     end
 
+    # URL parameters for links that move to another page with this same range.
+    #: -> Hash[String, String]
     def navigation_params
       return to_params unless key
 
@@ -137,16 +171,22 @@ module GoodJob
       }
     end
 
+    # The preset ranges to offer in the range picker.
+    #: -> Array[Hash[Symbol, String]]
     def options
       OPTIONS.map { |option_key, option| { key: option_key, label: option.fetch(:label) } }
     end
 
+    # URL parameters for reloading the page with a fresh preset range.
+    #: -> Hash[String, String]
     def reload_params
       return to_params if custom? || default?
 
       { "chart_range" => key }
     end
 
+    # Query binds for the start and end times.
+    #: -> Array[ActiveRecord::Relation::QueryAttribute]
     def start_end_binds
       [
         query_attribute("start_time", start_time, ActiveRecord::Type::DateTime.new),
@@ -154,15 +194,21 @@ module GoodJob
       ]
     end
 
+    # Display label for the start time.
+    #: -> String
     def start_label
       range_label(start_time)
     end
 
+    # Start time formatted for a +datetime-local+ input.
+    #: -> String
     def start_local_value
       local_value(start_time)
     end
 
+    # Query binds for the time series start, end and interval.
     # Keep this order in sync with the $1/$2/$3 placeholders in PerformanceIndexChart.
+    #: -> Array[ActiveRecord::Relation::QueryAttribute]
     def time_series_binds
       [
         query_attribute("series_start_time", series_start_time, ActiveRecord::Type::DateTime.new),
@@ -171,6 +217,11 @@ module GoodJob
       ]
     end
 
+    # SQL that rounds a timestamp column down to the start of its time series bucket.
+    # @param column_name The timestamp column.
+    # @param start_expression SQL for the series start time.
+    # @param interval_expression SQL for the bucket size in seconds.
+    #: (String | Symbol column_name, start_expression: String, interval_expression: String) -> String
     def time_series_bucket_sql(column_name, start_expression:, interval_expression:)
       column_sql = GoodJob::Job.adapter_class.quote_column_name(column_name)
 
@@ -181,25 +232,40 @@ module GoodJob
       SQL
     end
 
+    # Number of buckets in the time series.
+    #: -> Integer
     def time_series_coordinate_count
       coordinate_count(interval_seconds)
     end
 
+    # Canonical URL parameters for the range.
+    #: -> Hash[String, String]
     def to_params
       @canonical_params.dup
     end
 
     private
 
+    # Round a time down to the start of its interval, in UTC.
+    # @param time The time to round.
+    # @param interval The interval in seconds.
+    #: (ActiveSupport::TimeWithZone time, ?Integer interval) -> ActiveSupport::TimeWithZone
     def align_time(time, interval = interval_seconds)
       # JRuby can misreport rational epochs for extreme years even when integer seconds are correct.
-      (time - (time.to_i % interval) - time.subsec).utc
+      (time - (time.to_i % interval) - time.to_time.subsec).utc
     end
 
+    # Round a time down to the start of its interval, as epoch seconds.
+    # @param time The time to round.
+    # @param interval The interval in seconds.
+    #: (ActiveSupport::TimeWithZone time, Integer interval) -> Integer
     def aligned_epoch_seconds(time, interval)
       time.to_i.div(interval) * interval
     end
 
+    # Number of buckets in the range for an interval.
+    # @param interval The interval in seconds.
+    #: (Integer interval) -> Integer
     def coordinate_count(interval)
       first_coordinate = aligned_epoch_seconds(start_time, interval)
       last_coordinate = aligned_epoch_seconds(end_time - Rational(1, 1_000_000), interval)
@@ -207,6 +273,9 @@ module GoodJob
       ((last_coordinate - first_coordinate) / interval) + 1
     end
 
+    # Parse custom start and end times from the parameters.
+    # @return The start and end times, or +nil+ if either is missing or invalid.
+    #: -> [ActiveSupport::TimeWithZone, ActiveSupport::TimeWithZone]?
     def custom_times
       parsed_start = parse_time("chart_start", @params[:chart_start])
       parsed_end = parse_time("chart_end", @params[:chart_end])
@@ -215,6 +284,8 @@ module GoodJob
       [parsed_start, parsed_end]
     end
 
+    # The smallest interval that keeps the series within the coordinate limit.
+    #: -> Integer
     def custom_interval_seconds
       # Fall back to the coarsest interval rather than raising: MINIMUM_YEAR/MAXIMUM_YEAR bound the
       # widest possible range today, but nothing enforces that bound against SEMANTIC_INTERVALS.last.
@@ -223,6 +294,8 @@ module GoodJob
       end || SEMANTIC_INTERVALS.last
     end
 
+    # Label format and style for a custom range.
+    #: -> Hash[Symbol, String]
     def custom_label_options
       elapsed_seconds = end_time - start_time
 
@@ -237,6 +310,11 @@ module GoodJob
       end
     end
 
+    # Parse a timestamp parameter.
+    # @param parameter_key The parameter name.
+    # @param value The parameter value.
+    # @return The parsed time, or +nil+ if the value is invalid.
+    #: (String parameter_key, untyped value) -> ActiveSupport::TimeWithZone?
     def parse_time(parameter_key, value)
       return if @repeated_parameter_keys.include?(parameter_key)
       return unless value.is_a?(String)
@@ -257,6 +335,9 @@ module GoodJob
       nil
     end
 
+    # Find range parameters that appear more than once in the query string.
+    # @param query_string The raw query string.
+    #: (String? query_string) -> Array[String]
     def repeated_parameter_keys(query_string)
       return [] if query_string.blank?
 
@@ -268,21 +349,36 @@ module GoodJob
       INPUT_PARAMETER_KEYS
     end
 
+    # Build a query bind.
+    # @param name The bind name.
+    # @param value The bind value.
+    # @param type The bind type.
+    #: (String name, untyped value, ActiveModel::Type::Value type) -> ActiveRecord::Relation::QueryAttribute
     def query_attribute(name, value, type)
       ActiveRecord::Relation::QueryAttribute.new(name, value, type)
     end
 
+    # Format a time for a +datetime-local+ input.
+    # @param time The time to format.
+    #: (ActiveSupport::TimeWithZone time) -> String
     def local_value(time)
       time.in_time_zone.strftime("%Y-%m-%dT%H:%M:%S")
     end
 
+    # Parse a local timestamp in the requested time zone.
+    # @param parameter_key The parameter name. An ambiguous end time resolves to the later instant.
+    # @param match The match from +LOCAL_TIMESTAMP_PATTERN+.
+    # @return The parsed time, or +nil+ if the local time does not exist.
+    #: (String parameter_key, MatchData match) -> ActiveSupport::TimeWithZone?
     def parse_local_time(parameter_key, match)
       return unless @local_time_zone
 
-      components = match.captures
-      components[-1] ||= "0"
-      numeric_components = components.map { |component| Integer(component, 10) }
-      year, month, day, hour, minute, second = numeric_components
+      year = Integer(match[1], 10)
+      month = Integer(match[2], 10)
+      day = Integer(match[3], 10)
+      hour = Integer(match[4], 10)
+      minute = Integer(match[5], 10)
+      second = Integer(match[6] || "0", 10)
       local_time = Time.utc(year, month, day, hour, minute, second)
       normalized_value = format("%04d-%02d-%02dT%02d:%02d:%02d", year, month, day, hour, minute, second)
       return unless local_time.strftime("%Y-%m-%dT%H:%M:%S") == normalized_value
@@ -298,6 +394,9 @@ module GoodJob
       parameter_key == "chart_end" ? instants.max : instants.min
     end
 
+    # The time zone requested in the parameters.
+    # @return The requested time zone, +Time.zone+ if none was given, or +nil+ if it is invalid.
+    #: -> ActiveSupport::TimeZone?
     def local_time_zone
       return if @repeated_parameter_keys.include?(TIME_ZONE_PARAMETER_KEY)
 
@@ -312,6 +411,9 @@ module GoodJob
       nil
     end
 
+    # Display label for a range bound.
+    # @param time The time to format.
+    #: (ActiveSupport::TimeWithZone time) -> String
     def range_label(time)
       local_time = time.in_time_zone
       format = label_style == "date_time_year" ? "%b %-d, %Y %H:%M:%S" : "%b %-d, %H:%M:%S"
@@ -325,10 +427,14 @@ module GoodJob
     # this same concept for its own currently-displayed zone in
     # performance_range_controller.js#crossesBackwardClockTransition — keep both in sync in spirit
     # (elapsed exact time vs. elapsed civil time) but each must use its own zone, not the other's.
+    # @return Whether the UTC offset at the end is smaller than at the start.
+    #: -> bool
     def backward_clock_transition?
       @_backward_clock_transition ||= end_time.in_time_zone.utc_offset < start_time.in_time_zone.utc_offset
     end
 
+    # Resolve the range bounds, interval and label format from the parameters.
+    #: -> void
     def resolve
       range_key = preset_key
 
@@ -359,6 +465,8 @@ module GoodJob
       @label_style = options.fetch(:label_style)
     end
 
+    # The requested preset key, or +nil+ if it is missing or invalid.
+    #: -> String?
     def preset_key
       return if @repeated_parameter_keys.include?("chart_range")
 
@@ -366,14 +474,20 @@ module GoodJob
       value if value.is_a?(String) && OPTIONS.key?(value)
     end
 
+    # Start of the last time series bucket.
+    #: -> ActiveSupport::TimeWithZone
     def series_end_time
       align_time(end_time - Rational(1, 1_000_000))
     end
 
+    # Start of the first time series bucket.
+    #: -> ActiveSupport::TimeWithZone
     def series_start_time
       align_time(start_time)
     end
 
+    # The current time, rounded up to the next second.
+    #: -> (ActiveSupport::TimeWithZone | Time)
     def current_end_time
       current_time = Time.current
       current_time.usec.zero? ? current_time : current_time.ceil
