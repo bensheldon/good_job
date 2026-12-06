@@ -64,3 +64,5 @@ module ::ENTERED; end
 module ::HOLD; end
 module ::HoldingJob; end
 module ::LimitedJob; end
+module ::DeferredCallbackJob; end
+module ::PERFORMED_BATCHES; end
