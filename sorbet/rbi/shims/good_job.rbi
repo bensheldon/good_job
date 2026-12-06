@@ -159,6 +159,10 @@ module GoodJob
   class Job
     # Defined in GoodJob::Job::Lockable::ClassMethods (an ActiveSupport::Concern)
     class PrivateRelation
+      # A relation passes this method to its model class.
+      sig { params(sql: T.untyped, binds: T.untyped).returns(T::Array[GoodJob::Job]) }
+      def find_by_sql(sql, binds = []); end
+
       sig { params(select_limit: T.nilable(Integer), block: T.untyped).returns(T.untyped) }
       def with_advisory_lock_claim(select_limit: nil, &block); end
 

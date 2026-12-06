@@ -104,7 +104,7 @@ module GoodJob
             RETURNING #{quoted_table_name}.*
           SQL
 
-          record = find_by_sql([sql, locked_by_id, locked_at, lock_types[lock_type.to_s]]).first
+          record = unscoped.find_by_sql([sql, locked_by_id, locked_at, lock_types[lock_type.to_s]]).first
           record_advisory_lock(connection, record.lockable_column_key, cte: true) if advisory && record
 
           completed = false
