@@ -1,5 +1,37 @@
 # Changelog
 
+## [v4.24.2](https://github.com/bensheldon/good_job/tree/v4.24.2) (2026-12-06)
+
+[Full Changelog](https://github.com/bensheldon/good_job/compare/v4.24.1...v4.24.2)
+
+**Implemented enhancements:**
+
+- Replace theme dropdown with a single light/dark toggle [\#1933](https://github.com/bensheldon/good_job/pull/1933) ([bensheldon](https://github.com/bensheldon))
+
+**Fixed bugs:**
+
+- Fix `job.batch` to be available in job retention callbacks [\#1925](https://github.com/bensheldon/good_job/pull/1925) ([eidam](https://github.com/eidam))
+
+**Closed issues:**
+
+- Expose the Good Job record to preserve\_job\_records callbacks [\#1924](https://github.com/bensheldon/good_job/issues/1924)
+- Dashboard appears to be overwriting `I18n.available_locales` [\#1916](https://github.com/bensheldon/good_job/issues/1916)
+- Incompatibility between bulk enqueue and concurrency [\#1693](https://github.com/bensheldon/good_job/issues/1693)
+
+**Merged pull requests:**
+
+- Schedule Dependabot with an explicit cron [\#1931](https://github.com/bensheldon/good_job/pull/1931) ([bensheldon](https://github.com/bensheldon))
+- Group all Dependabot updates into a single PR [\#1930](https://github.com/bensheldon/good_job/pull/1930) ([bensheldon](https://github.com/bensheldon))
+- Bump github/codeql-action from 4.39.3 to 4.39.5 [\#1929](https://github.com/bensheldon/good_job/pull/1929) ([dependabot[bot]](https://github.com/apps/dependabot))
+- Add README note about queue-ordering \(+\) performance problems [\#1926](https://github.com/bensheldon/good_job/pull/1926) ([yppp](https://github.com/yppp))
+- Deprecate unset dequeue\_query\_sort; scheduled\_at ordering coming in v5 [\#1923](https://github.com/bensheldon/good_job/pull/1923) ([bensheldon](https://github.com/bensheldon))
+- Keep Dashboard locale writes from leaking into the application's I18n config [\#1922](https://github.com/bensheldon/good_job/pull/1922) ([theluckystrike](https://github.com/theluckystrike))
+- Log when bulk enqueue falls back to enqueuing jobs individually [\#1921](https://github.com/bensheldon/good_job/pull/1921) ([rafayqayyum](https://github.com/rafayqayyum))
+- Update all dependencies [\#1920](https://github.com/bensheldon/good_job/pull/1920) ([bensheldon](https://github.com/bensheldon))
+- Update dependencies to resolve Dependabot security alerts [\#1919](https://github.com/bensheldon/good_job/pull/1919) ([bensheldon](https://github.com/bensheldon))
+- Fix French about\_x\_months showing hours instead of months [\#1917](https://github.com/bensheldon/good_job/pull/1917) ([owgreen-dev](https://github.com/owgreen-dev))
+- Follow the system theme by default and sync the theme across tabs [\#1915](https://github.com/bensheldon/good_job/pull/1915) ([janko](https://github.com/janko))
+
 ## [v4.24.1](https://github.com/bensheldon/good_job/tree/v4.24.1) (2026-11-03)
 
 [Full Changelog](https://github.com/bensheldon/good_job/compare/v4.24.0...v4.24.1)
