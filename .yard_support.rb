@@ -21,3 +21,76 @@ YARD::Templates::Helpers::MarkupHelper::MARKUP_PROVIDERS[:markdown].insert(
   0,
   { const: 'KramdownGfmDocument' }
 )
+
+require 'rbs'
+
+# Fills in YARD +@param+ and +@return+ types from Sorbet's inline RBS signature comments,
+# so that types are written once (in the +#:+ comment) and appear in both Sorbet and the docs:
+#
+#   # @param state Contextual information for the performer.
+#   # @return Whether work was started.
+#   #: (?Hash[Symbol, untyped]? state) -> bool?
+#   def create_thread(state = nil)
+#
+# Warns (failing +bin/lint+) when a method has both a signature and YARD types,
+# or when its signature can't be parsed.
+module YardRbsSignatures
+  BASE_TYPES = { 'bool' => 'Boolean', 'untyped' => 'Object', 'top' => 'Object', 'instance' => 'self' }.freeze
+
+  module_function
+
+  def yard_types(type)
+    case type
+    when RBS::Types::Optional then [*yard_types(type.type), 'nil'].uniq
+    when RBS::Types::Union then type.types.flat_map { |t| yard_types(t) }.uniq
+    when RBS::Types::ClassInstance, RBS::Types::Interface, RBS::Types::Alias
+      name = type.name.to_s.delete_prefix('::')
+      args = type.args.map { |arg| yard_types(arg).join(', ') }
+      [args.empty? ? name : "#{name}<#{args.join(', ')}>"]
+    else
+      [BASE_TYPES.fetch(type.to_s, type.to_s)]
+    end
+  end
+
+  # Collects the (possibly multi-line, +#|+-continued) +#:+ comment directly above the method.
+  def signature(method)
+    lines = File.readlines(method.file)
+    index = method.line - 2
+    parts = []
+    while index >= 0 && (match = lines[index].match(/^\s*#([:|])\s?(.*)$/))
+      parts.unshift(match[2])
+      index -= 1
+      break if match[1] == ':'
+    end
+    parts.join(' ') unless parts.empty?
+  end
+
+  def tag_for(method, tag_name, name = nil)
+    method.tags(tag_name).find { |tag| tag.name == name } || begin
+      method.docstring.add_tag(YARD::Tags::Tag.new(tag_name, '', nil, name))
+      method.tags(tag_name).last
+    end
+  end
+
+  def apply_types(tag, types, method)
+    log.warn "#{method.file}:#{method.line} #{method.path} has YARD types on @#{tag.tag_name} #{tag.name} and an RBS signature; remove the YARD types" unless Array(tag.types).empty?
+    tag.types = types
+  end
+
+  def apply(method)
+    source = signature(method) or return
+    function = RBS::Parser.parse_method_type(source).type
+    params = function.required_positionals + function.optional_positionals
+    params.each { |param| apply_types(tag_for(method, :param, param.name.to_s), yard_types(param.type), method) if param.name }
+    function.required_keywords.merge(function.optional_keywords).each do |name, param|
+      apply_types(tag_for(method, :param, name.to_s), yard_types(param.type), method)
+    end
+    apply_types(tag_for(method, :return), yard_types(function.return_type), method)
+  rescue RBS::ParsingError => e
+    log.warn "#{method.file}:#{method.line} #{method.path} has an unparseable RBS signature: #{e.message}"
+  end
+end
+
+YARD::Parser::SourceParser.after_parse_list do
+  YARD::Registry.all(:method).each { |method| YardRbsSignatures.apply(method) if method.file } # rubocop:disable Rails/FindEach
+end

@@ -116,8 +116,8 @@ module GoodJob # :nodoc:
 
     # Restart the Scheduler.
     # When shutdown, start; or shutdown and start.
-    # @param timeout [Numeric] Seconds to wait for actively executing jobs to finish; shares same values as {#shutdown}.
-    # @return [void]
+    # @param timeout Seconds to wait for actively executing jobs to finish; shares same values as {#shutdown}.
+    #: (?timeout: Numeric?) -> void
     def restart(timeout: -1)
       raise ArgumentError, "Scheduler#restart cannot be called with a timeout of nil" if timeout.nil?
 
@@ -130,18 +130,19 @@ module GoodJob # :nodoc:
     end
 
     # Wakes a thread to allow the performer to execute a task.
-    # @param state [Hash, nil] Contextual information for the performer. See {JobPerformer#next?}.
-    # @return [Boolean, nil] Whether work was started.
+    # @param state Contextual information for the performer. See {JobPerformer#next?}.
+    # @return Whether work was started.
     #   * +nil+ if the scheduler is unable to take new work, for example if the thread pool is shut down or at capacity.
     #   * +true+ if the performer started executing work.
     #   * +false+ if the performer decides not to attempt to execute a task based on the +state+ that is passed to it.
+    #: (?Hash[Symbol, untyped]? state) -> bool?
     def create_thread(state = nil)
       return nil unless executor.running?
 
       if state.present?
         return false unless performer.next?(state)
 
-        fanout = state&.fetch(:fanout, nil)
+        fanout = state.fetch(:fanout, nil)
 
         if state[:count]
           # When given state for multiple jobs, try to create a thread for each one.
