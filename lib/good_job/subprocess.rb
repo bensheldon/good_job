@@ -19,11 +19,12 @@ module GoodJob # :nodoc:
     # Byte written to the readiness pipe on each heartbeat while the subprocess is ready.
     READY_HEARTBEAT = "1"
 
-    # @param configuration [GoodJob::Configuration] Configuration for this subprocess's Capsule.
-    # @param index [Integer] The subprocess's zero-based slot in the cluster, shown in its process title.
-    # @param supervisor_pid [Integer] PID of the supervisor process; used to detect orphaning.
-    # @param readiness_writer [IO, nil] Write end of the pipe on which the subprocess
-    #   heartbeats its readiness to the supervisor; +nil+ disables heartbeating.
+    # @param configuration Configuration for this subprocess's Capsule.
+    # @param index The subprocess's zero-based slot in the cluster, shown in its process title.
+    # @param supervisor_pid PID of the supervisor process. Used to detect when the supervisor is gone.
+    # @param readiness_writer Write end of the pipe that the subprocess uses to report
+    #   readiness to the supervisor. +nil+ turns off readiness reports.
+    #: (configuration: GoodJob::Configuration, ?index: Integer, ?supervisor_pid: Integer, ?readiness_writer: IO?) -> void
     def initialize(configuration:, index: 0, supervisor_pid: ::Process.ppid, readiness_writer: nil)
       @configuration = configuration
       @index = index
@@ -37,7 +38,7 @@ module GoodJob # :nodoc:
     # +SIGTERM+/+SIGINT+), its Capsule shuts itself down, or it is orphaned by a
     # dead supervisor. Intended to be the last thing that runs in a forked child;
     # the process should exit once this method returns.
-    # @return [void]
+    #: () -> void
     def run
       $PROGRAM_NAME = "good_job subprocess #{@index}"
       GoodJob.run_lifecycle_hooks(:before_subprocess_boot)
@@ -70,7 +71,7 @@ module GoodJob # :nodoc:
     # Heartbeats a readiness byte to the supervisor when this subprocess is ready,
     # so the supervisor can answer the cluster +connected+ health check. Skipped
     # when there is no readiness pipe (e.g. running outside a supervisor).
-    # @return [void]
+    #: () -> void
     def report_readiness
       return unless @readiness_writer && ready?
 
@@ -86,7 +87,7 @@ module GoodJob # :nodoc:
     # notifier is connected. Mirrors the single-process +connected+ health check
     # ({GoodJob::ProbeServer::HealthcheckMiddleware}), evaluated here in the
     # subprocess where those instances live.
-    # @return [Boolean]
+    #: () -> bool
     def ready?
       schedulers = GoodJob::Scheduler.instances
       notifiers = GoodJob::Notifier.instances
@@ -94,7 +95,8 @@ module GoodJob # :nodoc:
         notifiers.any? && notifiers.all?(&:connected?)
     end
 
-    # @return [void]
+    # Wake the run loop when the process receives +SIGINT+ or +SIGTERM+.
+    #: () -> void
     def install_signal_handlers
       %w[INT TERM].each do |signal|
         trap(signal) { wake }
@@ -105,7 +107,7 @@ module GoodJob # :nodoc:
     # +trap+ handler: a bare +IO#write_nonblock+ acquires no Ruby mutex, unlike
     # +Concurrent::Event#set+ (which raises "can't be called from trap
     # context") — see {GoodJob::Supervisor#wake}.
-    # @return [void]
+    #: () -> void
     def wake
       @stopped = true
       @self_pipe_writer.write_nonblock(".", exception: false)
@@ -115,20 +117,22 @@ module GoodJob # :nodoc:
 
     # Blocks until the self-pipe becomes readable (a signal arrived) or
     # +CHECK_INTERVAL+ elapses, then drains anything buffered in the pipe.
-    # @return [void]
+    #: () -> void
     def wait_for_wakeup
       IO.select([@self_pipe_reader], nil, nil, CHECK_INTERVAL)
       drain_self_pipe
     end
 
-    # @return [void]
+    # Read and discard everything buffered in the self-pipe.
+    #: () -> void
     def drain_self_pipe
       loop { @self_pipe_reader.read_nonblock(256) }
     rescue IO::WaitReadable, IOError
       nil
     end
 
-    # @return [Boolean] Whether the supervisor that forked this subprocess is gone.
+    # @return Whether the supervisor that forked this subprocess is gone.
+    #: () -> bool
     def orphaned?
       ::Process.ppid != @supervisor_pid
     end

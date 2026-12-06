@@ -24,16 +24,16 @@ YARD::Templates::Helpers::MarkupHelper::MARKUP_PROVIDERS[:markdown].insert(
 
 require 'rbs'
 
-# Fills in YARD +@param+ and +@return+ types from Sorbet's inline RBS signature comments,
-# so that types are written once (in the +#:+ comment) and appear in both Sorbet and the docs:
+# Copies the types in Sorbet's RBS signature comments into the YARD +@param+ and +@return+ tags.
+# Types are written once, in the +#:+ comment, and both Sorbet and the docs use them:
 #
 #   # @param state Contextual information for the performer.
 #   # @return Whether work was started.
 #   #: (?Hash[Symbol, untyped]? state) -> bool?
 #   def create_thread(state = nil)
 #
-# Warns (failing +bin/lint+) when a method has both a signature and YARD types,
-# or when its signature can't be parsed.
+# It logs a warning when a method has a signature and also has types in its YARD tags,
+# or when a signature can't be parsed. The warning makes +bin/lint+ fail.
 module YardRbsSignatures
   BASE_TYPES = { 'bool' => 'Boolean', 'untyped' => 'Object', 'top' => 'Object', 'instance' => 'self' }.freeze
 
@@ -52,7 +52,7 @@ module YardRbsSignatures
     end
   end
 
-  # Collects the (possibly multi-line, +#|+-continued) +#:+ comment directly above the method.
+  # Returns the +#:+ comment directly above the method, joined with any +#|+ lines that continue it.
   def signature(method)
     lines = File.readlines(method.file)
     index = method.line - 2
@@ -72,13 +72,33 @@ module YardRbsSignatures
     end
   end
 
-  def apply_types(tag, types, method)
-    log.warn "#{method.file}:#{method.line} #{method.path} has YARD types on @#{tag.tag_name} #{tag.name} and an RBS signature; remove the YARD types" unless Array(tag.types).empty?
+  # Removes the +#:+ and +#|+ lines from the documentation text, so that signatures don't appear in the docs.
+  def strip_signatures(object)
+    text = object.docstring.all
+    return unless text.match?(/^[:|](\s|$)/)
+
+    object.docstring = text.lines.grep_v(/^[:|](\s|$)/).join
+  end
+
+  # Checks the comment as it was written. YARD adds its own types to some tags,
+  # for example +@return [Boolean]+ on methods that end in +?+, so the tags can't be used for this check.
+  def written_types?(method)
+    method.docstring.all.match?(/^@(?:param\s+(?:\w+\s+)?|return\s+)\[/)
+  end
+
+  def apply_types(tag, types, _method)
     tag.types = types
   end
 
   def apply(method)
     source = signature(method) or return
+    log.warn "#{method.file}:#{method.line} #{method.path} has YARD types and an RBS signature; remove the YARD types" if written_types?(method)
+    unless source.lstrip.start_with?('(', '->', '[', '{', '?{')
+      # Attribute signature, e.g. `#: Integer` above `attr_reader :count`
+      apply_types(tag_for(method, :return), yard_types(RBS::Parser.parse_type(source)), method)
+      return
+    end
+
     function = RBS::Parser.parse_method_type(source).type
     params = function.required_positionals + function.optional_positionals
     params.each { |param| apply_types(tag_for(method, :param, param.name.to_s), yard_types(param.type), method) if param.name }
@@ -92,5 +112,8 @@ module YardRbsSignatures
 end
 
 YARD::Parser::SourceParser.after_parse_list do
-  YARD::Registry.all(:method).each { |method| YardRbsSignatures.apply(method) if method.file } # rubocop:disable Rails/FindEach
+  YARD::Registry.all.each do |object| # rubocop:disable Rails/FindEach
+    YardRbsSignatures.strip_signatures(object)
+    YardRbsSignatures.apply(object) if object.type == :method && object.file
+  end
 end

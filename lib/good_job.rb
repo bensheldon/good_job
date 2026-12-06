@@ -129,7 +129,7 @@ module GoodJob
   self.handled_exceptions = [StandardError, NotImplementedError]
 
   # Resolved exception classes from {handled_exceptions}.
-  # @return [Array<Class>]
+  #: () -> Array[Class]
   def self.handled_exception_classes
     handled_exceptions.map { |e| e.is_a?(String) ? e.constantize : e }
   end
@@ -160,20 +160,20 @@ module GoodJob
   self.capsule = GoodJob::Capsule.new(configuration: configuration)
 
   # Called with exception when a GoodJob thread raises an exception
-  # @param exception [Exception] Exception that was raised
-  # @return [void]
+  # @param exception Exception that was raised
+  #: (Exception exception) -> void
   def self._on_thread_error(exception)
     on_thread_error.call(exception) if on_thread_error.respond_to?(:call)
   end
 
   # Custom Active Record configuration that is class_eval'ed into +GoodJob::BaseRecord+
   # @param block Custom Active Record configuration
-  # @return [void]
   #
   # @example
   #   GoodJob.configure_active_record do
   #     connects_to database: :special_database
   #   end
+  #: () { () -> void } -> void
   def self.configure_active_record(&block)
     self._active_record_configuration = block
   end
@@ -186,7 +186,7 @@ module GoodJob
   # +Rails.application.ractorize!+ on Rails versions that support Ractors.
   # Background execution (capsules, schedulers, the notifier) remains on the
   # main Ractor.
-  # @return [void]
+  #: () -> void
   def self.ractorize!
     _load_record_schemas
     LogSubscriber.prepare_for_sharing
@@ -200,7 +200,7 @@ module GoodJob
 
   # Concurrency and label settings are class attributes that may hold
   # user-provided procs; they are frozen in place on each job class.
-  # @return [void]
+  #: () -> void
   def self._make_job_classes_shareable
     attributes = %i[good_job_concurrency_config good_job_concurrency_rules good_job_labels]
     [ActiveJob::Base, *ActiveJob::Base.descendants].each do |job_class|
@@ -213,7 +213,7 @@ module GoodJob
   # Active Record schemas and GoodJob's database capability checks are
   # lazily loaded into class-level state, which can only be written from
   # the main Ractor.
-  # @return [void]
+  #: () -> void
   def self._load_record_schemas
     GoodJob::AdvisoryLockable.hash_function
     GoodJob::BaseRecord.descendants.each do |record_class|
@@ -235,18 +235,19 @@ module GoodJob
   # When forking processes you should shut down these background threads before forking, and restart them after forking.
   # For example, you should use +shutdown+ and +restart+ when using async execution mode with Puma.
   # See the {file:README.md#executing-jobs-async--in-process} for more explanation and examples.
-  # @param timeout [nil, Numeric] Seconds to wait for actively executing jobs to finish
+  # @param timeout Seconds to wait for actively executing jobs to finish
   #   * +nil+, the scheduler will trigger a shutdown but not wait for it to complete.
   #   * +-1+, the scheduler will wait until the shutdown is complete.
   #   * +0+, the scheduler will immediately shutdown and stop any active tasks.
   #   * +1..+, the scheduler will wait that many seconds before stopping any remaining active tasks.
-  # @return [void]
+  #: (?timeout: Numeric?) -> void
   def self.shutdown(timeout: -1)
     _shutdown_all(Capsule.instances, timeout: timeout)
   end
 
   # Tests whether jobs have stopped executing.
-  # @return [Boolean] whether background threads are shut down
+  # @return whether background threads are shut down
+  #: () -> bool
   def self.shutdown?
     Capsule.instances.all?(&:shutdown?)
   end
@@ -255,7 +256,7 @@ module GoodJob
   # class-level registries so they can be garbage collected. Shut down instances are otherwise retained so that
   # {.restart} can restart them; pruned instances will not be restarted by {.restart} unless started again directly.
   # This is useful in processes that repeatedly create and shut down capsules, such as test suites.
-  # @return [void]
+  #: () -> void
   def self.prune
     [Adapter, Capsule, CronManager, Notifier, Poller, Scheduler, SharedExecutor, CapsuleTracker].each(&:prune)
     nil
@@ -266,8 +267,8 @@ module GoodJob
   # When forking processes you should shut down these background threads before forking, and restart them after forking.
   # For example, you should use +shutdown+ and +restart+ when using async execution mode with Puma.
   # See the {file:README.md#executing-jobs-async--in-process} for more explanation and examples.
-  # @param timeout [Numeric] Seconds to wait for active threads to finish.
-  # @return [void]
+  # @param timeout Seconds to wait for active threads to finish.
+  #: (?timeout: Numeric) -> void
   def self.restart(timeout: -1)
     return if configuration.execution_mode != :async && configuration.in_webserver?
 
@@ -275,11 +276,11 @@ module GoodJob
   end
 
   # Sends +#shutdown+ or +#restart+ to executable objects ({GoodJob::Notifier}, {GoodJob::Poller}, {GoodJob::Scheduler}, {GoodJob::MultiScheduler}, {GoodJob::CronManager}, {GoodJob::SharedExecutor})
-  # @param executables [Array<Notifier, Poller, Scheduler, MultiScheduler, CronManager, SharedExecutor>] Objects to shut down.
-  # @param method_name [Symbol] Method to call, e.g. +:shutdown+ or +:restart+.
-  # @param timeout [nil, Numeric] Seconds to wait for actively executing jobs to finish.
-  # @param after [Array<Notifier, Poller, Scheduler, MultiScheduler, CronManager, SharedExecutor>] Objects to shut down after initial executables shut down.
-  # @return [void]
+  # @param executables Objects to shut down.
+  # @param method_name Method to call, e.g. +:shutdown+ or +:restart+.
+  # @param timeout Seconds to wait for actively executing jobs to finish.
+  # @param after Objects to shut down after initial executables shut down.
+  #: (Array[untyped] executables, ?Symbol method_name, ?timeout: Numeric?, ?after: Array[untyped]) -> void
   def self._shutdown_all(executables, method_name = :shutdown, timeout: -1, after: [])
     if timeout.is_a?(Numeric) && timeout.positive?
       executables.each { |executable| executable.send(method_name, timeout: nil) }
@@ -305,10 +306,14 @@ module GoodJob
   # analyze or inspect job performance.
   # If you are preserving job records this way, use this method regularly to
   # destroy old records and preserve space in your database.
-  # @param older_than [nil,Numeric,ActiveSupport::Duration] Jobs older than this will be destroyed (default: +86400+).
-  # @param include_discarded [Boolean] Whether or not to destroy discarded jobs (default: per +cleanup_discarded_jobs+ config option)
-  # @param discarded_older_than [nil,Numeric,ActiveSupport::Duration] Discarded jobs older than this will be destroyed (default: per +cleanup_discarded_jobs_before_seconds_ago+ config option, or +older_than+ when that is not set)
-  # @return [Integer] Number of job execution records and batches that were destroyed.
+  # @param older_than Jobs older than this will be destroyed. Defaults to +86400+.
+  # @param in_batches_of Number of records to delete in each query.
+  # @param include_discarded Whether to destroy discarded jobs. Defaults to the +cleanup_discarded_jobs+ config option.
+  # @param discarded_older_than Discarded jobs older than this will be destroyed.
+  #   Defaults to the +cleanup_discarded_jobs_before_seconds_ago+ config option, or to +older_than+ when that is not set.
+  # @return Number of job execution records and batches that were destroyed.
+  #: (?older_than: (Numeric | ActiveSupport::Duration)?, ?in_batches_of: Integer, ?include_discarded: bool,
+  #|  ?discarded_older_than: (Numeric | ActiveSupport::Duration)?) -> Integer
   def self.cleanup_preserved_jobs(older_than: nil, in_batches_of: 1_000, include_discarded: GoodJob.configuration.cleanup_discarded_jobs?, discarded_older_than: nil)
     older_than ||= GoodJob.configuration.cleanup_preserved_jobs_before_seconds_ago
     timestamp = Time.current - older_than
@@ -372,7 +377,12 @@ module GoodJob
   # The queries for the finished records of +model+ that {.cleanup_preserved_jobs} destroys:
   # succeeded records finished before +timestamp+, and discarded records finished before
   # +discarded_timestamp+ when +include_discarded+.
-  # @return [Array<ActiveRecord::Relation>]
+  # @param model The model to query.
+  # @param timestamp Destroy succeeded records finished before this time.
+  # @param include_discarded Whether to include discarded records.
+  # @param discarded_timestamp Destroy discarded records finished before this time.
+  #: (singleton(GoodJob::Job) | singleton(GoodJob::BatchRecord) model, ActiveSupport::TimeWithZone timestamp, bool include_discarded,
+  #|  ActiveSupport::TimeWithZone discarded_timestamp) -> Array[ActiveRecord::Relation]
   def self.cleanup_queries(model, timestamp, include_discarded, discarded_timestamp)
     return [model.finished_before(timestamp).succeeded] unless include_discarded
     return [model.finished_before(timestamp)] if discarded_timestamp == timestamp
@@ -384,9 +394,9 @@ module GoodJob
   # Perform all queued jobs in the current thread.
   # This is primarily intended for usage in a test environment.
   # Unhandled job errors will be raised.
-  # @param queue_string [String] Queues to execute jobs from
-  # @param limit [Integer, nil] Maximum number of iterations for the loop
-  # @return [void]
+  # @param queue_string Queues to execute jobs from
+  # @param limit Maximum number of iterations for the loop
+  #: (?String queue_string, ?limit: Integer?) -> void
   def self.perform_inline(queue_string = "*", limit: nil)
     job_performer = JobPerformer.new(queue_string)
     iteration = 0
@@ -402,7 +412,7 @@ module GoodJob
   end
 
   # Tests whether GoodJob can be safely upgraded to v4
-  # @return [Boolean]
+  #: () -> bool
   def self.v4_ready?
     GoodJob.deprecator.warn(<<~MSG)
       Calling `GoodJob.v4_ready?` is deprecated and will be removed in GoodJob v5.
@@ -412,7 +422,7 @@ module GoodJob
   end
 
   # Deprecator for providing deprecation warnings.
-  # @return [ActiveSupport::Deprecation]
+  #: () -> ActiveSupport::Deprecation
   def self.deprecator
     @_deprecator ||= begin
       next_major_version = GEM_VERSION.segments.first.to_i + 1
@@ -422,7 +432,7 @@ module GoodJob
 
   # Whether all GoodJob migrations have been applied.
   # For use in tests/CI to validate GoodJob is up-to-date.
-  # @return [Boolean]
+  #: () -> bool
   def self.migrated?
     GoodJob::Execution.connection_pool.with_connection do |connection|
       connection.index_name_exists?(GoodJob::Execution.table_name, :index_good_job_executions_on_created_at)
@@ -430,39 +440,42 @@ module GoodJob
   end
 
   # Pause job execution for a given queue or job class.
-  # @param queue [String, nil] Queue name to pause
-  # @param job_class [String, nil] Job class name to pause
-  # @return [void]
+  # @param queue Queue name to pause
+  # @param job_class Job class name to pause
+  #: (?queue: String?, ?job_class: String?) -> void
   def self.pause(queue: nil, job_class: nil)
     GoodJob::Setting.pause(queue: queue, job_class: job_class)
   end
 
   # Unpause job execution for a given queue or job class.
-  # @param queue [String, nil] Queue name to unpause
-  # @param job_class [String, nil] Job class name to unpause
-  # @param label [String, nil] Label to unpause
-  # @return [void]
+  # @param queue Queue name to unpause
+  # @param job_class Job class name to unpause
+  # @param label Label to unpause
+  #: (?queue: String?, ?job_class: String?, ?label: String?) -> void
   def self.unpause(queue: nil, job_class: nil, label: nil)
     GoodJob::Setting.unpause(queue: queue, job_class: job_class, label: label)
   end
 
   # Check if job execution is paused for a given queue or job class.
-  # @param queue [String, nil] Queue name to check
-  # @param job_class [String, nil] Job class name to check
-  # @param label [String, nil] Label to check
-  # @return [Boolean]
+  # @param active_job Job to check by its queue, class, and labels
+  # @param queue Queue name to check
+  # @param job_class Job class name to check
+  # @param label Label to check
+  #: (?active_job: ActiveJob::Base?, ?queue: String?, ?job_class: String?, ?label: String?) -> (Symbol | bool)
   def self.paused?(active_job: nil, queue: nil, job_class: nil, label: nil)
     GoodJob::Setting.paused?(active_job: active_job, queue: queue, job_class: job_class, label: label)
   end
 
   # Get a list of all paused queues and job classes
-  # @return [Hash] Hash with :queues, :job_classes, :labels arrays of paused items
+  # @param type Return only this type of paused item: +:queues+, +:job_classes+, or +:labels+
+  # @return Hash with :queues, :job_classes, :labels arrays of paused items, or one array when +type+ is given
+  #: (?Symbol? type) -> (Hash[Symbol, Array[String]] | Array[String])
   def self.paused(type = nil)
     GoodJob::Setting.paused(type)
   end
 
   # Whether this process was initialized via the GoodJob executable (`$ good_job`)
-  # @return [Boolean]
+  #: () -> bool
   def self.cli?
     GoodJob::CLI.within_exe?
   end

@@ -71,6 +71,7 @@ module GoodJob # :nodoc:
     end)
 
     # Deletes all inactive process records.
+    #: -> void
     def self.cleanup
       inactive.find_each do |process|
         GoodJob::Job.release_process(process.id)
@@ -79,13 +80,22 @@ module GoodJob # :nodoc:
       end
     end
 
-    # @return [Integer]
+    # Memory usage of a process, in kilobytes.
+    # @param pid The process ID.
+    # @return Memory usage in kilobytes, or 0 if it cannot be read.
+    #: (Integer pid) -> Integer
     def self.memory_usage(pid)
       PROCESS_MEMORY.call(pid)
     rescue StandardError
       0
     end
 
+    # Create a process record, or update the existing record with the same ID.
+    # @param id The process ID.
+    # @param with_advisory_lock Whether to take an advisory lock on the record.
+    # @param advisory_lock_connection The connection to hold the advisory lock.
+    # @return The process record, or +nil+ if it could not be created or found.
+    #: (id: String, ?with_advisory_lock: bool, ?advisory_lock_connection: ActiveRecord::ConnectionAdapters::AbstractAdapter?) -> GoodJob::Process?
     def self.find_or_create_record(id:, with_advisory_lock: false, advisory_lock_connection: nil)
       attributes = {
         id: id,
@@ -111,6 +121,8 @@ module GoodJob # :nodoc:
       end
     end
 
+    # Information about the current process and its schedulers.
+    #: -> Hash[Symbol, untyped]
     def self.process_state
       {
         hostname: Socket.gethostname,
@@ -130,6 +142,10 @@ module GoodJob # :nodoc:
       }
     end
 
+    # Update the record with the current process state.
+    # Recreate the record if it was deleted.
+    # @return Whether the record was saved.
+    #: -> bool
     def refresh
       reload # verify the record still exists in the database
       self.state = self.class.process_state
@@ -142,6 +158,10 @@ module GoodJob # :nodoc:
       save
     end
 
+    # Refresh the record if it is stale.
+    # @param cleanup Whether to also delete inactive process records.
+    # @return Whether the record was saved, or +nil+ if it is not stale.
+    #: (?cleanup: bool) -> bool?
     def refresh_if_stale(cleanup: false)
       return unless stale?
 
@@ -150,24 +170,34 @@ module GoodJob # :nodoc:
       result
     end
 
+    # The process state, or an empty hash.
+    #: -> Hash[String, untyped]
     def state
       super || {}
     end
 
+    # @return Whether the record has not been updated recently.
+    #: -> bool
     def stale?
       return true if updated_at.nil?
 
       updated_at < STALE_INTERVAL.ago
     end
 
+    # @return Whether the record is too old to count as active.
+    #: -> bool
     def expired?
       updated_at < EXPIRED_INTERVAL.ago
     end
 
+    # The file name of the process title.
+    #: -> String
     def basename
       File.basename(state.fetch("proctitle", ""))
     end
 
+    # Scheduler stats from the process state.
+    #: -> Array[Hash[String, untyped]]
     def schedulers
       state.fetch("schedulers", [])
     end

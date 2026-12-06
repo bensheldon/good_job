@@ -36,19 +36,28 @@ module GoodJob
     self.implicit_order_column = 'created_at'
     self.ignored_columns += %w[is_discrete retried_good_job_id]
 
+    # Reads and writes the integer +lock_type+ column as a lock type name.
     module LockTypeAccessor
       LOCK_TYPES = { "advisory" => 0, "skiplocked" => 1, "hybrid" => 2 }.freeze
 
+      # Define +lock_types+ on the including class.
+      # @param klass The including class.
+      #: (Class klass) -> void
       def self.included(klass)
         klass.define_singleton_method(:lock_types) { LockTypeAccessor::LOCK_TYPES }
       end
 
+      # The lock type name, or +nil+ if the column does not exist or is not set.
+      #: -> String?
       def lock_type
         return nil unless has_attribute?(:lock_type)
 
         LockTypeAccessor::LOCK_TYPES.key(read_attribute(:lock_type))
       end
 
+      # Set the lock type.
+      # @param value Lock type name, or its integer value.
+      #: ((String | Symbol | Integer)? value) -> void
       def lock_type=(value)
         return unless has_attribute?(:lock_type)
 
@@ -232,8 +241,8 @@ module GoodJob
     class << self
       # Parse a string representing a group of queues into a more readable data
       # structure.
-      # @param string [String] Queue string
-      # @return [Hash]
+      # @param string Queue string
+      # @return
       #   How to match a given queue. It can have the following keys and values:
       #   - +{ all: true }+ indicates that all queues match.
       #   - +{ exclude: Array<String> }+ indicates the listed queue names should
@@ -245,16 +254,17 @@ module GoodJob
       # @example
       #   GoodJob::Execution.queue_parser('-queue1,queue2')
       #   => { exclude: [ 'queue1', 'queue2' ] }
+      #: (String string) -> Hash[Symbol, untyped]
       def queue_parser(string)
         string = string.strip.presence || '*'
 
         case string.first
         when '-'
           exclude_queues = true
-          string = string[1..]
+          string = string.delete_prefix('-')
         when '+'
           ordered_queues = true
-          string = string[1..]
+          string = string.delete_prefix('+')
         end
 
         queues = string.split(',').map(&:strip)
@@ -273,14 +283,22 @@ module GoodJob
         end
       end
 
+      # Arel node that extracts a JSON attribute as text.
+      # @param json The JSON column or expression.
+      # @param attr Name of the attribute to extract.
+      #: (Arel::Attributes::Attribute json, String attr) -> Arel::Nodes::Grouping
       def json_string(json, attr)
         Arel::Nodes::Grouping.new(Arel::Nodes::InfixOperation.new('->>', json, Arel::Nodes.build_quoted(attr)))
       end
 
+      # Arel attribute for the +job_class+ column.
+      #: -> Arel::Attributes::Attribute
       def params_job_class
         arel_table[:job_class]
       end
 
+      # Arel node for the execution count in +serialized_params+, cast to an integer.
+      #: -> Arel::Nodes::InfixOperation
       def params_execution_count
         Arel::Nodes::InfixOperation.new(
           '::',
@@ -289,6 +307,9 @@ module GoodJob
         )
       end
 
+      # Whether the migration that adds the unfinished jobs index has run.
+      # Warns about pending migrations if it has not.
+      #: -> bool
       def historic_finished_at_index_migrated?
         index_exists = connection_pool.with_connection do |connection|
           connection.index_name_exists?(table_name, "index_good_jobs_on_queue_name_priority_scheduled_at_unfinished")
@@ -300,12 +321,15 @@ module GoodJob
       end
 
       # Releases jobs locked by a process that is no longer running.
-      # @param locked_by_id [String] the process ID
-      # @return [void]
+      # @param locked_by_id the process ID
+      #: (String locked_by_id) -> void
       def release_process(locked_by_id)
         where(locked_by_id: locked_by_id).update_all(locked_by_id: nil, locked_at: nil) # rubocop:disable Rails/SkipsModelValidations
       end
 
+      # Whether the migration that adds the lock type index has run.
+      # Warns about pending migrations if it has not.
+      #: -> bool
       def lock_type_migrated?
         index_exists = connection_pool.with_connection do |connection|
           connection.index_name_exists?(table_name, :index_good_jobs_for_candidate_dequeue_unlocked)
@@ -319,12 +343,15 @@ module GoodJob
       # Returns true if the lock_type column exists on the good_jobs table.
       # Used to guard lock_type writes for zero-downtime deployment safety:
       # if the migration hasn't run yet, all strategies fall back to :advisory.
+      #: -> bool
       def lock_type_column_exists?
         return @_lock_type_column_exists if defined?(@_lock_type_column_exists)
 
         @_lock_type_column_exists = connection_pool.with_connection { |conn| conn.column_exists?(table_name, :lock_type) }
       end
 
+      # Clear cached column information, including whether the +lock_type+ column exists.
+      #: -> void
       def reset_column_information
         remove_instance_variable(:@_lock_type_column_exists) if instance_variable_defined?(:@_lock_type_column_exists)
         super
@@ -332,6 +359,8 @@ module GoodJob
 
       # Returns the effective lock strategy, falling back to :advisory if the
       # lock_type column hasn't been migrated yet.
+      # @param strategy The configured lock strategy.
+      #: (?Symbol strategy) -> Symbol
       def effective_lock_strategy(strategy = GoodJob.configuration.lock_strategy)
         return :advisory unless lock_type_column_exists?
 
@@ -339,11 +368,18 @@ module GoodJob
       end
     end
 
+    # Build a new, unsaved job from an Active Job instance.
+    # @param active_job The job to build from.
+    # @param scheduled_at When the job should run. Defaults to the Active Job's +scheduled_at+.
+    #: (ActiveJob::Base active_job, ?scheduled_at: (Time | ActiveSupport::TimeWithZone)?) -> GoodJob::Job
     def self.build_for_enqueue(active_job, scheduled_at: nil)
       new(**enqueue_args(active_job, scheduled_at: scheduled_at))
     end
 
     # Construct arguments for GoodJob::Job from an ActiveJob instance.
+    # @param active_job The job to build arguments from.
+    # @param scheduled_at When the job should run. Defaults to the Active Job's +scheduled_at+.
+    #: (ActiveJob::Base active_job, ?scheduled_at: (Time | ActiveSupport::TimeWithZone)?) -> Hash[Symbol, untyped]
     def self.enqueue_args(active_job, scheduled_at: nil)
       reenqueued_current_job = CurrentThread.active_job_id && CurrentThread.active_job_id == active_job.job_id
       current_job = CurrentThread.job
@@ -367,10 +403,11 @@ module GoodJob
                                         now
                                       end
 
-      execution_args[:concurrency_key] = active_job.good_job_concurrency_key if active_job.respond_to?(:good_job_concurrency_key)
+      execution_args[:concurrency_key] = active_job.try(:good_job_concurrency_key) if active_job.respond_to?(:good_job_concurrency_key)
 
-      if active_job.respond_to?(:good_job_labels) && active_job.good_job_labels.any?
-        labels = active_job.good_job_labels.dup
+      job_labels = active_job.try(:good_job_labels)
+      if job_labels&.any?
+        labels = job_labels.dup
         labels.map! { |label| label.to_s.strip.presence }
         labels.tap(&:compact!).tap(&:uniq!)
         execution_args[:labels] = labels
@@ -392,13 +429,17 @@ module GoodJob
 
     # Finds the next eligible Execution, acquire an advisory lock related to it, and
     # executes the job.
-    # @yield [Execution, nil] The next eligible Execution, or +nil+ if none found, before it is performed.
-    # @return [ExecutionResult, nil]
+    # @param lock_id Process UUID used as the lock identifier
+    # @param parsed_queues Optional parsed queue config
+    # @param queue_select_limit Optional candidate selection limit
+    # @yield The next eligible job, or +nil+ if none found, before it is performed.
+    # @return
     #   If a job was executed, returns an array with the {Execution} record, the
     #   return value for the job's +#perform+ method, and the exception the job
     #   raised, if any (if the job raised, then the second array entry will be
     #   +nil+). If there were no jobs to execute, returns +nil+.
-    def self.perform_with_advisory_lock(lock_id:, parsed_queues: nil, queue_select_limit: nil)
+    #: (lock_id: String?, ?parsed_queues: Hash[Symbol, untyped]?, ?queue_select_limit: Integer?) ?{ (GoodJob::Job?) -> void } -> GoodJob::ExecutionResult?
+    def self.perform_with_advisory_lock(lock_id:, parsed_queues: nil, queue_select_limit: nil, &block)
       unfinished.dequeueing_ordered(parsed_queues)
                 .only_scheduled
                 .exclude_paused
@@ -415,12 +456,13 @@ module GoodJob
     end
 
     # Dispatches to the appropriate perform method based on lock_strategy.
-    # @param lock_id [String] Process UUID used as the lock identifier
-    # @param parsed_queues [Hash] Optional parsed queue config
-    # @param queue_select_limit [Integer, nil] Optional candidate selection limit
-    # @param lock_strategy [Symbol] One of :advisory, :skiplocked, :hybrid
-    # @yield [Job, nil] The claimed job, or nil if none found
-    # @return [ExecutionResult, nil]
+    # @param lock_id Process UUID used as the lock identifier
+    # @param parsed_queues Optional parsed queue config
+    # @param queue_select_limit Optional candidate selection limit
+    # @param lock_strategy One of :advisory, :skiplocked, :hybrid
+    # @yield The claimed job, or nil if none found
+    # @return The result of the job, or +nil+ if no job was found.
+    #: (lock_id: String?, ?parsed_queues: Hash[Symbol, untyped]?, ?queue_select_limit: Integer?, ?lock_strategy: Symbol) ?{ (GoodJob::Job?) -> void } -> GoodJob::ExecutionResult?
     def self.perform_with_lock(lock_id:, parsed_queues: nil, queue_select_limit: nil, lock_strategy: :advisory, &block)
       lock_strategy = effective_lock_strategy(lock_strategy)
       case lock_strategy
@@ -436,7 +478,7 @@ module GoodJob
     # @param parsed_queues [Hash] Optional parsed queue config
     # @yield [Job, nil] The claimed job, or nil if none found
     # @return [ExecutionResult, nil]
-    def self.perform_with_skip_locked(lock_id:, parsed_queues: nil)
+    def self.perform_with_skip_locked(lock_id:, parsed_queues: nil, &block)
       unfinished.where(locked_by_id: nil)
                 .dequeueing_ordered(parsed_queues)
                 .only_scheduled
@@ -459,7 +501,7 @@ module GoodJob
     # @param parsed_queues [Hash] Optional parsed queue config
     # @yield [Job, nil] The claimed job, or nil if none found
     # @return [ExecutionResult, nil]
-    def self.perform_with_hybrid_lock(lock_id:, parsed_queues: nil)
+    def self.perform_with_hybrid_lock(lock_id:, parsed_queues: nil, &block)
       unfinished.where(locked_by_id: nil)
                 .dequeueing_ordered(parsed_queues)
                 .only_scheduled
@@ -477,10 +519,10 @@ module GoodJob
     end
 
     # Fetches the scheduled execution time of the next eligible Execution(s).
-    # @param after [DateTime]
-    # @param limit [Integer]
-    # @param now_limit [Integer, nil]
-    # @return [Array<DateTime>]
+    # @param after Find jobs scheduled after this time. Defaults to now.
+    # @param limit Number of future timestamps to return.
+    # @param now_limit Number of past timestamps to return.
+    #: (?after: (DateTime | Time)?, ?limit: Integer?, ?now_limit: Integer?) -> Array[DateTime | Time]
     def self.next_scheduled_at(after: nil, limit: 100, now_limit: nil)
       query = unfinished.where(locked_by_id: nil).schedule_ordered
 
@@ -499,18 +541,20 @@ module GoodJob
     end
 
     # Places an ActiveJob job on a queue by creating a new {Execution} record.
-    # @param active_job [ActiveJob::Base]
+    # @param active_job
     #   The job to enqueue.
-    # @param scheduled_at [Float]
-    #   Epoch timestamp when the job should be executed, if blank will delegate to the ActiveJob instance
-    # @param create_with_advisory_lock [Boolean]
+    # @param scheduled_at
+    #   When the job should run. If blank, the Active Job instance's +scheduled_at+ is used.
+    # @param create_with_advisory_lock
     #   Whether to establish a lock on the {Execution} record after it is created.
-    # @param lock_id [String, nil]
+    # @param lock_id
     #   When provided, sets locked_by_id/locked_at/lock_type on the job at creation (for inline non-advisory claiming).
-    # @param lock_type [Symbol, nil]
+    # @param lock_type
     #   The lock type to record when +lock_id+ is given (e.g. +:skiplocked+, +:hybrid+).
-    # @return [Execution]
-    #   The new {Execution} instance representing the queued ActiveJob job.
+    # @return
+    #   The new job record for the queued ActiveJob job, or +false+ if a cron job with the same key was already enqueued.
+    #: (ActiveJob::Base active_job, ?scheduled_at: (Time | ActiveSupport::TimeWithZone)?, ?create_with_advisory_lock: bool,
+    #|  ?lock_id: String?, ?lock_type: Symbol?) -> (GoodJob::Job | false)
     def self.enqueue(active_job, scheduled_at: nil, create_with_advisory_lock: false, lock_id: nil, lock_type: nil)
       ActiveSupport::Notifications.instrument("enqueue_job.good_job", { active_job: active_job, scheduled_at: scheduled_at, create_with_advisory_lock: create_with_advisory_lock }) do |instrument_payload|
         current_job = CurrentThread.job
@@ -559,14 +603,23 @@ module GoodJob
       end
     end
 
+    # Format an error as a string for the +error+ column.
+    # @param error The error to format.
+    # @raise [ArgumentError] if +error+ is not an Exception.
+    #: (untyped error) -> String
     def self.format_error(error)
       raise ArgumentError unless error.is_a?(Exception)
 
       [error.class.to_s, ERROR_MESSAGE_SEPARATOR, error.message].join
     end
 
-    # When code needs to optionally handle enqueue_after_transaction_commit
-    def self.defer_after_commit_maybe(good_job_or_active_job_classes)
+    # Supports jobs that use +enqueue_after_transaction_commit+.
+    # If any of the classes enqueue after commit, the block runs after all transactions commit.
+    # Otherwise the block runs now.
+    # @param good_job_or_active_job_classes Jobs, job class names, or Active Job classes to check.
+    # @yield Whether the block was deferred until after commit.
+    #: (untyped good_job_or_active_job_classes) { (bool) -> void } -> void
+    def self.defer_after_commit_maybe(good_job_or_active_job_classes, &block)
       if enqueue_after_commit?(good_job_or_active_job_classes)
         ActiveRecord.after_all_transactions_commit { yield(true) }
       else
@@ -574,6 +627,9 @@ module GoodJob
       end
     end
 
+    # Whether any of the classes enqueue jobs after the transaction commits.
+    # @param good_job_or_active_job_classes Jobs, job class names, or Active Job classes to check.
+    #: (untyped good_job_or_active_job_classes) -> bool
     def self.enqueue_after_commit?(good_job_or_active_job_classes)
       good_job_or_active_job_classes = Array(good_job_or_active_job_classes)
 
@@ -600,7 +656,7 @@ module GoodJob
 
     # The most recent error message.
     # If the job has been retried, the error will be fetched from the previous {Execution} record.
-    # @return [String]
+    #: -> String?
     def recent_error
       GoodJob.deprecator.warn(<<~DEPRECATION)
         The `GoodJob::Job#recent_error` method is deprecated and will be removed in the next major release.
@@ -611,7 +667,7 @@ module GoodJob
     end
 
     # Errors for the job to be displayed in the Dashboard.
-    # @return [String]
+    #: -> String?
     def display_error
       return error if error.present?
 
@@ -621,7 +677,7 @@ module GoodJob
     end
 
     # Return formatted serialized_params for display in the dashboard
-    # @return [Hash]
+    #: -> Hash[untyped, untyped]
     def display_serialized_params
       serialized_params.merge({
                                 "arguments" => display_arguments,
@@ -630,17 +686,19 @@ module GoodJob
     end
 
     # Used when displaying this job in the GoodJob dashboard.
-    # @return [String]
+    #: -> String?
     def display_name
       job_class
     end
 
+    # Number of times the job has been executed.
+    #: -> Integer
     def executions_count
       super || 0
     end
 
     # Tests whether the job is being executed right now.
-    # @return [Boolean]
+    #: -> bool
     def running?
       # Avoid N+1 Query: `.includes_advisory_locks`
       if has_attribute?(:locktype)
@@ -651,26 +709,27 @@ module GoodJob
     end
 
     # Tests whether the job has finished (succeeded or discarded).
-    # @return [Boolean]
+    #: -> bool
     def finished?
       finished_at.present?
     end
 
     # Tests whether the job has finished but with an error.
-    # @return [Boolean]
+    #: -> bool
     def discarded?
       finished? && error.present?
     end
 
     # Tests whether the job has finished without error
-    # @return [Boolean]
+    #: -> bool
     def succeeded?
       finished? && !discarded?
     end
 
     # Retry a job that has errored and been discarded.
     # This action will create a new {Execution} record for the job.
-    # @return [ActiveJob::Base]
+    # @return The new Active Job instance for the retry.
+    #: -> ActiveJob::Base?
     def retry_job
       Rails.application.executor.wrap do
         with_appropriate_lock do |reloaded|
@@ -718,7 +777,8 @@ module GoodJob
 
     # Discard a job so that it will not be executed further.
     # This action will add a {DiscardJobError} to the job's {Execution} and mark it as finished.
-    # @return [void]
+    # @param message Error message to record on the job.
+    #: (String message) -> void
     def discard_job(message)
       with_appropriate_lock do
         _discard_job(message)
@@ -728,13 +788,15 @@ module GoodJob
     # Force discard a job so that it will not be executed further. Force discard allows discarding
     # a running job.
     # This action will add a {DiscardJobError} to the job's {Execution} and mark it as finished.
+    # @param message Error message to record on the job.
+    #: (String message) -> void
     def force_discard_job(message)
       _discard_job(message)
     end
 
     # Reschedule a scheduled job so that it executes immediately (or later) by the next available execution thread.
-    # @param scheduled_at [DateTime, Time] When to reschedule the job
-    # @return [void]
+    # @param scheduled_at When to reschedule the job
+    #: (?(DateTime | Time | ActiveSupport::TimeWithZone) scheduled_at) -> void
     def reschedule_job(scheduled_at = Time.current)
       with_appropriate_lock do |reloaded|
         reload unless reloaded
@@ -745,7 +807,7 @@ module GoodJob
     end
 
     # Destroy all of a discarded or finished job's executions from the database so that it will no longer appear on the dashboard.
-    # @return [void]
+    #: -> void
     def destroy_job
       with_appropriate_lock do
         raise ActionForStateMismatchError if finished_at.blank?
@@ -756,9 +818,11 @@ module GoodJob
 
     # Build an ActiveJob instance and deserialize the arguments, using `#active_job_data`.
     #
-    # @param ignore_deserialization_errors [Boolean]
+    # @param ignore_deserialization_errors
     #   Whether to ignore ActiveJob::DeserializationError and NameError when deserializing the arguments.
     #   This is most useful if you aren't planning to use the arguments directly.
+    # @return The Active Job instance, or +nil+ if deserialization failed and errors are ignored.
+    #: (?ignore_deserialization_errors: bool) -> ActiveJob::Base?
     def active_job(ignore_deserialization_errors: false)
       ActiveJob::Base.deserialize(active_job_data).tap do |aj|
         aj.send(:deserialize_arguments_if_needed)
@@ -770,12 +834,13 @@ module GoodJob
     end
 
     # Execute the ActiveJob job this {Execution} represents.
-    # @param lock_id [String] Process UUID used as the lock identifier
-    # @param already_claimed [Boolean] When true, skips writing lock columns (already set by CTE claim)
-    # @return [ExecutionResult]
-    #   An array of the return value of the job's +#perform+ method and the
+    # @param lock_id Process UUID used as the lock identifier
+    # @param already_claimed When true, skips writing the lock columns because the CTE claim already set them.
+    # @return
+    #   The return value of the job's +#perform+ method and the
     #   exception raised by the job, if any. If the job completed successfully,
-    #   the second array entry (the exception) will be +nil+ and vice versa.
+    #   the exception will be +nil+ and vice versa.
+    #: (lock_id: String?, ?already_claimed: bool) -> GoodJob::ExecutionResult
     def perform(lock_id:, already_claimed: false)
       run_callbacks(:perform) do
         raise PreviouslyPerformedError, 'Cannot perform a job that has already been performed' if finished_at
@@ -815,7 +880,7 @@ module GoodJob
             }
             job_attrs = {
               performed_at: job_performed_at,
-              executions_count: ((executions_count || 0) + 1),
+              executions_count: executions_count + 1,
             }
             unless already_claimed
               job_attrs[:locked_by_id] = lock_id
@@ -933,18 +998,22 @@ module GoodJob
     end
 
     # Tests whether this job is safe to be executed by this thread.
-    # @return [Boolean]
+    #: -> bool
     def executable?
       reload.finished_at.blank?
     rescue ActiveRecord::RecordNotFound
       false
     end
 
+    # The execution number of the next run of this job.
+    #: -> Integer
     def number
       serialized_params.fetch('executions', 0) + 1
     end
 
-    # Time between when this job was expected to run and when it started running
+    # Time between when this job was expected to run and when it started running.
+    # @return Seconds, or +nil+ if the job is not yet due.
+    #: -> Float?
     def queue_latency
       now = Time.zone.now
       expected_start = scheduled_at || created_at
@@ -953,11 +1022,15 @@ module GoodJob
       actual_start - expected_start unless expected_start >= now
     end
 
-    # Time between when this job started and finished
+    # Time between when this job started and finished.
+    # @return Seconds, or +nil+ if the job has not started.
+    #: -> Float?
     def runtime_latency
       (finished_at || Time.zone.now) - performed_at if performed_at
     end
 
+    # State that schedulers check before running this job.
+    #: -> Hash[Symbol, untyped]
     def job_state
       state = { queue_name: queue_name }
       state[:scheduled_at] = scheduled_at if scheduled_at
@@ -969,6 +1042,7 @@ module GoodJob
     # Releases concurrency claims after the job's execution has been committed,
     # promoting waiting jobs. Failures are reported but do not affect the finished job;
     # leftover claims are removed by process and job cleanup.
+    #: -> void
     def release_concurrency_claims
       return unless GoodJob::ConcurrencyClaim.table_exists?
       return unless job_class&.safe_constantize.respond_to?(:good_job_concurrency_rules)
@@ -978,7 +1052,11 @@ module GoodJob
       GoodJob._on_thread_error(e)
     end
 
-    def with_appropriate_lock
+    # Lock the job using the configured lock strategy while the block runs.
+    # @yield Whether the job was reloaded while taking the lock.
+    # @return The block's return value.
+    #: [R] { (bool) -> R } -> R
+    def with_appropriate_lock(&block)
       if self.class.effective_lock_strategy == :skiplocked
         transaction do
           reload(lock: "FOR NO KEY UPDATE")
@@ -989,6 +1067,10 @@ module GoodJob
       end
     end
 
+    # Mark the job as discarded with a {DiscardJobError}.
+    # @param message Error message to record on the job.
+    # @raise [ActionForStateMismatchError] if the job has already finished.
+    #: (String message) -> void
     def _discard_job(message)
       active_job = self.active_job(ignore_deserialization_errors: true)
 
@@ -1024,15 +1106,22 @@ module GoodJob
       end
     end
 
+    # Run the block with no current batch.
+    # @yield Code that runs without a current batch.
+    #: { () -> void } -> void
     def reset_batch_values(&block)
       GoodJob::Batch.within_thread(batch_id: nil, batch_callback_id: nil, &block)
     end
 
+    # Continue the job's batch and callback batch after the job finishes.
+    #: -> void
     def continue_discard_or_finish_batch
       batch&._continue_discard_or_finish(self)
       callback_batch&._continue_discard_or_finish
     end
 
+    # Serialized Active Job data, with GoodJob values added, for deserializing the job.
+    #: -> Hash[String, untyped]
     def active_job_data
       serialized_params.deep_dup
                        .tap do |job_data|
@@ -1042,6 +1131,9 @@ module GoodJob
       end
     end
 
+    # Whether to keep the job record after it finishes, based on +GoodJob.preserve_job_records+.
+    # @param result The result of performing the job.
+    #: (GoodJob::ExecutionResult result) -> bool
     def preserve_job_record?(result)
       return true if GoodJob.preserve_job_records == true
       return true if result.unhandled_error && GoodJob.preserve_job_records == :on_unhandled_error

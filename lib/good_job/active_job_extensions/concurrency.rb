@@ -3,6 +3,7 @@
 
 module GoodJob
   module ActiveJobExtensions
+    # Limits and throttles how many jobs run or enqueue at once.
     module Concurrency
       extend ActiveSupport::Concern
 
@@ -10,7 +11,10 @@ module GoodJob
       # The lock and claim key for a rule without a label or key, which counts all jobs.
       ALL_KEY = "all"
 
+      # Raised when a job exceeds a concurrency limit.
       class ConcurrencyExceededError < StandardError
+        # Concurrency errors have no backtrace because they are expected.
+        #: -> Array[String]
         def backtrace
           [] # suppress backtrace
         end
@@ -18,9 +22,13 @@ module GoodJob
 
       ThrottleExceededError = Class.new(ConcurrencyExceededError)
 
+      # A single concurrency rule defined on a job class.
       class Rule
         attr_reader :label, :apply_label, :total_limit, :enqueue_limit, :perform_limit, :enqueue_throttle, :perform_throttle
 
+        # @param config Rule options, such as +label:+, +key:+ and limits.
+        # @raise [ArgumentError] if +apply_label+ is set without a +label+.
+        #: (Hash[Symbol, untyped] config) -> void
         def initialize(config)
           @label = config[:label]
           @apply_label = config[:apply_label] || false
@@ -38,21 +46,30 @@ module GoodJob
           GoodJob.deprecator.warn("Supplying both `label:` and `key:` arguments to `good_job_concurrency_rule` is deprecated. Locks use the `label:` value; `key:` is ignored. Remove `key:` from the rule.")
         end
 
+        # The configured concurrency key, or nil when none was given.
+        #: -> untyped
         def key
           @key.equal?(GoodJob::NONE) ? nil : @key
         end
 
         # The label to apply to the job when the rule is defined with +apply_label: true+.
-        # @return [String, nil]
+        # @param job The job to resolve the label for.
+        #: (ActiveJob::Base & GoodJob::ActiveJobExtensions::Labels job) -> String?
         def applied_label(job)
           resolve_label(job) if @apply_label
         end
 
         # Whether the rule limits or throttles jobs at enqueue time.
+        #: -> bool
         def enqueue_limited?
           @total_limit.present? || @enqueue_limit.present? || @enqueue_throttle.present?
         end
 
+        # Check the rule against a job.
+        # @param job The job to check.
+        # @param stage Either +:enqueue+ or +:perform+.
+        # @return +:limit+ or +:throttle+ when the rule is exceeded, otherwise nil.
+        #: (ActiveJob::Base & GoodJob::ActiveJobExtensions::Labels job, Symbol stage) -> Symbol?
         def evaluate(job, stage)
           resolved_label = resolve_label(job)
           # A rule with a label that resolves to blank does not apply
@@ -78,10 +95,12 @@ module GoodJob
 
         private
 
+        #: -> bool
         def key_explicit?
           !@key.equal?(GoodJob::NONE)
         end
 
+        #: (ActiveJob::Base & GoodJob::ActiveJobExtensions::Labels job, String? label) -> untyped
         def resolve_key(job, label)
           if label.present?
             "label:#{label}"
@@ -95,6 +114,7 @@ module GoodJob
           end
         end
 
+        #: (ActiveJob::Base & GoodJob::ActiveJobExtensions::Labels job) -> String?
         def resolve_label(job)
           return if @label.blank?
 
@@ -102,6 +122,7 @@ module GoodJob
           label.to_s.strip.presence
         end
 
+        #: (ActiveJob::Base & GoodJob::ActiveJobExtensions::Labels job, untyped value) -> Numeric?
         def resolve_limit(job, value)
           return nil if value.nil?
 
@@ -110,6 +131,7 @@ module GoodJob
           value
         end
 
+        #: (ActiveJob::Base & GoodJob::ActiveJobExtensions::Labels job, untyped value) -> Array[untyped]?
         def resolve_throttle(job, value)
           return nil if value.nil?
 
@@ -119,6 +141,7 @@ module GoodJob
         end
 
         # The claim key for the jobs counted by +query_scope+.
+        #: (String? label, untyped key) -> String
         def scoped_key(label, key)
           if label.present?
             "label:#{label}"
@@ -129,6 +152,7 @@ module GoodJob
           end
         end
 
+        #: (String? label, untyped key) -> ActiveRecord::Relation
         def query_scope(label, key)
           if label.present?
             GoodJob::Job.labeled(label)
@@ -139,6 +163,7 @@ module GoodJob
           end
         end
 
+        #: (Numeric? limit, Array[untyped]? throttle, ActiveJob::Base & GoodJob::ActiveJobExtensions::Labels job, untyped key, String? label, ?enqueue_limit_flag: bool) -> Symbol?
         def check_enqueue(limit, throttle, job, key, label, enqueue_limit_flag: false)
           return nil if label.present? && job.good_job_labels.none? { |job_label| job_label.to_s.strip == label }
 
@@ -193,6 +218,7 @@ module GoodJob
           exceeded
         end
 
+        #: (Numeric? limit, Array[untyped]? throttle, ActiveJob::Base & GoodJob::ActiveJobExtensions::Labels job, untyped key, String? label) -> Symbol?
         def check_perform(limit, throttle, job, key, label)
           return nil if label.present? && job.good_job_labels.none? { |job_label| job_label.to_s.strip == label }
 
@@ -262,7 +288,11 @@ module GoodJob
         end
       end
 
+      # Methods prepended to the job class.
       module Prepends
+        # Restore the concurrency key from serialized job data.
+        # @param job_data Serialized job data.
+        #: (Hash[String, untyped] job_data) -> void
         def deserialize(job_data)
           super
           self.good_job_concurrency_key = job_data['good_job_concurrency_key']
@@ -330,6 +360,9 @@ module GoodJob
         # enqueue callback chain. The concurrency check then runs after enqueue callbacks that are
         # defined later in the class or its subclasses (e.g. a +before_enqueue+ that applies
         # +good_job_labels+).
+        # @param name The callback chain name.
+        # @param filter_list Callback filters and options.
+        #: (Symbol | String name, *untyped filter_list) ?{ (?) -> untyped } -> void
         def set_callback(name, *filter_list, &block)
           super
           _good_job_concurrency_check_last if name.to_sym == :enqueue
@@ -337,6 +370,7 @@ module GoodJob
 
         private
 
+        #: -> void
         def _good_job_concurrency_check_last
           [self, *descendants].each do |klass|
             chain = klass._enqueue_callbacks
@@ -353,6 +387,15 @@ module GoodJob
 
         public
 
+        # Define a concurrency limit for the job class. Deprecated in favor of {#good_job_concurrency_rule}.
+        # @param total_limit Maximum jobs enqueued and performing.
+        # @param enqueue_limit Maximum jobs enqueued.
+        # @param perform_limit Maximum jobs performing.
+        # @param enqueue_throttle A +[count, period]+ throttle on enqueue.
+        # @param perform_throttle A +[count, period]+ throttle on perform.
+        # @param key The concurrency key, or a proc that returns it.
+        #: (?total_limit: untyped, ?enqueue_limit: untyped, ?perform_limit: untyped, ?enqueue_throttle: untyped,
+        #|  ?perform_throttle: untyped, ?key: untyped) -> void
         def good_job_control_concurrency_with(
           total_limit: NONE,
           enqueue_limit: NONE,
@@ -383,6 +426,16 @@ module GoodJob
         # include keys such as :label, :apply_label, :key (deprecated), and
         # stage-specific settings like :enqueue_limit, :enqueue_throttle,
         # :perform_limit, :perform_throttle, and :total_limit.
+        # @param label The label of jobs the rule counts, or a proc that returns it.
+        # @param apply_label Whether to apply the label to the job.
+        # @param key Deprecated. The concurrency key, or a proc that returns it.
+        # @param total_limit Maximum jobs enqueued and performing.
+        # @param enqueue_limit Maximum jobs enqueued.
+        # @param perform_limit Maximum jobs performing.
+        # @param enqueue_throttle A +[count, period]+ throttle on enqueue.
+        # @param perform_throttle A +[count, period]+ throttle on perform.
+        #: (?label: untyped, ?apply_label: untyped, ?key: untyped, ?total_limit: untyped, ?enqueue_limit: untyped,
+        #|  ?perform_limit: untyped, ?enqueue_throttle: untyped, ?perform_throttle: untyped) -> void
         def good_job_concurrency_rule(
           label: NONE,
           apply_label: NONE,
@@ -418,7 +471,7 @@ module GoodJob
 
       # Whether the job is subject to enqueue-time concurrency checks
       # and so must be enqueued individually rather than in bulk.
-      # @return [Boolean]
+      #: -> bool
       def good_job_enqueue_concurrency_controlled?
         config = self.class.good_job_concurrency_config
         legacy = good_job_concurrency_key.present? && (config[:enqueue_limit] || config[:total_limit]).present?
@@ -426,13 +479,15 @@ module GoodJob
       end
 
       # Existing or dynamically generated concurrency key
-      # @return [Object] concurrency key
+      # @return concurrency key
+      #: -> untyped
       def good_job_concurrency_key
         @good_job_concurrency_key || _good_job_concurrency_key
       end
 
       # Generates the concurrency key from the configuration
-      # @return [Object] concurrency key
+      # @return concurrency key
+      #: -> untyped
       def _good_job_concurrency_key
         return _good_job_default_concurrency_key unless self.class.good_job_concurrency_config.key?(:key)
 
@@ -446,13 +501,15 @@ module GoodJob
       end
 
       # Generates the default concurrency key when the configuration doesn't provide one
-      # @return [String] concurrency key
+      # @return concurrency key
+      #: -> String
       def _good_job_default_concurrency_key
         self.class.name.to_s
       end
 
       private
 
+      #: -> void
       def _good_job_concurrency_before_enqueue
         # Don't attempt to enforce concurrency limits with other queue adapters.
         return unless self.class.queue_adapter.is_a?(GoodJob::Adapter)

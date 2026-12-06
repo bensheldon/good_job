@@ -22,6 +22,8 @@ module GoodJob
     # Prepended to the Rails application's singleton class so that +Rails.application.ractorize!+
     # also makes GoodJob's global state shareable.
     module ApplicationExtension
+      # Make GoodJob's global state shareable, then ractorize the application.
+      #: -> untyped
       def ractorize!
         GoodJob.ractorize!
         super
@@ -33,19 +35,21 @@ module GoodJob
 
     class << self
       # Whether the current Rails version supports Ractors.
-      # @return [Boolean]
+      #: -> bool
       def enabled?
         NATIVE
       end
 
       # Whether the current Ractor is the main Ractor.
-      # @return [Boolean]
+      #: -> bool
       def main?
         NATIVE ? ActiveSupport::Ractors.main? : true
       end
 
       # Deep-freezes +obj+ so it can be shared across Ractors.
-      # @return [Object]
+      # @param obj The object to freeze.
+      # @return the frozen object
+      #: [T] (T obj) -> T
       def make_shareable(obj)
         NATIVE ? ActiveSupport::Ractors.make_shareable(obj) : obj
       end
@@ -54,7 +58,9 @@ module GoodJob
       # shareable. If it cannot be made shareable, the application's
       # +ActiveSupport::Ractors.unshareable_proc_action+ decides whether to
       # raise, warn, or return it unchanged.
-      # @return [Object]
+      # @param obj The object to make shareable.
+      # @return the object, which may be shareable
+      #: [T] (T obj) -> T
       def try_make_shareable(obj)
         return obj unless NATIVE
 
@@ -67,7 +73,9 @@ module GoodJob
 
       # Attempts to make a user-provided proc shareable, according to the
       # application's +ActiveSupport::Ractors.unshareable_proc_action+.
-      # @return [Proc, nil]
+      # @param proc The proc to make shareable.
+      # @return the proc, which may be shareable
+      #: (untyped proc) -> untyped
       def try_shareable_proc(proc)
         return proc unless NATIVE && proc.is_a?(Proc)
 
@@ -77,6 +85,10 @@ module GoodJob
       # Runs the block on the main Ractor and returns its (shareable) result.
       # When already on the main Ractor, or Ractors are unsupported, the block
       # is called directly.
+      # @param obj The object to evaluate the block on.
+      # @yield Evaluated in the context of +obj+.
+      # @return the result of the block
+      #: (?untyped obj) { (?) -> untyped } -> untyped
       def on_main(obj = nil, &block)
         if NATIVE
           ActiveSupport::Ractors.on_main(obj, &block)
@@ -88,6 +100,10 @@ module GoodJob
       # Returns the value stored under +key+ for the current Ractor,
       # initializing it with the block on first access. Without Ractor
       # support, the value is process-wide.
+      # @param key The storage key.
+      # @yield Returns the initial value.
+      # @return the stored value
+      #: (untyped key) { () -> untyped } -> untyped
       def local(key, &block)
         if NATIVE
           ActiveSupport::Ractors.store_if_absent(key, &block)

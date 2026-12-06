@@ -15,9 +15,10 @@ module GoodJob # :nodoc:
     include InstanceRegistry
 
     # Task observer for cron task
-    # @param time [Time]
-    # @param output [Object]
-    # @param thread_error [Exception]
+    # @param time The time the task completed.
+    # @param output The value returned by the task.
+    # @param thread_error An error raised by the task.
+    #: (Time time, untyped output, Exception? thread_error) -> void
     def self.task_observer(time, output, thread_error) # rubocop:disable Lint/UnusedMethodArgument
       return if thread_error.is_a? Concurrent::CancelledOperationError
 
@@ -28,10 +29,12 @@ module GoodJob # :nodoc:
     # @return [Array<CronEntry>]
     attr_reader :cron_entries
 
-    # @param cron_entries [Array<CronEntry>]
-    # @param start_on_initialize [Boolean]
-    # @param graceful_restart_period [ActiveSupport::Duration, nil]
-    # @param executor [Concurrent::Executor]
+    # Create a new CronManager.
+    # @param cron_entries The cron entries to schedule.
+    # @param start_on_initialize Whether to start scheduling immediately.
+    # @param graceful_restart_period How far back to enqueue jobs that were missed while restarting.
+    # @param executor The executor that runs the scheduled tasks.
+    #: (?Array[GoodJob::CronEntry] cron_entries, ?start_on_initialize: bool, ?graceful_restart_period: ActiveSupport::Duration?, ?executor: Concurrent::ExecutorService) -> void
     def initialize(cron_entries = [], start_on_initialize: false, graceful_restart_period: nil, executor: Concurrent.global_io_executor)
       @executor = executor
       @running = false
@@ -44,6 +47,7 @@ module GoodJob # :nodoc:
     end
 
     # Schedule tasks that will enqueue jobs based on their schedule
+    #: -> void
     def start
       register_instance
       ActiveSupport::Notifications.instrument("cron_manager_start.good_job", cron_entries: cron_entries) do
@@ -57,7 +61,8 @@ module GoodJob # :nodoc:
     end
 
     # Stop/cancel any scheduled tasks
-    # @param timeout [Numeric, nil] Unused but retained for compatibility
+    # @param timeout Unused but retained for compatibility
+    #: (?timeout: Numeric?) -> void
     def shutdown(timeout: nil) # rubocop:disable Lint/UnusedMethodArgument
       @running = false
       @tasks.each_value(&:cancel)
@@ -65,35 +70,38 @@ module GoodJob # :nodoc:
     end
 
     # Stop and restart
-    # @param timeout [Numeric, nil] Unused but retained for compatibility
+    # @param timeout Unused but retained for compatibility
+    #: (?timeout: Numeric?) -> void
     def restart(timeout: nil) # rubocop:disable Lint/UnusedMethodArgument
       shutdown
       start
     end
 
     # Tests whether the manager is running.
-    # @return [Boolean, nil]
+    #: -> bool
     def running?
       @running
     end
 
     # Tests whether the manager is shutdown.
-    # @return [Boolean, nil]
+    #: -> bool
     def shutdown?
       !running?
     end
 
     # Enqueues a scheduled task
-    # @param cron_entry [CronEntry] the CronEntry object to schedule
-    # @param at [Time, nil] When a task needs to optionally be rescheduled because of clock-drift or other inaccuracy
-    # @param previously_at [Time, nil] the last +in-memory+ scheduled time the cron task was intended to run
+    # @param cron_entry the CronEntry object to schedule
+    # @param at Time to run the task. Used to reschedule it after clock drift or other inaccuracy.
+    # @param previously_at The last in-memory time that the cron task was scheduled to run.
+    #: (GoodJob::CronEntry cron_entry, ?at: (Time | ActiveSupport::TimeWithZone)?, ?previously_at: (Time | ActiveSupport::TimeWithZone)?) -> void
     def create_task(cron_entry, at: nil, previously_at: nil)
       cron_at = at || cron_entry.next_at(previously_at: previously_at)
       return unless cron_at
 
       # ScheduledTask runs immediately if delay is <= 0.01; avoid ever scheduling the task before the intended time
       # https://github.com/ruby-concurrency/concurrent-ruby/blob/56227a4c3ebdd53b8b0976eb8296ceb7a093496f/lib/concurrent-ruby/concurrent/executor/timer_set.rb#L97
-      delay = cron_at <= Time.current ? 0.0 : [(cron_at - Time.current).to_f, 0.02].max
+      seconds_until_cron_at = (cron_at - Time.current).to_f
+      delay = seconds_until_cron_at <= 0 ? 0.0 : [seconds_until_cron_at, 0.02].max
 
       future = Concurrent::ScheduledTask.new(delay, args: [self, cron_entry, cron_at, previously_at], executor: @executor) do |thr_manager, thr_cron_entry, thr_cron_at|
         if thr_cron_at && thr_cron_at > Time.current
@@ -116,7 +124,8 @@ module GoodJob # :nodoc:
 
     # Uses the graceful restart period to re-enqueue jobs that were scheduled to run during the period.
     # The existing uniqueness logic should ensure this does not create duplicate jobs.
-    # @param cron_entry [CronEntry] the CronEntry object to schedule
+    # @param cron_entry the CronEntry object to schedule
+    #: (GoodJob::CronEntry cron_entry) -> void
     def create_graceful_tasks(cron_entry)
       return unless @graceful_restart_period
 
@@ -141,6 +150,8 @@ module GoodJob # :nodoc:
 
     private
 
+    # @return Whether a graceful restart period is set and job records are preserved.
+    #: -> bool
     def graceful_restart?
       return false unless @graceful_restart_period
 

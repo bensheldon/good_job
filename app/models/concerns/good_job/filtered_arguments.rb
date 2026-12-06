@@ -8,7 +8,7 @@ module GoodJob
     # Every argument is filtered when the job class has +log_arguments+ disabled
     # (e.g. +config.active_job.log_arguments = false+); otherwise hash values whose
     # keys match +Rails.application.config.filter_parameters+ are filtered.
-    # @return [Array]
+    #: -> Array[untyped]
     def display_arguments
       arguments = serialized_params.fetch("arguments", [])
       return arguments.map { ActiveSupport::ParameterFilter::FILTERED } unless log_arguments?
@@ -19,6 +19,8 @@ module GoodJob
 
     private
 
+    # Whether the job class allows its arguments to be logged.
+    #: -> bool
     def log_arguments?
       active_job_class = job_class&.safe_constantize
       active_job_class = ActiveJob::Base unless active_job_class.respond_to?(:log_arguments?)

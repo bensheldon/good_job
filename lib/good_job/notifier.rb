@@ -52,7 +52,8 @@ module GoodJob # :nodoc:
     thread_cattr_accessor :connection
 
     # Send a message via Postgres NOTIFY
-    # @param message [#to_json]
+    # @param message Message to send. It is converted to JSON.
+    #: (untyped message) -> void
     def self.notify(message)
       ::GoodJob::Job.connection_pool.with_connection do |connection|
         connection.exec_query <<~SQL.squish
@@ -65,8 +66,11 @@ module GoodJob # :nodoc:
     # @return [Array<#call, Array(Object, Symbol)>]
     attr_reader :recipients
 
-    # @param recipients [Array<#call, Array(Object, Symbol)>]
-    # @param enable_listening [true, false]
+    # @param recipients Callables, or pairs of an object and a method name, that receive each message.
+    # @param enable_listening Whether to LISTEN for messages.
+    # @param capsule The capsule that owns this notifier.
+    # @param executor The executor that runs the LISTEN thread.
+    #: (*untyped recipients, ?enable_listening: bool, ?capsule: GoodJob::Capsule, ?executor: Concurrent::ThreadPoolExecutor) -> void
     def initialize(*recipients, enable_listening: true, capsule: GoodJob.capsule, executor: Concurrent.global_io_executor)
       @recipients = Concurrent::Array.new(recipients)
       @enable_listening = enable_listening
@@ -87,32 +91,36 @@ module GoodJob # :nodoc:
       start
     end
 
+    # Whether the notifier is running.
+    #: -> bool
     def running?
       @executor.running? && @running.true?
     end
 
     # Tests whether the notifier is active and has acquired a dedicated database connection.
-    # @param timeout [Numeric, nil] Seconds to wait for condition to be true, -1 is forever
-    # @return [true, false, nil]
+    # @param timeout Seconds to wait for the condition to be true, or -1 to wait forever.
+    #: (?timeout: Numeric?) -> bool?
     def connected?(timeout: nil)
       if timeout.nil?
         @connected.set?
       else
-        @connected.wait(timeout&.negative? ? nil : timeout)
+        @connected.wait(timeout.negative? ? nil : timeout)
       end
     end
 
     # Tests whether the notifier is listening for new messages.
-    # @param timeout [Numeric, nil] Seconds to wait for condition to be true, -1 is forever
-    # @return [true, false, nil]
+    # @param timeout Seconds to wait for the condition to be true, or -1 to wait forever.
+    #: (?timeout: Numeric?) -> bool?
     def listening?(timeout: nil)
       if timeout.nil?
         @listening.set?
       else
-        @listening.wait(timeout&.negative? ? nil : timeout)
+        @listening.wait(timeout.negative? ? nil : timeout)
       end
     end
 
+    # Whether the notifier has stopped its LISTEN thread.
+    #: -> bool
     def shutdown?
       @shutdown_event.set?
     end
@@ -120,11 +128,11 @@ module GoodJob # :nodoc:
     # Shut down the notifier.
     # This stops the background LISTENing thread.
     # Use {#shutdown?} to determine whether threads have stopped.
-    # @param timeout [Numeric, nil] Seconds to wait for active threads.
+    # @param timeout Seconds to wait for active threads.
     #   * +nil+, the scheduler will trigger a shutdown but not wait for it to complete.
     #   * +-1+, the scheduler will wait until the shutdown is complete.
     #   * A positive number will wait that many seconds before stopping any remaining active threads.
-    # @return [void]
+    #: (?timeout: Numeric?) -> void
     def shutdown(timeout: -1)
       synchronize do
         @running.make_false
@@ -135,7 +143,7 @@ module GoodJob # :nodoc:
           @listening.reset
           @shutdown_event.set
         else
-          @shutdown_event.wait(timeout&.negative? ? nil : timeout) unless timeout.nil?
+          @shutdown_event.wait(timeout.negative? ? nil : timeout) unless timeout.nil?
           @connected.reset if @shutdown_event.set?
         end
         @shutdown_event.set?
@@ -144,8 +152,8 @@ module GoodJob # :nodoc:
 
     # Restart the notifier.
     # When shutdown, start; or shutdown and start.
-    # @param timeout [nil, Numeric] Seconds to wait; shares same values as {#shutdown}.
-    # @return [void]
+    # @param timeout Seconds to wait; shares same values as {#shutdown}.
+    #: (?timeout: Numeric?) -> void
     def restart(timeout: -1)
       synchronize do
         shutdown(timeout: timeout) unless @shutdown_event.set?
@@ -155,7 +163,10 @@ module GoodJob # :nodoc:
 
     # Invoked on completion of ThreadPoolExecutor task
     # @!visibility private
-    # @return [void]
+    # @param _time Time the task finished.
+    # @param _result Value returned by the task.
+    # @param thread_error Error raised by the task, if any.
+    #: (Time _time, untyped _result, Exception? thread_error) -> void
     def listen_observer(_time, _result, thread_error)
       if thread_error
         ActiveSupport::Notifications.instrument("notifier_notify_error.good_job", { error: thread_error })
@@ -190,6 +201,8 @@ module GoodJob # :nodoc:
 
     delegate :synchronize, to: :@monitor
 
+    # Start the LISTEN thread.
+    #: -> void
     def start
       register_instance
       synchronize do
@@ -201,6 +214,10 @@ module GoodJob # :nodoc:
       end
     end
 
+    # Schedule the task that LISTENs for messages and passes them to recipients.
+    # @param delay Seconds to wait before starting the task.
+    # @return The scheduled task.
+    #: (?delay: Numeric) -> Concurrent::ScheduledTask
     def create_listen_task(delay: 0)
       @task = Concurrent::ScheduledTask.new(delay, args: [@recipients, @running, @executor, @enable_listening, @connected, @listening], executor: @executor) do |thr_recipients, thr_running, thr_executor, thr_enable_listening, thr_connected, thr_listening|
         with_connection do
@@ -256,7 +273,10 @@ module GoodJob # :nodoc:
       @task
     end
 
-    def with_connection
+    # Check out a dedicated database connection for the block, then disconnect it.
+    # @yield Code that uses the dedicated connection.
+    #: { () -> void } -> void
+    def with_connection(&block)
       Rails.application.executor.wrap do
         self.connection = ::GoodJob::Job.connection_pool.checkout.tap do |conn|
           ::GoodJob::Job.connection_pool.remove(conn)
@@ -270,7 +290,10 @@ module GoodJob # :nodoc:
       self.connection = nil
     end
 
-    def wait_for_notify
+    # Wait for NOTIFY messages and yield each one.
+    # @yield Each message's channel and payload.
+    #: { (String channel, String payload) -> void } -> void
+    def wait_for_notify(&block)
       raw_connection = connection.raw_connection
       if @enable_listening && raw_connection.respond_to?(:wait_for_notify)
         raw_connection.wait_for_notify(WAIT_INTERVAL) do |channel, _pid, payload|
@@ -295,6 +318,8 @@ module GoodJob # :nodoc:
       end
     end
 
+    # Clear the count of consecutive connection errors.
+    #: -> void
     def reset_connection_errors
       @connection_errors_count.value = 0
       @connection_errors_reported.make_false

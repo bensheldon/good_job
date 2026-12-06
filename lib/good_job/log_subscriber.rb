@@ -17,10 +17,10 @@ module GoodJob
 
     # @!macro notification_responder
     #   Responds to the +$0.good_job+ notification.
-    #   @param event [ActiveSupport::Notifications::Event]
-    #   @return [void]
+    #   @param event The notification event.
 
     # @!macro notification_responder
+    #: (ActiveSupport::Notifications::Event event) -> void
     def finished_timer_task(event)
       exception = event.payload[:error]
       return unless exception
@@ -31,6 +31,7 @@ module GoodJob
     end
 
     # @!macro notification_responder
+    #: (ActiveSupport::Notifications::Event event) -> void
     def finished_job_task(event)
       exception = event.payload[:error]
       return unless exception
@@ -41,6 +42,7 @@ module GoodJob
     end
 
     # @!macro notification_responder
+    #: (ActiveSupport::Notifications::Event event) -> void
     def scheduler_create_pool(event)
       max_threads = event.payload[:max_threads]
       performer_name = event.payload[:performer_name]
@@ -52,6 +54,7 @@ module GoodJob
     end
 
     # @!macro notification_responder
+    #: (ActiveSupport::Notifications::Event event) -> void
     def cron_manager_start(event)
       cron_entries = event.payload[:cron_entries]
       cron_jobs_count = cron_entries.size
@@ -62,6 +65,7 @@ module GoodJob
     end
 
     # @!macro notification_responder
+    #: (ActiveSupport::Notifications::Event event) -> void
     def scheduler_shutdown_start(event)
       process_id = event.payload[:process_id]
 
@@ -71,6 +75,7 @@ module GoodJob
     end
 
     # @!macro notification_responder
+    #: (ActiveSupport::Notifications::Event event) -> void
     def scheduler_shutdown(event)
       process_id = event.payload[:process_id]
 
@@ -79,6 +84,8 @@ module GoodJob
       end
     end
 
+    # @!macro notification_responder
+    #: (ActiveSupport::Notifications::Event event) -> void
     def scheduler_shutdown_kill(event)
       process_id = event.payload[:process_id]
 
@@ -93,6 +100,7 @@ module GoodJob
     end
 
     # @!macro notification_responder
+    #: (ActiveSupport::Notifications::Event event) -> void
     def scheduler_restart_pools(event)
       process_id = event.payload[:process_id]
 
@@ -102,6 +110,7 @@ module GoodJob
     end
 
     # @!macro notification_responder
+    #: (ActiveSupport::Notifications::Event event) -> void
     def cluster_start(event)
       subprocesses = event.payload[:subprocesses]
 
@@ -111,6 +120,7 @@ module GoodJob
     end
 
     # @!macro notification_responder
+    #: (ActiveSupport::Notifications::Event event) -> void
     def cluster_spawn(event)
       pid = event.payload[:pid]
 
@@ -120,6 +130,7 @@ module GoodJob
     end
 
     # @!macro notification_responder
+    #: (ActiveSupport::Notifications::Event event) -> void
     def cluster_reap(event)
       pid = event.payload[:pid]
       status = event.payload[:status]
@@ -136,6 +147,7 @@ module GoodJob
     end
 
     # @!macro notification_responder
+    #: (ActiveSupport::Notifications::Event event) -> void
     def cluster_backoff(event)
       restart_count = event.payload[:restart_count]
       delay = event.payload[:delay]
@@ -146,6 +158,7 @@ module GoodJob
     end
 
     # @!macro notification_responder
+    #: (ActiveSupport::Notifications::Event event) -> void
     def cluster_shutdown(event) # rubocop:disable Lint/UnusedMethodArgument
       info do
         "GoodJob supervisor is shut down."
@@ -153,6 +166,7 @@ module GoodJob
     end
 
     # @!macro notification_responder
+    #: (ActiveSupport::Notifications::Event event) -> void
     def subprocess_start(event)
       pid = event.payload[:pid]
 
@@ -162,6 +176,7 @@ module GoodJob
     end
 
     # @!macro notification_responder
+    #: (ActiveSupport::Notifications::Event event) -> void
     def subprocess_shutdown_start(event)
       pid = event.payload[:pid]
 
@@ -171,6 +186,7 @@ module GoodJob
     end
 
     # @!macro notification_responder
+    #: (ActiveSupport::Notifications::Event event) -> void
     def subprocess_shutdown(event)
       pid = event.payload[:pid]
 
@@ -180,6 +196,7 @@ module GoodJob
     end
 
     # @!macro notification_responder
+    #: (ActiveSupport::Notifications::Event event) -> void
     def perform_job(event)
       job = event.payload[:job]
       process_id = event.payload[:process_id]
@@ -191,6 +208,7 @@ module GoodJob
     end
 
     # @!macro notification_responder
+    #: (ActiveSupport::Notifications::Event event) -> void
     def notifier_listen(event) # rubocop:disable Lint/UnusedMethodArgument
       info do
         "Notifier subscribed with LISTEN"
@@ -198,6 +216,7 @@ module GoodJob
     end
 
     # @!macro notification_responder
+    #: (ActiveSupport::Notifications::Event event) -> void
     def notifier_notified(event)
       payload = event.payload[:payload]
 
@@ -207,6 +226,7 @@ module GoodJob
     end
 
     # @!macro notification_responder
+    #: (ActiveSupport::Notifications::Event event) -> void
     def notifier_notify_error(event)
       exception = event.payload[:error]
 
@@ -216,6 +236,7 @@ module GoodJob
     end
 
     # @!macro notification_responder
+    #: (ActiveSupport::Notifications::Event event) -> void
     def notifier_unlisten(event) # rubocop:disable Lint/UnusedMethodArgument
       info do
         "Notifier unsubscribed with UNLISTEN"
@@ -223,6 +244,7 @@ module GoodJob
     end
 
     # @!macro notification_responder
+    #: (ActiveSupport::Notifications::Event event) -> void
     def cleanup_preserved_jobs(event)
       timestamp = event.payload[:timestamp]
       destroyed_records_count = event.payload[:destroyed_records_count]
@@ -233,6 +255,7 @@ module GoodJob
     end
 
     # @!macro notification_responder
+    #: (ActiveSupport::Notifications::Event event) -> void
     def enqueue_concurrency_limit_exceeded(event)
       job = event.payload[:job]
       key = event.payload[:key]
@@ -244,6 +267,7 @@ module GoodJob
     end
 
     # @!macro notification_responder
+    #: (ActiveSupport::Notifications::Event event) -> void
     def enqueue_concurrency_throttle_exceeded(event)
       job = event.payload[:job]
       key = event.payload[:key]
@@ -255,6 +279,7 @@ module GoodJob
     end
 
     # @!macro notification_responder
+    #: (ActiveSupport::Notifications::Event event) -> void
     def enqueue_jobs_individually(event)
       jobs = event.payload[:jobs]
 
@@ -264,6 +289,7 @@ module GoodJob
     end
 
     # @!macro notification_responder
+    #: (ActiveSupport::Notifications::Event event) -> void
     def systemd_watchdog_start(event)
       interval = event.payload[:interval]
 
@@ -273,6 +299,7 @@ module GoodJob
     end
 
     # @!macro notification_responder
+    #: (ActiveSupport::Notifications::Event event) -> void
     def systemd_watchdog_error(event)
       exception = event.payload[:error]
 
@@ -294,11 +321,11 @@ module GoodJob
       # written to.
       #
       # Defaults to {GoodJob.logger}.
-      # @return [Array<Logger>]
       # @example Write to STDOUT and to a file:
       #   GoodJob::LogSubscriber.loggers << ActiveSupport::TaggedLogging.new(ActiveSupport::Logger.new(STDOUT))
       #   GoodJob::LogSubscriber.loggers << ActiveSupport::TaggedLogging.new(ActiveSupport::Logger.new("log/my_logs.log"))
       #   GoodJob::LogSubscriber.reset_logger
+      #: -> Array[untyped]
       def loggers
         @_loggers ||= [GoodJob.logger]
       end
@@ -306,10 +333,10 @@ module GoodJob
       # Represents all the loggers attached to {LogSubscriber} with a single
       # logging interface. Writing to this logger is a shortcut for writing to
       # each of the loggers in {LogSubscriber.loggers}.
-      # @return [Logger]
+      #: -> Logger
       def logger
         @_logger ||= if defined?(ActiveSupport::BroadcastLogger)
-                       ActiveSupport::BroadcastLogger.new(*loggers)
+                       ActiveSupport::BroadcastLogger.new.tap { |broadcast| broadcast.broadcast_to(*loggers) }
                      else
                        logger = Logger.new(StringIO.new)
                        loggers.each do |each_logger|
@@ -322,7 +349,7 @@ module GoodJob
       # Reset {LogSubscriber.logger} and force it to rebuild a new shortcut to
       # all the loggers in {LogSubscriber.loggers}. You should usually call
       # this after modifying the {LogSubscriber.loggers} array.
-      # @return [void]
+      #: -> void
       def reset_logger
         @_logger = nil
       end
@@ -330,7 +357,7 @@ module GoodJob
       # Builds {LogSubscriber.logger} so that it can be read from non-main
       # Ractors. A single logger is used directly because
       # +ActiveSupport::BroadcastLogger+ is not Ractor-shareable.
-      # @return [void]
+      #: -> void
       def prepare_for_sharing
         @_loggers = GoodJob::Ractors.make_shareable(loggers)
         @_logger = loggers.size == 1 ? loggers.first : GoodJob::Ractors.try_make_shareable(logger)
@@ -342,8 +369,9 @@ module GoodJob
     # Add "GoodJob" plus any specified tags to every
     # {ActiveSupport::TaggedLogging} logger in {LogSubscriber.loggers}. Tags
     # are only applicable inside the block passed to this method.
-    # @yield [void]
-    # @return [void]
+    # @param tags Extra tags to add to each tagged logger.
+    # @yield Block to run with the tags applied.
+    #: (*String? tags) { () -> void } -> void
     def tag_logger(*tags, &block)
       tags = tags.dup.unshift("GoodJob").compact
       good_job_tag = ["ActiveJob"].freeze

@@ -20,18 +20,19 @@ module GoodJob # :nodoc:
     include InstanceRegistry
 
     # Creates GoodJob::Poller from a GoodJob::Configuration instance.
-    # @param configuration [GoodJob::Configuration]
-    # @return [GoodJob::Poller]
+    # @param configuration The configuration to read the poll interval from.
+    #: (GoodJob::Configuration configuration) -> GoodJob::Poller
     def self.from_configuration(configuration)
       GoodJob::Poller.new(poll_interval: configuration.poll_interval)
     end
 
     # List of recipients that will receive notifications.
-    # @return [Array<#call, Array(Object, Symbol)>]
+    #: Concurrent::Array
     attr_reader :recipients
 
-    # @param recipients [Array<Proc, #call, Array(Object, Symbol)>]
-    # @param poll_interval [Integer, nil] number of seconds between polls
+    # @param recipients Objects that respond to +#call+, or +[object, method_name]+ pairs.
+    # @param poll_interval number of seconds between polls
+    #: (*untyped recipients, ?poll_interval: Numeric?) -> void
     def initialize(*recipients, poll_interval: nil)
       @recipients = Concurrent::Array.new(recipients)
 
@@ -46,34 +47,35 @@ module GoodJob # :nodoc:
     delegate :running?, to: :timer, allow_nil: true
 
     # Tests whether the timer is shutdown.
-    # @return [true, false, nil]
+    #: -> bool
     def shutdown?
       timer ? timer.shutdown? : true
     end
 
     # Shut down the poller.
     # Use {#shutdown?} to determine whether threads have stopped.
-    # @param timeout [nil, Numeric] Seconds to wait for active threads.
+    # @param timeout Seconds to wait for active threads.
     #   * +nil+, the scheduler will trigger a shutdown but not wait for it to complete.
     #   * +-1+, the scheduler will wait until the shutdown is complete.
     #   * +0+, the scheduler will immediately shutdown and stop any threads.
     #   * A positive number will wait that many seconds before stopping any remaining active threads.
-    # @return [void]
+    #: (?timeout: Numeric?) -> void
     def shutdown(timeout: -1)
-      return if timer.nil? || timer.shutdown?
+      current_timer = timer
+      return if current_timer.nil? || current_timer.shutdown?
 
-      timer.shutdown if timer.running?
+      current_timer.shutdown if current_timer.running?
 
-      if timer.shuttingdown? && timeout # rubocop:disable Style/GuardClause
+      if current_timer.shuttingdown? && timeout # rubocop:disable Style/GuardClause
         timer_wait = timeout.negative? ? nil : timeout
-        timer.kill unless timer.wait_for_termination(timer_wait)
+        current_timer.kill unless current_timer.wait_for_termination(timer_wait)
       end
     end
 
     # Restart the poller.
     # When shutdown, start; or shutdown and start.
-    # @param timeout [Numeric, nil] Seconds to wait; shares same values as {#shutdown}.
-    # @return [void]
+    # @param timeout Seconds to wait; shares same values as {#shutdown}.
+    #: (?timeout: Numeric?) -> void
     def restart(timeout: -1)
       shutdown(timeout: timeout) if running?
       create_timer
@@ -81,10 +83,10 @@ module GoodJob # :nodoc:
 
     # Invoked on completion of TimerTask task.
     # @!visibility private
-    # @param time [Integer]
-    # @param executed_task [Object, nil]
-    # @param thread_error [Exception, nil]
-    # @return [void]
+    # @param time The time the task finished.
+    # @param executed_task The result of the task.
+    # @param thread_error The error raised by the task, if any.
+    #: (Time time, untyped executed_task, Exception? thread_error) -> void
     def timer_observer(time, executed_task, thread_error)
       GoodJob._on_thread_error(thread_error) if thread_error
       ActiveSupport::Notifications.instrument("finished_timer_task", { result: executed_task, error: thread_error, time: time })
@@ -92,10 +94,10 @@ module GoodJob # :nodoc:
 
     private
 
-    # @return [Concurrent::TimerTask]
+    #: Concurrent::TimerTask?
     attr_reader :timer
 
-    # @return [void]
+    #: -> void
     def create_timer
       register_instance
       return if @timer_options[:execution_interval] <= 0

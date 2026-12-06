@@ -10,9 +10,12 @@ module GoodJob
 
     delegate :register, :renew, :unregister, :id_for_lock, to: :@tracker, prefix: :_tracker
 
+    # Tracks this capsule's process record.
+    #: GoodJob::CapsuleTracker
     attr_reader :tracker
 
-    # @param configuration [GoodJob::Configuration] Configuration to use for this capsule.
+    # @param configuration Configuration to use for this capsule.
+    #: (?configuration: GoodJob::Configuration?) -> void
     def initialize(configuration: nil)
       @configuration = configuration
       @startable = true
@@ -27,7 +30,9 @@ module GoodJob
     end
 
     # Start the capsule once. After a shutdown, {#restart} must be used to start again.
-    # @return [nil, Boolean] Whether the capsule was started.
+    # @param force Start the capsule even if it was shut down.
+    # @return Whether the capsule was started.
+    #: (?force: bool) -> bool?
     def start(force: false)
       return unless startable?(force: force)
 
@@ -51,12 +56,13 @@ module GoodJob
     end
 
     # Shut down the thread pool executors.
-    # @param timeout [nil, Numeric, NONE] Seconds to wait for active threads.
+    # @param timeout Seconds to wait for active threads.
     #   * +-1+ will wait for all active threads to complete.
     #   * +0+ will interrupt active threads.
     #   * +N+ will wait at most N seconds and then interrupt active threads.
     #   * +nil+ will trigger a shutdown but not wait for it to complete.
-    # @return [void]
+    #   * +NONE+ will use the configured shutdown timeout.
+    #: (?timeout: Numeric | Module | nil) -> void
     def shutdown(timeout: NONE)
       timeout = configuration.shutdown_timeout if timeout == NONE
       GoodJob._shutdown_all([@notifier, @poller, @multi_scheduler, @cron_manager].compact, after: [@shared_executor], timeout: timeout)
@@ -65,8 +71,9 @@ module GoodJob
     end
 
     # Shutdown and then start the capsule again.
-    # @param timeout [Numeric, NONE] Seconds to wait for active threads.
-    # @return [void]
+    # @param timeout Seconds to wait for active threads.
+    # @return Whether the capsule was started.
+    #: (?timeout: Numeric | Module) -> bool?
     def restart(timeout: NONE)
       raise ArgumentError, "Capsule#restart cannot be called with a timeout of nil" if timeout.nil?
 
@@ -77,18 +84,22 @@ module GoodJob
       start(force: true)
     end
 
-    # @return [Boolean] Whether the capsule is currently running.
+    # @return Whether the capsule is currently running.
+    #: () -> bool
     def running?
       @started_at.present?
     end
 
-    # @return [Boolean] Whether the capsule has been shutdown.
+    # @return Whether the capsule has been shut down.
+    #: () -> bool
     def shutdown?
       [@notifier, @poller, @multi_scheduler, @cron_manager].compact.all?(&:shutdown?)
     end
 
-    # @param duration [nil, Numeric] Length of idleness to check for (in seconds).
-    # @return [Boolean] Whether the capsule is idle
+    # Whether the capsule has no active execution threads.
+    # @param duration Seconds that the capsule must be idle.
+    # @return Whether the capsule is idle
+    #: (?Numeric? duration) -> bool
     def idle?(duration = nil)
       scheduler_stats = @multi_scheduler&.stats || {}
       is_idle = scheduler_stats.fetch(:active_execution_thread_count, 0).zero?
@@ -102,8 +113,9 @@ module GoodJob
     end
 
     # Creates an execution thread(s) with the given attributes.
-    # @param job_state [Hash, nil] See {GoodJob::Scheduler#create_thread}.
-    # @return [Boolean, nil] Whether the thread was created.
+    # @param job_state See {GoodJob::Scheduler#create_thread}.
+    # @return Whether the thread was created.
+    #: (?Hash[Symbol, untyped]? job_state) -> bool?
     def create_thread(job_state = nil)
       start if startable?
       @multi_scheduler&.create_thread(job_state)
@@ -113,19 +125,25 @@ module GoodJob
     # @return [String]
     delegate :process_id, to: :@tracker
 
+    # Set whether new execution threads run at a lower priority.
+    # @param value Whether to lower thread priority.
+    #: (bool? value) -> bool?
     def lower_thread_priority=(value)
       @lower_thread_priority = value
       @multi_scheduler&.lower_thread_priority = value
     end
 
     # Configuration for this capsule, falling back to the global configuration.
-    # @return [GoodJob::Configuration]
+    #: () -> GoodJob::Configuration
     def configuration
       @configuration || GoodJob.configuration
     end
 
     private
 
+    # Whether the capsule can be started.
+    # @param force Allow starting after a shutdown.
+    #: (?force: bool) -> bool
     def startable?(force: false)
       !@started_at && (@startable || force)
     end

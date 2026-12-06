@@ -44,13 +44,15 @@ module GoodJob # :nodoc:
     # @return [Boolean]
     attr_accessor :lower_thread_priority
 
-    # @param performer [GoodJob::JobPerformer]
-    # @param max_threads [Numeric, nil] number of seconds between polls for jobs
-    # @param max_cache [Numeric, nil] maximum number of scheduled jobs to cache in memory
-    # @param warm_cache_on_initialize [Boolean] whether to warm the cache immediately, or manually by calling +warm_cache+
-    # @param cleanup_interval_seconds [Numeric, nil] number of seconds between cleaning up job records
-    # @param cleanup_interval_jobs [Numeric, nil] number of executed jobs between cleaning up job records
-    # @param lower_thread_priority [Boolean] whether to lower the thread priority of execution threads
+    # Create a new Scheduler.
+    # @param performer The performer that executes tasks.
+    # @param max_threads Maximum number of threads in the pool.
+    # @param max_cache maximum number of scheduled jobs to cache in memory
+    # @param warm_cache_on_initialize whether to warm the cache immediately, or manually by calling +warm_cache+
+    # @param cleanup_interval_seconds number of seconds between cleaning up job records
+    # @param cleanup_interval_jobs number of executed jobs between cleaning up job records
+    # @param lower_thread_priority whether to lower the thread priority of execution threads
+    #: (GoodJob::JobPerformer performer, ?max_threads: Integer?, ?max_cache: Integer?, ?warm_cache_on_initialize: bool, ?cleanup_interval_seconds: (Integer | false)?, ?cleanup_interval_jobs: (Integer | false)?, ?lower_thread_priority: bool?) -> void
     def initialize(performer, max_threads: nil, max_cache: nil, warm_cache_on_initialize: false, cleanup_interval_seconds: nil, cleanup_interval_jobs: nil, lower_thread_priority: false)
       raise ArgumentError, "Performer argument must implement #next" unless performer.respond_to?(:next)
 
@@ -79,7 +81,8 @@ module GoodJob # :nodoc:
     delegate :running?, to: :executor, allow_nil: true
 
     # Tests whether the scheduler is shutdown and no tasks are running.
-    # @return [Boolean, nil]
+    # @return Whether the scheduler is shut down.
+    #: -> bool
     def shutdown?
       @executor.nil? || (executor.shutdown? && !executor.shuttingdown?)
     end
@@ -87,12 +90,12 @@ module GoodJob # :nodoc:
     # Shut down the scheduler.
     # This stops all threads in the thread pool.
     # Use {#shutdown?} to determine whether threads have stopped.
-    # @param timeout [Numeric, nil] Seconds to wait for actively executing jobs to finish
+    # @param timeout Seconds to wait for actively executing jobs to finish
     #   * +nil+, the scheduler will trigger a shutdown but not wait for it to complete.
     #   * +-1+, the scheduler will wait until the shutdown is complete.
     #   * +0+, the scheduler will immediately shutdown and stop any active tasks.
     #   * A positive number will wait that many seconds before stopping any remaining active tasks.
-    # @return [void]
+    #: (?timeout: Numeric?) -> void
     def shutdown(timeout: -1)
       return if executor.nil? || (executor.shutdown? && !executor.shuttingdown?)
 
@@ -184,7 +187,10 @@ module GoodJob # :nodoc:
 
     # Invoked on completion of ThreadPoolExecutor task
     # @!visibility private
-    # @return [void]
+    # @param time The time the task completed.
+    # @param output The value returned by the task.
+    # @param thread_error An error raised by the task.
+    #: (Time time, untyped output, Exception? thread_error) -> void
     def task_observer(time, output, thread_error)
       result = output.is_a?(GoodJob::ExecutionResult) ? output : nil
 
@@ -203,7 +209,8 @@ module GoodJob # :nodoc:
     end
 
     # Information about the Scheduler
-    # @return [Hash]
+    # @return Statistics about the scheduler and its performer.
+    #: -> Hash[Symbol, untyped]
     def stats
       available_threads = executor.ready_worker_count
 
@@ -220,7 +227,7 @@ module GoodJob # :nodoc:
     end
 
     # Preload existing runnable and future-scheduled jobs
-    # @return [void]
+    #: -> void
     def warm_cache
       return if @max_cache.zero?
 
@@ -243,8 +250,8 @@ module GoodJob # :nodoc:
       future.execute
     end
 
-    # Preload existing runnable and future-scheduled jobs
-    # @return [void]
+    # Clean up job records in a background thread.
+    #: -> void
     def cleanup
       @cleanup_tracker.reset
 
@@ -266,7 +273,8 @@ module GoodJob # :nodoc:
 
     attr_reader :performer, :executor, :timer_set
 
-    # @return [void]
+    # Create the thread pool and timer set.
+    #: -> void
     def create_executor
       register_instance
       instrument("scheduler_create_pool", { performer_name: performer.name, max_threads: @executor_options[:max_threads] }) do
@@ -275,9 +283,10 @@ module GoodJob # :nodoc:
       end
     end
 
-    # @param delay [Integer]
-    # @param fanout [Boolean] Whether to eagerly create a 2nd execution thread if a job is found.
-    # @return [void]
+    # Schedule a task that runs the performer's next job.
+    # @param delay Seconds to wait before running the task.
+    # @param fanout Whether to eagerly create a 2nd execution thread if a job is found.
+    #: (?Numeric delay, ?fanout: bool) -> void
     def create_task(delay = 0, fanout: false)
       future = Concurrent::ScheduledTask.new(delay, args: [self, performer], executor: executor, timer_set: timer_set) do |thr_scheduler, thr_performer|
         Thread.current.name = Thread.current.name.sub("-worker-", "-thread-") if Thread.current.name
@@ -294,9 +303,12 @@ module GoodJob # :nodoc:
       future.execute
     end
 
-    # @param name [String]
-    # @param payload [Hash]
-    # @return [void]
+    # Instrument an event with scheduler details.
+    # @param name The event name, without the +.good_job+ suffix.
+    # @param payload Event data.
+    # @yield The block to instrument.
+    # @return The result of the block.
+    #: (String name, ?Hash[Symbol, untyped] payload) ?{ (?) -> untyped } -> untyped
     def instrument(name, payload = {}, &block)
       payload = payload.reverse_merge({
                                         scheduler: self,
@@ -307,10 +319,14 @@ module GoodJob # :nodoc:
       ActiveSupport::Notifications.instrument("#{name}.good_job", payload, &block)
     end
 
+    # Number of scheduled tasks in the cache.
+    #: -> Integer
     def cache_count
       timer_set.length
     end
 
+    # Number of free slots in the cache.
+    #: -> Integer
     def remaining_cache_count
       @max_cache - cache_count
     end
@@ -320,7 +336,7 @@ module GoodJob # :nodoc:
     class ThreadPoolExecutor < ::Concurrent::ThreadPoolExecutor
       # Number of inactive threads available to execute tasks.
       # https://github.com/ruby-concurrency/concurrent-ruby/issues/684#issuecomment-427594437
-      # @return [Integer]
+      #: -> Integer
       def ready_worker_count
         synchronize do
           if Concurrent.on_jruby?
@@ -342,7 +358,7 @@ module GoodJob # :nodoc:
       delegate :length, to: :@queue
 
       # Clear the queue
-      # @return [void]
+      #: -> void
       def reset
         synchronize { @queue.clear }
       end
