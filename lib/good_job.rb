@@ -282,7 +282,8 @@ module GoodJob
   # @return [void]
   def self._shutdown_all(executables, method_name = :shutdown, timeout: -1, after: [])
     if timeout.is_a?(Numeric) && timeout.positive?
-      executables.each { |executable| executable.send(method_name, timeout: nil) }
+      # Only shutdown can begin without waiting; restart does not accept a nil timeout.
+      executables.each { |executable| executable.send(method_name, timeout: nil) } if method_name == :shutdown
 
       stop_at = Time.current + timeout
       executables.each { |executable| executable.send(method_name, timeout: [stop_at - Time.current, 0].max) }
