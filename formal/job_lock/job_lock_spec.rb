@@ -125,4 +125,35 @@ RSpec.describe "JobLock model findings" do # rubocop:disable RSpec/DescribeClass
     expect(GoodJob::Job.first.locked_by_id).to be_present
     expect(GoodJob::Job.perform_with_lock(lock_id: SecureRandom.uuid, lock_strategy: :skiplocked)).to be_nil
   end
+
+  # skiplocked_stops, StoppedOwnsNothing: RowClaim(s1), RowStart(s1), Stop(s1)
+  it "leaves a job owned by a process that shut down in an orderly way" do
+    started = Concurrent::Event.new
+    stub_const "STARTED", started
+    stub_const "StubbornJob", (Class.new(ActiveJob::Base) do
+      self.queue_adapter = GoodJob::Adapter.new(execution_mode: :external)
+      define_method(:perform) { STARTED.set and Concurrent::Event.new.wait(30) }
+    end)
+    StubbornJob.perform_later
+    capsule = GoodJob::Capsule.new(configuration: GoodJob::Configuration.new({ queues: "*", threads: 1, lock_strategy: :skiplocked }))
+    capsule.start
+    expect(started.wait(10)).to be true
+
+    capsule.shutdown(timeout: 0.5) # what `good_job start` does on SIGTERM; the job outlasts shutdown_timeout
+
+    # The job's thread was killed. Its cleanup ran, and Active Record rolled it back.
+    job = GoodJob::Job.first
+    expect(job).to have_attributes(locked_by_id: be_present, finished_at: nil)
+    expect(GoodJob::Process.where(id: job.locked_by_id)).to exist
+
+    # Nobody can take the job until the dead process's heartbeat is five minutes old.
+    GoodJob::Process.cleanup
+    expect(job.reload.locked_by_id).to be_present
+    expect(GoodJob::Job.perform_with_lock(lock_id: SecureRandom.uuid, lock_strategy: :skiplocked)).to be_nil
+
+    Timecop.travel(6.minutes.from_now) { GoodJob::Process.cleanup }
+    expect(job.reload.locked_by_id).to be_nil
+  ensure
+    GoodJob::CapsuleTracker.instances.clear
+  end
 end

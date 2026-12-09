@@ -65,7 +65,7 @@ check() {
   fi
 }
 
-JOB=OnePerformer,OwnerNamed,RunsRecorded,CompletionsRecorded,Fenced,FinishedIsFinal
+JOB=OnePerformer,OwnerNamed,RunsRecorded,CompletionsRecorded,Fenced,FinishedIsFinal,StoppedOwnsNothing
 BATCH=CallbackOnce,JobsFinishedRecorded,CallbacksAfterJobs,DiscardCallbackMeansDiscard,SuccessMeansNoneDiscarded,FinishedAfterCallbacks,CallbackFindsBatch
 
 # --- job_lock: today's design, when the only thing that goes wrong is a killed process ---
@@ -106,6 +106,16 @@ for strategy in advisory skiplocked hybrid; do
   done
 done
 
+# --- job_lock: a process stops in an orderly way while its job is still running ---
+STOP=OnePerformer,OwnerNamed,RunsRecorded,CompletionsRecorded,Fenced,FinishedIsFinal
+for strategy in advisory skiplocked hybrid; do
+  check job_lock JobLock ${strategy}_stops holds $STOP
+  check job_lock JobLock ${strategy}_stops holds EventuallyFinished
+  check job_lock JobLock ${strategy}_stops gap   StoppedOwnsNothing
+  check job_lock JobLock candidate_${strategy}_stops holds $JOB
+  check job_lock JobLock candidate_${strategy}_stops holds EventuallyFinished
+done
+
 # --- job_lock: every promise is broken by some mutant of the candidate ---
 check job_lock JobLock candidate_skiplocked_faults mutant OnePerformer        ignore_row_claim
 check job_lock JobLock candidate_advisory_faults   mutant OnePerformer        ignore_advisory_lock
@@ -115,11 +125,14 @@ check job_lock JobLock candidate_advisory_faults   mutant FinishedIsFinal     no
 check job_lock JobLock candidate_skiplocked_faults mutant RunsRecorded        no_execution_record
 check job_lock JobLock candidate_skiplocked_faults mutant CompletionsRecorded fenced_execution
 check job_lock JobLock candidate_skiplocked_faults mutant EventuallyFinished  no_cleanup
+check job_lock JobLock candidate_skiplocked_stops  mutant StoppedOwnsNothing  stop_without_release
 
 # --- job_lock: the interesting states are reachable ---
 for denial in NeverFinished NeverRetried NeverTwoPerformers NeverTwoCompletions NeverReleased; do
   check job_lock JobLock candidate_skiplocked_faults reach $denial
 done
+
+check job_lock JobLock candidate_skiplocked_stops reach NeverStopped
 
 # --- batch: main and #1937 ---
 for design in main pr1937; do

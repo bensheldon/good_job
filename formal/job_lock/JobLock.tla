@@ -13,6 +13,7 @@ CONSTANTS
   None,
   AdvisoryHeartbeat,  \* config.advisory_lock_heartbeat
   MaxCrashes,         \* how many processes may be killed
+  MaxStops,           \* how many processes may be asked to stop while their job is still running
   MaxFaults,          \* how many of the faults below may happen
   MaxRetries,         \* how many executions may end in a retry
   LeaseCanLapse,      \* fault: a live process goes EXPIRED_INTERVAL without a heartbeat
@@ -35,15 +36,16 @@ VARIABLES
   runNo, cur, \* runs of the job's code so far, and per process the run it is in
   recRunning, recInterrupted, recCompleted,  \* good_job_executions rows, by what they say
   done,       \* the runs that reached the end of perform
+  halted,     \* per process: it stopped in an orderly way
   crashes, faults, retries
 
 vars == <<finished, performedAt, lockedBy, advJob, alive, pc, rec, session,
           fresh, flt, runNo, cur, recRunning, recInterrupted, recCompleted, done,
-          crashes, faults, retries>>
+          halted, crashes, faults, retries>>
 ex   == <<runNo, cur, recRunning, recInterrupted, recCompleted, done>>
 job  == <<finished, performedAt, lockedBy>>
 proc == <<rec, session, fresh>>
-cnt  == <<crashes, faults>>
+cnt  == <<crashes, faults, halted>>
 
 Init ==
   /\ finished = FALSE /\ performedAt = FALSE /\ lockedBy = None /\ advJob = None
@@ -53,6 +55,7 @@ Init ==
   /\ session = [p \in Procs |-> AdvisoryHeartbeat]
   /\ fresh = [p \in Procs |-> TRUE]
   /\ flt = [p \in Procs |-> FALSE]
+  /\ halted = [p \in Procs |-> FALSE]
   /\ runNo = 0 /\ cur = [p \in Procs |-> 0]
   /\ recRunning = {} /\ recInterrupted = {} /\ recCompleted = {} /\ done = {}
   /\ crashes = 0 /\ faults = 0 /\ retries = 0
@@ -181,7 +184,26 @@ Crash(p) ==
   /\ session' = [session EXCEPT ![p] = FALSE]
   /\ advJob' = IF advJob = p THEN None ELSE advJob
   /\ crashes' = crashes + 1
-  /\ UNCHANGED <<ex, job, pc, rec, fresh, flt, faults, retries>>
+  /\ UNCHANGED <<ex, job, pc, rec, fresh, flt, faults, halted, retries>>
+
+\* SIGTERM, and the job does not finish within shutdown_timeout: the scheduler
+\* kills the job's thread and the process exits. Today the killed thread's
+\* cleanup (release_lock_claim, and destroying the process record) runs in a
+\* transaction, and Active Record rolls back a transaction in a thread that
+\* is being killed. So nothing is released, as after a SIGKILL. The candidate
+\* releases the process's claims and deletes its record before it exits.
+Stop(p) ==
+  /\ alive[p] /\ pc[p] \in {"claimed", "performing"}
+  /\ Cardinality({q \in Procs : halted[q]}) < MaxStops
+  /\ alive' = [alive EXCEPT ![p] = FALSE]
+  /\ session' = [session EXCEPT ![p] = FALSE]
+  /\ advJob' = IF advJob = p THEN None ELSE advJob
+  /\ halted' = [halted EXCEPT ![p] = TRUE]
+  /\ IF Design = "candidate" /\ Mutant # "stop_without_release"
+       THEN /\ lockedBy' = IF lockedBy = p THEN None ELSE lockedBy
+            /\ rec' = [rec EXCEPT ![p] = "none"]
+       ELSE UNCHANGED <<lockedBy, rec>>
+  /\ UNCHANGED <<ex, finished, performedAt, pc, fresh, flt, crashes, faults, retries>>
 
 \* EXPIRED_INTERVAL passes without a refresh: always for a dead process, and
 \* as a fault for a live one that stalls or cannot reach the database.
@@ -191,7 +213,7 @@ Lapse(p) ==
   /\ fresh' = [fresh EXCEPT ![p] = FALSE]
   /\ flt' = [flt EXCEPT ![p] = flt[p] \/ alive[p]]
   /\ faults' = IF alive[p] THEN faults + 1 ELSE faults
-  /\ UNCHANGED <<ex, job, advJob, alive, pc, rec, session, crashes, retries>>
+  /\ UNCHANGED <<ex, job, advJob, alive, pc, rec, session, crashes, halted, retries>>
 
 \* Process#refresh, which also puts back a row that cleanup deleted.
 Refresh(p) ==
@@ -209,7 +231,7 @@ Drop(p) ==
   /\ session' = [session EXCEPT ![p] = FALSE]
   /\ flt' = [flt EXCEPT ![p] = TRUE]
   /\ faults' = faults + 1
-  /\ UNCHANGED <<ex, job, advJob, alive, pc, rec, fresh, crashes, retries>>
+  /\ UNCHANGED <<ex, job, advJob, alive, pc, rec, fresh, crashes, halted, retries>>
 
 \* The notifier reconnects and registers again.
 Reregister(p) ==
@@ -227,7 +249,7 @@ JobDrop(p) ==
   /\ advJob' = IF advJob = p THEN None ELSE advJob
   /\ flt' = [flt EXCEPT ![p] = TRUE]
   /\ faults' = faults + 1
-  /\ UNCHANGED <<ex, job, alive, pc, rec, session, fresh, crashes, retries>>
+  /\ UNCHANGED <<ex, job, alive, pc, rec, session, fresh, crashes, halted, retries>>
 
 \* Process.cleanup, run by q: Job.release_process, then delete the row.
 Cleanup(q, p) ==
@@ -241,7 +263,7 @@ Work(p) == \/ AdvisoryPeek(p) \/ AdvisoryClaim(p) \/ AdvisoryStart(p)
            \/ RowClaim(p) \/ RowStart(p) \/ Finish(p) \/ Unlock(p)
 
 Next == \E p \in Procs : \/ Work(p) \/ Refresh(p) \/ Reregister(p)
-                         \/ Crash(p) \/ Lapse(p) \/ Drop(p) \/ JobDrop(p)
+                         \/ Crash(p) \/ Stop(p) \/ Lapse(p) \/ Drop(p) \/ JobDrop(p)
                          \/ \E q \in Procs : Cleanup(q, p)
 
 Spec == Init /\ [][Next]_vars
@@ -261,6 +283,7 @@ Ideal == INSTANCE JobIdeal WITH
   owner      <- lockedBy,
   performing <- {p \in Procs : alive[p] /\ pc[p] = "performing"},
   faulted    <- {p \in Procs : flt[p]},
+  stopped    <- {p \in Procs : halted[p]},
   started    <- 1..runNo,
   completed  <- done,
   recorded   <- recRunning \cup recInterrupted \cup recCompleted,
@@ -270,6 +293,7 @@ OnePerformer       == Ideal!OnePerformer
 OwnerNamed         == Ideal!OwnerNamed
 Fenced             == Ideal!Fenced
 FinishedIsFinal    == Ideal!FinishedIsFinal
+StoppedOwnsNothing == Ideal!StoppedOwnsNothing
 RunsRecorded       == Ideal!RunsRecorded
 CompletionsRecorded == Ideal!CompletionsRecorded
 EventuallyFinished == Ideal!EventuallyFinished
@@ -280,5 +304,6 @@ NeverFinished      == ~finished
 NeverRetried       == retries = 0
 NeverTwoPerformers == Cardinality({p \in Procs : alive[p] /\ pc[p] = "performing"}) <= 1
 NeverTwoCompletions == Cardinality(done) <= 1 + retries
+NeverStopped == \A p \in Procs : ~halted[p]
 NeverReleased      == [][lockedBy' = None => \E p \in Procs : pc[p] = "performing" /\ pc'[p] = "saved"]_vars
 =============================================================================

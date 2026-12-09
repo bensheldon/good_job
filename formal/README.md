@@ -65,6 +65,7 @@ This model describes how workers claim, perform and release one job under each `
 | `Finish`, `EndRun` | `save!` or `destroy!` at the end of `Job#perform`, together with the execution. The job may retry or not. |
 | `Unlock` | The advisory unlock when the claim block ends. |
 | `Crash` | A process is killed. Its database sessions close, and their advisory locks are released. |
+| `Stop` | A process is asked to stop, and its job does not finish within `shutdown_timeout`. `Scheduler#shutdown` kills the job's thread, and the process exits. |
 | `Lapse`, `Refresh` | `Process::EXPIRED_INTERVAL` passes, and `Process#refresh` is called from `CapsuleTracker#renew`. |
 | `Drop`, `Reregister` | The `LISTEN` connection of `Notifier::ProcessHeartbeat` is lost. The notifier then registers again on a new connection. |
 | `JobDrop` | A worker thread loses its connection in the middle of a job. Active Record opens a new connection for the next query. |
@@ -78,6 +79,7 @@ Each world has three processes that use the same strategy.
 - In the worlds without faults, two of the processes may be killed.
 - In the worlds with faults, one process may be killed and two faults may happen. These worlds have names that end in `_faults`. A fault is one of three things. A worker thread loses its connection. A live process's heartbeat expires. Or, when `advisory_lock_heartbeat` is on, a live process loses its `LISTEN` connection.
 - A database restart is modelled as both kinds of lost connection.
+- In the worlds with names that end in `_stops`, one process may be asked to stop while its job is still running. Nothing else goes wrong.
 
 ### Today's design against the ideal
 
@@ -91,9 +93,14 @@ Each world has three processes that use the same strategy.
 | `CompletionsRecorded` | holds | **gap** | **gap** | **gap** |
 | `EventuallyFinished` | holds | holds | **gap** | **gap** |
 
+| Promise | A process stops in an orderly way, under any strategy |
+|---|---|
+| `StoppedOwnsNothing` | **gap** |
+| every other promise | holds |
+
 GoodJob's main README allows two rolling deploys: `:hybrid` together with `:advisory`, and `:hybrid` together with `:skiplocked`. Both keep every promise when there are no faults. The README forbids `:advisory` together with `:skiplocked`, and that combination breaks `OnePerformer`.
 
-Four things in the code cause the gaps.
+Five things in the code cause the gaps.
 
 **A worker can complete a job that it no longer owns.** The `save!` at the end of `Job#perform` is an `UPDATE` that matches on the job's id only. A worker can lose a job in two ways. Cleanup can release the worker's claim, or the worker's advisory lock can be released when its connection is lost. That worker can still finish the job, put it back to retry, or clear the claim of the worker that owns the job now.
 
@@ -114,19 +121,28 @@ Four things in the code cause the gaps.
 
 `Process.cleanup` only looks at process rows, so nothing releases the job. Under `:skiplocked` and `:hybrid`, no worker claims the job again. This breaks `EventuallyFinished`.
 
+**A process that stops in an orderly way leaves its job owned.** When a job does not finish within `shutdown_timeout`, GoodJob kills the job's thread. The thread's cleanup then tries to release the job and to delete the process record. Both run inside a transaction. Active Record rolls back any transaction that finishes in a thread that is being killed, so neither change is saved.
+
+- The job's row still names the process as its owner, and the process record still exists.
+- The record's heartbeat is recent, so cleanup in other processes leaves it alone for five minutes.
+- Under `:skiplocked` and `:hybrid`, no worker can claim the job during that time. Under `:advisory`, a worker can claim it at once, but until then the job is shown as running.
+
+This breaks `StoppedOwnsNothing`. No fault is needed, only a job that runs longer than `shutdown_timeout`.
+
 `job_lock_spec.rb` replays these gaps on the real code.
 
 The models have no clock, so they do not model time. In the code, every time comes from the clock of the process that asks. One process writes a heartbeat, and another process compares it with its own `EXPIRED_INTERVAL.ago`. The same is true of `locked_at` and of the check that `scheduled_at` has passed. IDEAL.md allows this as long as clocks agree within 5 seconds. `EXPIRED_INTERVAL` is five minutes, which is far more than that.
 
 ### The candidate design
 
-The candidate is a design that keeps every promise in every world. It differs from today's design in five ways.
+The candidate is a design that keeps every promise in every world. It differs from today's design in six ways.
 
 1. The write that completes a job also requires that `locked_by_id` is still the worker's own id. If the write matches no row, the job is not changed.
 2. The worker writes the execution record whether or not it wrote the job. A completion replaces a mark that says the execution was interrupted.
 3. Under `:skiplocked` and `:hybrid`, a worker starts a job only while the job's row still records that worker as the owner.
 4. Under `:advisory`, a worker starts a job only while its database session still holds the advisory lock.
 5. A claim is written only for a process that has a row. The statement that writes the claim checks this. Cleanup releases a process's claims and deletes its row in one step.
+6. A process that stops releases its claims and deletes its record before it exits, in a thread that is not being killed.
 
 These things are not modelled yet:
 
@@ -314,7 +330,6 @@ These things are not modelled yet: the separate retention period for discarded j
 
 ## What could come next
 
-- **Shutdown.** It is the one area of IDEAL.md with no model. A real worker process shows that a job stays owned for up to five minutes after an orderly stop, under `:skiplocked` and `:hybrid`.
 - **The parts that each model leaves out.** Every section above ends with a list.
 - **The reactor of [#1889](https://github.com/bensheldon/good_job/pull/1889).** A model could cover how a connection is replaced and how the process's advisory lock moves to the new connection. The design can be checked before it is written as code.
 - **A stress spec.** It would run the models' actions in random order on real workers, and check the promises against the database after each step. This is the check that would connect a `holds` result to the Ruby code.
