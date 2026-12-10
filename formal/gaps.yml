@@ -96,14 +96,16 @@
 
 - id: batch-finishes-before-deferred-callback
   title: A batch can finish before its callback job is inserted.
-  cause: undecided
+  cause: code
   properties: [FinishedAfterCallbacks, CallbackFindsBatch]
   issue: "#1941, item 7"
   notes: >-
     Only when the callback job's class enqueues after the transaction commits,
     which Rails 8.2 turns on for new apps. #1937 fixes the common case and
-    leaves the case of two jobs that finish at the same moment. The property
-    may get an exception for this in README.md, in which case this is not a gap.
+    leaves the case of two jobs that finish at the same moment. The fix is to
+    insert callback jobs in the same transaction that marks the batch's jobs
+    finished, still running the job's enqueue callbacks, instead of deferring
+    the insert until after commit.
 
 - id: batch-pass-lost-with-its-process
   title: A batch never finishes if a process is killed between saving a job and checking the batch.
