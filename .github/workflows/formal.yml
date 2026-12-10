@@ -1,4 +1,4 @@
-name: Formal models
+name: Formal specifications
 on:
   push:
     branches:
@@ -6,7 +6,7 @@ on:
   pull_request:
 jobs:
   check:
-    name: Check the models against the promises
+    name: Check every specification against its properties
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -22,18 +22,19 @@ jobs:
           path: tmp/formal
           key: formal-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bin/formal') }}
 
-      # The designs are written in PlusCal, and the checker runs the TLA+ that
+      # The specifications are written in PlusCal, and the checker runs the TLA+ that
       # was translated from it. TLC's parser fails this step if an algorithm
       # was edited and not translated again. It needs Java, which the runner has.
       - name: Check that every PlusCal algorithm is translated
         run: bin/formal translations
 
-      # Manyan checks each design against its promises, in every world.
-      - name: Check every design against its promises
+      # Manyan, a model checker, checks each property of each specification in
+      # every model. A model is a specification with values for its constants.
+      - name: Check every specification against its properties
         run: bin/formal check
 
   replay:
-    name: Check the real code against the designs
+    name: Check the real code against the specifications
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
@@ -70,9 +71,9 @@ jobs:
       - name: Set up the database
         run: bin/rails db:test:prepare
 
-      # The specs under formal/ say how the real code should behave. An example
+      # The RSpec files under formal/ say how the real code should behave. An example
       # that is tagged with a gap from formal/gaps.yml is expected to fail. This
       # step fails if an example fails that no gap covers, and if an example
       # passes while its gap is still declared.
-      - name: Run the specs
+      - name: Run the RSpec files
         run: bin/formal replay

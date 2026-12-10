@@ -1,10 +1,10 @@
 -------------------------------- MODULE Batch --------------------------------
-(* A design: one batch whose jobs finish or are discarded in several
+(* A specification of how we expect GoodJob to work: one batch whose jobs finish or are discarded in several
    threads. Each thread then makes its pass over the batch
    (BatchRecord#_continue_discard_or_finish), the callback jobs are enqueued
    and performed, and cleanup deletes a finished batch. Written in PlusCal.
-   README.md maps each step to its Ruby method. The promises are at the top of the
-   algorithm, in its define block. *)
+   README.md maps each step to its Ruby method. Its invariants and properties are at the top of
+   the algorithm, in the define block. *)
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS
@@ -15,7 +15,7 @@ CONSTANTS
   OnDiscard, OnSuccess, OnFinish,  \* which callbacks the batch has
   Deferred,  \* the callback job classes enqueue after the transaction commits
   MaxKills,  \* how many times a process may be killed between two of its steps
-  Mutant     \* "none", or a deliberate break that some promise must catch
+  Mutant     \* "none", or a deliberate break that some property must catch
 
 Events  == {"discard", "success", "finish"}
 AllJobs == Jobs \cup LateJobs
@@ -43,12 +43,12 @@ variables
 
 define
   \* ==========================================================================
-  \* THE PROMISES. IDEAL.md, "One batch".
-  \* These must hold in every order of the steps below, in every world.
+  \* INVARIANTS AND PROPERTIES. They state the properties in README.md, "batch".
+  \* Each must hold in every order of the steps below, in every model.
   \* ==========================================================================
 
   \* A job that is added after the batch said its jobs had finished changes
-  \* nothing, so the promises are about the other jobs.
+  \* nothing, so the properties are about the other jobs.
   Members      == AllJobs \ late
   JobsDone     == \A j \in Members : job[j] # "queued"
   AnyDiscarded == \E j \in Members : job[j] = "discarded"
@@ -96,9 +96,9 @@ define
   \* A batch whose jobs all finish is finished in the end.
   EventuallyFinished == <>finishedAt
 
-  \* Every variable holds the kind of value that it should. This is not from
-  \* IDEAL.md. It is the customary first check of a TLA+ model, and it catches
-  \* mistakes in the model itself.
+  \* The type invariant: every variable holds the kind of value that it should.
+  \* This is not from README.md. It is the customary first check of a TLA+
+  \* specification, and it catches mistakes in the specification itself.
   TypeOK ==
     /\ job \in [AllJobs -> {"absent", "queued", "succeeded", "discarded"}]
     /\ late \subseteq LateJobs

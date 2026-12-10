@@ -1,9 +1,9 @@
 -------------------------------- MODULE Cron --------------------------------
-(* A design: several processes enqueue the jobs of one cron entry, each from
+(* A specification of how we expect GoodJob to work: several processes enqueue the jobs of one cron entry, each from
    its own timer. A process can restart and catch up on the times it missed,
    and cleanup deletes finished jobs. Written in PlusCal. README.md maps each
-   step to its Ruby method. The promises are at the top of the
-   algorithm, in its define block. *)
+   step to its Ruby method. Its invariants and properties are at the top of
+   the algorithm, in the define block. *)
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS
@@ -31,11 +31,11 @@ variables
 
 define
   \* ==========================================================================
-  \* THE PROMISES. IDEAL.md, "Cron".
-  \* These must hold in every order of the steps below, in every world.
+  \* INVARIANTS AND PROPERTIES. They state the properties in README.md, "cron".
+  \* Each must hold in every order of the steps below, in every model.
   \* ==========================================================================
 
-  \* The variables that the promises about steps watch.
+  \* The variables that the properties about steps watch.
   watched == <<enq, enabled>>
 
   \* One job per entry and time, however many processes have cron enabled.
@@ -47,9 +47,9 @@ define
   \* Every time of an enabled entry gets its job, if a cron process tried it.
   EveryTimeGetsItsJob == \A t \in Times : tried[t] => enq[t] >= 1
 
-  \* Every variable holds the kind of value that it should. This is not from
-  \* IDEAL.md. It is the customary first check of a TLA+ model, and it catches
-  \* mistakes in the model itself.
+  \* The type invariant: every variable holds the kind of value that it should.
+  \* This is not from README.md. It is the customary first check of a TLA+
+  \* specification, and it catches mistakes in the specification itself.
   TypeOK ==
     /\ now \in 0..MaxNow
     /\ row \in [Times -> {"none", "queued", "finished"}]

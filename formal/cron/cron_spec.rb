@@ -2,6 +2,7 @@
 # frozen_string_literal: true
 
 # How GoodJob should enqueue cron jobs, on the real code. See formal/README.md.
+# The specification is the .tla file beside this one.
 # Not part of the suite: bin/formal replay
 
 require_relative "../gap_helper"

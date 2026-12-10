@@ -1,8 +1,8 @@
 -------------------------------- MODULE Order --------------------------------
-(* A design: workers dequeue jobs in the order of the dequeue query, while
+(* A specification of how we expect GoodJob to work: workers dequeue jobs in the order of the dequeue query, while
    time passes, jobs retry, and a queue is paused. Written in PlusCal.
-   README.md maps each step to its Ruby method. The promises are at the top of the
-   algorithm, in its define block. *)
+   README.md maps each step to its Ruby method. Its invariants and properties are at the top of
+   the algorithm, in the define block. *)
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS
@@ -29,11 +29,11 @@ variables
 
 define
   \* ==========================================================================
-  \* THE PROMISES. IDEAL.md, "Order".
-  \* These must hold in every order of the steps below, in every world.
+  \* INVARIANTS AND PROPERTIES. They state the properties in README.md, "order".
+  \* Each must hold in every order of the steps below, in every model.
   \* ==========================================================================
 
-  \* The variables that the promises about steps watch.
+  \* The variables that the properties about steps watch.
   watched == <<now, priority, schedule, queue, paused, owner, finished>>
 
   \* The jobs that worker w could take right now.
@@ -63,9 +63,9 @@ define
   \* Every job is finished in the end, as long as time passes and nothing stays paused.
   EventuallyAllFinished == <>(\A j \in Jobs : finished[j])
 
-  \* Every variable holds the kind of value that it should. This is not from
-  \* IDEAL.md. It is the customary first check of a TLA+ model, and it catches
-  \* mistakes in the model itself.
+  \* The type invariant: every variable holds the kind of value that it should.
+  \* This is not from README.md. It is the customary first check of a TLA+
+  \* specification, and it catches mistakes in the specification itself.
   TypeOK ==
     /\ now \in 0..MaxNow
     /\ priority \in [Jobs -> 0..1]

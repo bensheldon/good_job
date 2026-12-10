@@ -1,9 +1,9 @@
 ------------------------------ MODULE Retention ------------------------------
-(* A design: GoodJob.cleanup_preserved_jobs deleting the jobs of one batch,
+(* A specification of how we expect GoodJob to work: GoodJob.cleanup_preserved_jobs deleting the jobs of one batch,
    their executions and the batch, while jobs finish, time passes, and
    someone retries a finished job from the dashboard. Written in PlusCal.
-   README.md maps each step to its Ruby method. The promises are at the top of the
-   algorithm, in its define block. *)
+   README.md maps each step to its Ruby method. Its invariants and properties are at the top of
+   the algorithm, in the define block. *)
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS
@@ -28,11 +28,11 @@ variables
 
 define
   \* ==========================================================================
-  \* THE PROMISES. IDEAL.md, "Retention".
-  \* These must hold in every order of the steps below, in every world.
+  \* INVARIANTS AND PROPERTIES. They state the properties in README.md, "retention".
+  \* Each must hold in every order of the steps below, in every model.
   \* ==========================================================================
 
-  \* The variables that the promises about steps watch.
+  \* The variables that the properties about steps watch.
   watched == <<exists, finished, old, bExists, bFinished>>
 
   Deleted(j) == exists[j] /\ ~exists'[j]
@@ -54,9 +54,9 @@ define
   BatchOutlivesJobs == \A j \in Jobs : exists[j] => bExists
   JobOutlivesExecutions == \A j \in Jobs : execs[j] => exists[j]
 
-  \* Every variable holds the kind of value that it should. This is not from
-  \* IDEAL.md. It is the customary first check of a TLA+ model, and it catches
-  \* mistakes in the model itself.
+  \* The type invariant: every variable holds the kind of value that it should.
+  \* This is not from README.md. It is the customary first check of a TLA+
+  \* specification, and it catches mistakes in the specification itself.
   TypeOK ==
     /\ exists \in [Jobs -> BOOLEAN] /\ finished \in [Jobs -> BOOLEAN]
     /\ old \in [Jobs -> BOOLEAN] /\ execs \in [Jobs -> BOOLEAN]

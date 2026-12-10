@@ -1,8 +1,8 @@
-# The places where GoodJob does not yet work the way the models say it should.
+# The places where GoodJob does not yet work the way its specifications say.
 #
-# The models in this directory describe how we expect GoodJob to work. The specs
-# beside them say the same thing about the real code. An example that is tagged
-# with a gap from this file is known to fail today:
+# The TLA+ specifications in this directory describe how we expect GoodJob to
+# work. The RSpec files beside them say the same thing about the real code. An
+# example that is tagged with a gap from this file is known to fail today:
 #
 #   it "cannot finish the job", gap: "completion-not-fenced" do
 #
@@ -11,7 +11,7 @@
 #   - If an example fails and no gap here covers it, CI fails. Fix what broke
 #     it, or declare a new gap here and tag the example with it.
 #   - If an example passes while its gap is still here, CI fails. Remove the
-#     gap. The example is an ordinary spec from then on.
+#     gap. The example is an ordinary example from then on.
 #
 # So this list can only get shorter without someone saying so.
 #
@@ -21,10 +21,10 @@
 #   title     one sentence that says what goes wrong
 #   cause     where we think the problem is:
 #               code       GoodJob should change
-#               model      the model or the promise is wrong, and GoodJob is fine
+#               spec       the specification is wrong, and GoodJob is fine
 #               undecided  we do not know yet which of those two it is
 #               accepted   a known limit that we do not plan to remove
-#   promises  the promises of the model that the code does not keep
+#   properties  the properties of the specification that the code violates
 #   issue     where it is discussed
 #   notes     anything a reader needs before they work on it
 
@@ -33,7 +33,7 @@
 - id: completion-not-fenced
   title: A worker can finish a job that it no longer owns.
   cause: code
-  promises: [Fenced, FinishedIsFinal, OwnerNamed, OnePerformer]
+  properties: [Fenced, FinishedIsFinal, OwnerNamed, OnePerformer]
   issue: "#1941, item 1"
   notes: >-
     Needs a fault first: a lost connection, a database restart, or a process
@@ -43,7 +43,7 @@
 - id: advisory-start-without-lock
   title: Under the advisory strategy, a worker starts a job without checking that it still holds the lock.
   cause: code
-  promises: [OwnerNamed]
+  properties: [OwnerNamed]
   issue: "#1941, item 2"
   notes: >-
     Needs a fault first. The worker writes its own id to locked_by_id, over
@@ -52,7 +52,7 @@
 - id: completed-run-recorded-as-interrupted
   title: A run that completed can be recorded as interrupted.
   cause: code
-  promises: [CompletionsRecorded]
+  properties: [CompletionsRecorded]
   issue: "#1941, item 3"
   notes: >-
     Needs a fault first. A second worker marks the first run's execution as
@@ -62,7 +62,7 @@
 - id: claim-outlives-process-record
   title: A job can stay locked for ever when its process record is deleted.
   cause: code
-  promises: [EventuallyFinished]
+  properties: [EventuallyFinished]
   issue: "#1941, item 4"
   notes: >-
     Needs a fault and then a kill. Cleanup only looks at process records, so
@@ -72,13 +72,13 @@
 - id: shutdown-leaves-job-owned
   title: After a shutdown timeout, an interrupted job waits up to five minutes before it can run again.
   cause: code
-  promises: [StoppedOwnsNothing]
+  properties: [StoppedOwnsNothing]
   issue: "#1941, item 5"
   notes: >-
     Only when shutdown_timeout is set and a job outlasts it. The killed
     thread's cleanup runs in a transaction, and Active Record rolls back a
     transaction in a thread that is being killed. A release at shutdown is a
-    best effort and not a promise: it cannot work when the database is
+    best effort and not a property: it cannot work when the database is
     unreachable or the process is killed from outside.
 
 # --- batches ----------------------------------------------------------------
@@ -86,7 +86,7 @@
 - id: batch-learns-of-discard-from-one-pass
   title: A batch only finds out about a discarded job from that job's own check.
   cause: code
-  promises: [SuccessMeansNoneDiscarded, FinishedAfterCallbacks, CallbackFindsBatch, EventuallyCallbacks]
+  properties: [SuccessMeansNoneDiscarded, FinishedAfterCallbacks, CallbackFindsBatch, EventuallyCallbacks]
   issue: "#1941, item 6"
   notes: >-
     Needs no fault, only two jobs that finish at about the same time. It can
@@ -97,18 +97,18 @@
 - id: batch-finishes-before-deferred-callback
   title: A batch can finish before its callback job is inserted.
   cause: undecided
-  promises: [FinishedAfterCallbacks, CallbackFindsBatch]
+  properties: [FinishedAfterCallbacks, CallbackFindsBatch]
   issue: "#1941, item 7"
   notes: >-
     Only when the callback job's class enqueues after the transaction commits,
     which Rails 8.2 turns on for new apps. #1937 fixes the common case and
-    leaves the case of two jobs that finish at the same moment. The promise
-    may get an exception for this in IDEAL.md, in which case this is not a gap.
+    leaves the case of two jobs that finish at the same moment. The property
+    may get an exception for this in README.md, in which case this is not a gap.
 
 - id: batch-pass-lost-with-its-process
   title: A batch never finishes if a process is killed between saving a job and checking the batch.
   cause: code
-  promises: [EventuallyJobsFinished, EventuallyFinished, EventuallyCallbacks]
+  properties: [EventuallyJobsFinished, EventuallyFinished, EventuallyCallbacks]
   issue: "#1941, item 8"
   notes: >-
     Needs a kill at one moment. Only the worker that finished a job checks the
@@ -117,7 +117,7 @@
 - id: on-discard-before-batch-is-enqueued
   title: on_discard runs for a batch that has not been enqueued yet.
   cause: code
-  promises: [NoCallbacksWhileFilling]
+  properties: [NoCallbacksWhileFilling]
   issue: "#1941, item 9"
   notes: >-
     Needs no fault. on_finish and on_success wait until the batch is enqueued,
@@ -126,7 +126,7 @@
 - id: late-job-triggers-on-discard
   title: A job that is added to a finished batch can still trigger on_discard.
   cause: code
-  promises: [DiscardCallbackMeansDiscard]
+  properties: [DiscardCallbackMeansDiscard]
   issue: "#1941, item 10"
   notes: >-
     Needs no fault. The README says that `add` adds a job without running the
@@ -137,7 +137,7 @@
 - id: enqueue-limit-race
   title: Two jobs that are enqueued at the same moment can both pass total_limit or enqueue_limit.
   cause: code
-  promises: [TotalLimitKept]
+  properties: [TotalLimitKept]
   issue: "#1941, item 11"
   notes: >-
     Needs no fault. The check counts jobs while it holds a lock, and releases
@@ -149,10 +149,10 @@
 - id: default-order-is-created-at
   title: By default, jobs of the same priority are taken in the order in which they were created.
   cause: code
-  promises: [TakesFirst]
+  properties: [TakesFirst]
   issue: "#1941, item 12"
   notes: >-
-    The promise is the earliest scheduled_at. #1923 already deprecates the
+    The property is the earliest scheduled_at. #1923 already deprecates the
     default, and scheduled_at is the only behaviour in v5. Remove this gap
     when that happens.
 
@@ -161,7 +161,7 @@
 - id: cron-duplicate-after-cleanup
   title: Cron can enqueue a second job for the same time after cleanup deletes the first.
   cause: code
-  promises: [OnePerTime]
+  properties: [OnePerTime]
   issue: "#1941, item 13"
   notes: >-
     Only when retention is set very short. With the default of 14 days it does
@@ -173,7 +173,7 @@
 - id: cleanup-deletes-jobs-of-unfinished-batch
   title: Cleanup deletes jobs that belong to an unfinished batch.
   cause: code
-  promises: [BatchJobsKept]
+  properties: [BatchJobsKept]
   issue: "#1941, item 14"
   notes: >-
     Needs no fault. Cleanup chooses jobs by their own finished_at and does not
@@ -182,7 +182,7 @@
 - id: cleanup-deletes-retried-job
   title: Cleanup can delete a job that was just retried.
   cause: code
-  promises: [UnfinishedKept, KeptForRetention]
+  properties: [UnfinishedKept, KeptForRetention]
   issue: "#1941, item 15"
   notes: >-
     Needs a retry from the dashboard at one moment. Cleanup collects the ids of
@@ -191,7 +191,7 @@
 - id: cleanup-deletes-batch-with-job
   title: Cleanup can delete a batch that still has a job.
   cause: code
-  promises: [BatchOutlivesJobs]
+  properties: [BatchOutlivesJobs]
   issue: "#1941, item 16"
   notes: >-
     Needs a job of a finished batch to be retried. Cleanup chooses batches by

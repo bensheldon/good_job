@@ -1,10 +1,10 @@
 #!/usr/bin/env ruby
 # frozen_string_literal: true
 
-# Checks the formal models of GoodJob in formal/. See formal/README.md.
+# Checks the formal specifications of GoodJob in formal/. See formal/README.md.
 #
 #   bin/formal                   # translations, then check
-#   bin/formal check             # check every design against its ideal
+#   bin/formal check             # check every specification against its properties
 #   bin/formal check batch       # only the checks whose name matches
 #   bin/formal check --verbose   # print every check, not only the failures
 #   bin/formal check --tlc       # use TLC, the reference checker, in place of Manyan
@@ -13,14 +13,15 @@
 #   bin/formal replay            # run the specs under formal/ on the real code
 #
 # The tools are downloaded to tmp/formal/ the first time they are needed, and
-# their checksums are verified. Manyan checks the models. TLC's jar translates
+# their checksums are verified. Manyan is the model checker. TLC's jar translates
 # PlusCal and detects a translation that is out of date; it needs Java.
 # Set TLC_BIN or TLA2TOOLS_JAR to use your own copies.
 #
-# formal/models.yml lists each model's promises, mutants and reachable states.
-# Each model describes how we expect GoodJob to work, and every promise must
-# hold in it. formal/gaps.yml lists the places where GoodJob does not work that
-# way yet. The specs under formal/ show each of those on the real code.
+# formal/specs.yml lists each specification's properties, mutants and reachable
+# states. A specification describes how we expect GoodJob to work, and every
+# property must hold in it. formal/gaps.yml lists the places where GoodJob does
+# not work that way yet. The RSpec files under formal/ show each of those on
+# the real code.
 
 require "yaml"
 require "open3"
@@ -46,9 +47,9 @@ MANYAN_SHA256 = {
 TLA2TOOLS_VERSION = "1.7.4"
 TLA2TOOLS_SHA256 = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
 
-Check = Struct.new(:kind, :model, :world, :promise, :mutant, :result, :detail, keyword_init: true) do
+Check = Struct.new(:kind, :spec, :model, :property, :mutant, :result, :detail, keyword_init: true) do
   def name
-    "#{model}/#{world}#{" +#{mutant}" if mutant}: #{promise}"
+    "#{spec}/#{model}#{" +#{mutant}" if mutant}: #{property}"
   end
 end
 
@@ -136,7 +137,7 @@ end
 
 # --- bin/formal check -------------------------------------------------------------
 
-MODELS = YAML.load_file(File.join(ROOT, "models.yml"))
+SPECS = YAML.load_file(File.join(ROOT, "specs.yml"))
 GAPS = YAML.load_file(File.join(ROOT, "gaps.yml"))
 verbose = ARGV.delete("--verbose")
 USE_TLC = !ARGV.delete("--tlc").nil?
@@ -144,7 +145,7 @@ only = ARGV.first
 # TLC uses every core by itself, and two of them in one directory can get in each other's way.
 JOBS = Integer(ENV.fetch("CHECK_JOBS", USE_TLC ? "1" : "2"))
 CHECKER = USE_TLC ? ["java", "-Xmx8g", "-XX:+UseParallelGC", "-cp", tla2tools, "tlc2.TLC"] : [manyan]
-# Newer TLC writes a trace specification beside the model for each violation, unless it is told not to.
+# Newer TLC writes a trace specification beside the spec for each violation, unless it is told not to.
 # The release that this script downloads does not, and does not know the option.
 CHECKER_OPTIONS = USE_TLC && !ENV["TLA2TOOLS_JAR"] ? [] : ["-noGenerateSpecTE"]
 
@@ -152,7 +153,7 @@ def checker_command(args)
   [*CHECKER, *args]
 end
 
-# The names in a model that are temporal formulas. The checker is told about
+# The names in a spec that are temporal formulas. The checker is told about
 # those as PROPERTIES, and about the rest as INVARIANTS.
 def temporal_names(path)
   File.read(path)
@@ -161,20 +162,21 @@ def temporal_names(path)
       .map(&:first)
 end
 
-def worlds(model)
-  Dir[File.join(ROOT, model, "*.cfg")].map { |path| File.basename(path, ".cfg") }.sort
+# A model is a spec with values for its constants: one .cfg file.
+def models(spec)
+  Dir[File.join(ROOT, spec, "*.cfg")].map { |path| File.basename(path, ".cfg") }.sort
 end
 
 # Runs the checker once. Returns :holds, :violated or :error, and the output.
 def run_check(check, temporal)
-  dir = File.join(ROOT, check.model)
-  mod = MODELS.fetch(check.model).fetch("module")
+  dir = File.join(ROOT, check.spec)
+  mod = SPECS.fetch(check.spec).fetch("module")
   Dir.mktmpdir do |tmp|
-    spec = check.promise.start_with?("Eventually") ? "FairSpec" : "Spec"
-    constants = File.read(File.join(dir, "#{check.world}.cfg"))
+    behaviour = check.property.start_with?("Eventually") ? "FairSpec" : "Spec"
+    constants = File.read(File.join(dir, "#{check.model}.cfg"))
     constants = constants.sub('Mutant = "none"', %(Mutant = "#{check.mutant}")) if check.mutant
-    section = temporal.include?(check.promise) ? "PROPERTIES" : "INVARIANTS"
-    File.write(File.join(tmp, "run.cfg"), "SPECIFICATION #{spec}\n#{constants}#{section} #{check.promise}\n")
+    section = temporal.include?(check.property) ? "PROPERTIES" : "INVARIANTS"
+    File.write(File.join(tmp, "run.cfg"), "SPECIFICATION #{behaviour}\n#{constants}#{section} #{check.property}\n")
 
     args = ["-workers", "auto", "-deadlock", *CHECKER_OPTIONS, "-metadir", File.join(tmp, "meta"),
             "-config", File.join(tmp, "run.cfg"), "#{mod}.tla"]
@@ -182,7 +184,7 @@ def run_check(check, temporal)
     Open3.popen2e(*checker_command(args), chdir: dir, pgroup: true) do |stdin, out, thread|
       stdin.close
       reader = Thread.new { output << out.read }
-      # A model with an unbounded state space would take all the memory there is.
+      # A spec with an unbounded state space would take all the memory there is.
       unless thread.join(TIMEOUT)
         Process.kill("KILL", -thread.pid)
         reader.join(5)
@@ -203,40 +205,40 @@ end
 
 # --- what gaps.yml declares ---------------------------------------------------
 
-CAUSES = %w[code model undecided accepted].freeze
+CAUSES = %w[code spec undecided accepted].freeze
 problems = []
 tagged = Dir[File.join(ROOT, "*", "*_spec.rb")].flat_map { |path| File.read(path).scan(/gap: "([\w-]+)"/).flatten }
 GAPS.each do |gap|
   id = gap.fetch("id")
   problems << "gaps.yml: #{id} needs a cause of #{CAUSES.join(', ')}" unless CAUSES.include?(gap["cause"])
-  problems << "gaps.yml: #{id} has no spec. Tag an example with gap: \"#{id}\"." unless tagged.include?(id)
-  Array(gap["promises"]).each do |promise|
-    problems << "gaps.yml: #{id} names #{promise}, which no model promises" unless MODELS.values.any? { |config| (config.fetch("promises") + Array(config["also"])).include?(promise) }
+  problems << "gaps.yml: #{id} has no example. Tag one with gap: \"#{id}\"." unless tagged.include?(id)
+  Array(gap["properties"]).each do |property|
+    problems << "gaps.yml: #{id} names #{property}, which is not a property of any spec" unless SPECS.values.any? { |config| config.fetch("properties").include?(property) }
   end
 end
 (tagged.uniq - GAPS.map { |gap| gap.fetch("id") }).each do |id|
-  problems << "A spec is tagged gap: \"#{id}\", and gaps.yml has no such gap. Remove the tag: the spec is an ordinary spec now."
+  problems << "An example is tagged gap: \"#{id}\", and gaps.yml has no such gap. Remove the tag: it is an ordinary example now."
 end
 
 # --- the checks -----------------------------------------------------------------
 
 checks = []
-MODELS.each do |model, config|
-  worlds(model).each do |world|
-    (config.fetch("promises") + Array(config["also"])).each do |promise|
-      checks << Check.new(kind: :promise, model: model, world: world, promise: promise)
+SPECS.each do |spec, config|
+  models(spec).each do |model|
+    config.fetch("properties").each do |property|
+      checks << Check.new(kind: :property, spec: spec, model: model, property: property)
     end
   end
   Array(config["mutants"]).each do |mutant|
-    checks << Check.new(kind: :mutant, model: model, world: mutant.fetch("world"), promise: mutant.fetch("breaks"), mutant: mutant.fetch("mutant"))
+    checks << Check.new(kind: :mutant, spec: spec, model: mutant.fetch("model"), property: mutant.fetch("violates"), mutant: mutant.fetch("mutant"))
   end
   Array(config["reach"]).each do |reach|
-    checks << Check.new(kind: :reach, model: model, world: reach.fetch("world"), promise: reach.fetch("denial"))
+    checks << Check.new(kind: :reach, spec: spec, model: reach.fetch("model"), property: reach.fetch("invariant"))
   end
 end
 checks.select! { |check| "#{check.kind} #{check.name}".include?(only) } if only
 
-temporal = MODELS.to_h { |model, config| [model, temporal_names(File.join(ROOT, model, "#{config.fetch('module')}.tla"))] }
+temporal = SPECS.to_h { |spec, config| [spec, temporal_names(File.join(ROOT, spec, "#{config.fetch('module')}.tla"))] }
 
 queue = Queue.new
 checks.each { |check| queue << check }
@@ -247,7 +249,7 @@ Array.new(JOBS) do
     rescue ThreadError
       nil
     end)
-      check.result, check.detail = run_check(check, temporal.fetch(check.model))
+      check.result, check.detail = run_check(check, temporal.fetch(check.spec))
     end
   end
 end.each(&:join)
@@ -258,9 +260,9 @@ failures = checks.select do |check|
   verdict =
     case [check.kind, check.result]
     in [_, :error] then "the checker failed"
-    in [:promise, :violated] then "the design breaks this promise"
-    in [:mutant, :holds] then "this mutant should break the promise, and it does not"
-    in [:reach, :holds] then "the model cannot reach this state"
+    in [:property, :violated] then "the specification violates this property"
+    in [:mutant, :holds] then "this mutant should violate the property, and it does not"
+    in [:reach, :holds] then "the specification cannot reach this state"
     else nil
     end
 
@@ -268,7 +270,7 @@ failures = checks.select do |check|
     puts "FAIL    #{check.name}\n        #{verdict}"
     puts check.detail.lines.last(25).join.gsub(/^/, "        ") if check.result == :error
   elsif verbose
-    puts "#{check.kind.to_s.ljust(7)} #{check.name}"
+    puts "#{check.kind.to_s.ljust(8)} #{check.name}"
   end
   verdict
 end
@@ -276,7 +278,7 @@ end
 problems.each { |problem| puts "FAIL    #{problem}" } unless only
 
 puts
-puts "#{checks.size} checks: #{checks.count { |check| check.kind == :promise }} promises in every world, " \
+puts "#{checks.size} checks: #{checks.count { |check| check.kind == :property }} of properties in models, " \
      "#{checks.count { |check| check.kind == :mutant }} mutants, #{checks.count { |check| check.kind == :reach }} reachable states."
 puts "#{GAPS.size} gaps are declared in gaps.yml. Run bin/formal replay to check them against the code." unless only
 

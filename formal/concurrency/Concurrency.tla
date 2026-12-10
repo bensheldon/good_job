@@ -1,9 +1,9 @@
 ----------------------------- MODULE Concurrency -----------------------------
-(* A design: jobs that share one concurrency label are enqueued against
+(* A specification of how we expect GoodJob to work: jobs that share one concurrency label are enqueued against
    total_limit and performed against perform_limit, with the
    good_job_concurrency_claims table and the backoff behind it. Written in
-   PlusCal. README.md maps each step to its Ruby method. The promises are at the top of the
-   algorithm, in its define block. *)
+   PlusCal. README.md maps each step to its Ruby method. Its invariants and properties are at the top of
+   the algorithm, in the define block. *)
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS
@@ -35,8 +35,8 @@ variables
 
 define
   \* ==========================================================================
-  \* THE PROMISES. IDEAL.md, "Concurrency controls".
-  \* These must hold in every order of the steps below, in every world.
+  \* INVARIANTS AND PROPERTIES. They state the properties in README.md, "concurrency".
+  \* Each must hold in every order of the steps below, in every model.
   \* ==========================================================================
 
   \* No more than total_limit unfinished jobs carry the label.
@@ -49,9 +49,9 @@ define
   \* or was refused when it was enqueued.
   EventuallyAllSettled == <>(\A j \in Jobs : st[j] \in {"finished", "refused"})
 
-  \* Every variable holds the kind of value that it should. This is not from
-  \* IDEAL.md. It is the customary first check of a TLA+ model, and it catches
-  \* mistakes in the model itself.
+  \* The type invariant: every variable holds the kind of value that it should.
+  \* This is not from README.md. It is the customary first check of a TLA+
+  \* specification, and it catches mistakes in the specification itself.
   TypeOK ==
     /\ st \in [Jobs -> {"new", "refused", "queued", "checking", "performing", "rejected", "interrupted", "finished"}]
     /\ sched \in [Jobs -> {"now", "later"}]

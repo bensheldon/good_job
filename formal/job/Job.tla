@@ -1,9 +1,9 @@
 --------------------------------- MODULE Job ---------------------------------
-(* A design: how GoodJob workers claim, perform and release one job under each
+(* A specification of how we expect GoodJob to work: how GoodJob workers claim, perform and release one job under each
    lock_strategy, written in PlusCal. A worker is a
    sequence of steps. Everything that happens to a worker from outside is a
-   separate process. The promises are at the top of the
-   algorithm, in its define block. *)
+   separate process. Its invariants and properties are at the top of
+   the algorithm, in the define block. *)
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS
@@ -36,11 +36,11 @@ variables
 
 define
   \* ==========================================================================
-  \* THE PROMISES. IDEAL.md, "One job".
-  \* These must hold in every order of the steps below, in every world.
+  \* INVARIANTS AND PROPERTIES. They state the properties in README.md, "job".
+  \* Each must hold in every order of the steps below, in every model.
   \* ==========================================================================
 
-  \* The variables that the promises about steps watch.
+  \* The variables that the properties about steps watch.
   watched == <<finished, retries, lockedBy, alive, pc>>
 
   \* The workers that are running the job's code.
@@ -73,13 +73,13 @@ define
   \* A job is finished in the end, once faults stop and while a worker survives.
   EventuallyFinished == <>finished
 
-  \* Not a promise, but something the design does where it can (see IDEAL.md):
+  \* A best effort and not a property (see README.md), but something the specification does where it can:
   \* a process that stopped has released its job.
   StoppedOwnsNothing == \A p \in Procs : halted[p] => lockedBy # p
 
-  \* Every variable holds the kind of value that it should. This is not from
-  \* IDEAL.md. It is the customary first check of a TLA+ model, and it catches
-  \* mistakes in the model itself.
+  \* The type invariant: every variable holds the kind of value that it should.
+  \* This is not from README.md. It is the customary first check of a TLA+
+  \* specification, and it catches mistakes in the specification itself.
   TypeOK ==
     /\ finished \in BOOLEAN /\ performedAt \in BOOLEAN
     /\ lockedBy \in Procs \cup {None} /\ advJob \in Procs \cup {None}
@@ -272,7 +272,7 @@ Trouble:
       or
         \* SIGTERM, and the job outlasts shutdown_timeout. The process releases
         \* the job and deletes its row before it exits. That is a best effort:
-        \* see IDEAL.md.
+        \* see README.md.
         await pc[p] \in {"AdvisoryStart", "RowStart", "Perform"};
         await Cardinality({q \in Procs : halted[q]}) < MaxStops;
         alive[p] := FALSE;

@@ -1,0 +1,161 @@
+# What bin/formal checks in each specification.
+#
+# A specification ("spec") is one .tla file. The PlusCal algorithm in it
+# describes how we expect GoodJob to work, and starts with its invariants and
+# properties: what must always be true.
+#
+# A model is a spec with values for its constants: which processes exist, and
+# what can go wrong. Each .cfg file in a spec's directory is one model. The
+# checker tries every order of the algorithm's steps in every model.
+#
+#   properties  the invariants and properties of the spec. Each is checked in
+#               every model. TypeOK is the type invariant. The others state the
+#               properties of README.md formally.
+#   mutants     a spec that was broken on purpose must violate a property. This
+#               shows that the property can fail.
+#   reach       the spec must be able to reach a state. Each is written as an
+#               invariant that says it cannot, which the checker must refute.
+
+job:
+  module: Job
+  properties:
+    - TypeOK
+    - OnePerformer
+    - OwnerNamed
+    - Fenced
+    - FinishedIsFinal
+    - RunsRecorded
+    - CompletionsRecorded
+    - EventuallyFinished
+    # A best effort and not a property (see README.md): a process that stops releases its job.
+    - StoppedOwnsNothing
+  mutants:
+    - { model: skiplocked_faults, mutant: ignore_row_claim, violates: OnePerformer }
+    - { model: advisory_faults, mutant: ignore_advisory_lock, violates: OnePerformer }
+    - { model: advisory_faults, mutant: no_owner_write, violates: OwnerNamed }
+    - { model: skiplocked_faults, mutant: unfenced, violates: Fenced }
+    - { model: advisory_faults, mutant: no_reload, violates: FinishedIsFinal }
+    - { model: skiplocked_faults, mutant: no_execution_record, violates: RunsRecorded }
+    - { model: skiplocked_faults, mutant: fenced_execution, violates: CompletionsRecorded }
+    - { model: skiplocked_faults, mutant: no_cleanup, violates: EventuallyFinished }
+    - { model: skiplocked_stops, mutant: stop_without_release, violates: StoppedOwnsNothing }
+  reach:
+    - { model: skiplocked_faults, invariant: NeverFinished }
+    - { model: skiplocked_faults, invariant: NeverRetried }
+    - { model: skiplocked_faults, invariant: NeverTwoPerformers }
+    - { model: skiplocked_faults, invariant: NeverTwoCompletions }
+    - { model: skiplocked_faults, invariant: NeverReleased }
+    - { model: skiplocked_stops, invariant: NeverStopped }
+
+batch:
+  module: Batch
+  properties:
+    - TypeOK
+    - CallbackOnce
+    - NoCallbacksWhileFilling
+    - JobsFinishedRecorded
+    - CallbacksAfterJobs
+    - SuccessMeansNoneDiscarded
+    - DiscardCallbackMeansDiscard
+    - FinishedAfterCallbacks
+    - CallbackFindsBatch
+    - EventuallyJobsFinished
+    - EventuallyCallbacks
+    - EventuallyFinished
+  mutants:
+    - { model: deferred_kills, mutant: enqueue_again, violates: CallbackOnce }
+    - { model: changing, mutant: callbacks_while_filling, violates: NoCallbacksWhileFilling }
+    - { model: deferred_kills, mutant: callbacks_before_jobs, violates: JobsFinishedRecorded }
+    - { model: deferred_kills, mutant: callbacks_before_jobs, violates: CallbacksAfterJobs }
+    - { model: deferred_kills, mutant: ignore_discards, violates: SuccessMeansNoneDiscarded }
+    - { model: deferred_kills, mutant: discard_unprompted, violates: DiscardCallbackMeansDiscard }
+    - { model: changing, mutant: count_late_jobs, violates: DiscardCallbackMeansDiscard }
+    - { model: deferred_kills, mutant: finish_early, violates: FinishedAfterCallbacks }
+    - { model: deferred_kills, mutant: finish_early, violates: CallbackFindsBatch }
+    - { model: deferred_kills, mutant: no_jobs_finished, violates: EventuallyJobsFinished }
+    - { model: deferred_kills, mutant: no_discard_callback, violates: EventuallyCallbacks }
+    - { model: deferred_kills, mutant: never_finish, violates: EventuallyFinished }
+  reach:
+    - { model: deferred_kills, invariant: NeverFinished }
+    - { model: deferred_kills, invariant: NeverDeleted }
+    - { model: deferred_kills, invariant: NeverDiscardCallback }
+    - { model: deferred_kills, invariant: NeverSuccessCallback }
+    - { model: deferred_kills, invariant: NeverCallbackRan }
+    - { model: changing, invariant: NeverReopened }
+    - { model: changing, invariant: NeverLate }
+
+concurrency:
+  module: Concurrency
+  properties:
+    - TypeOK
+    - TotalLimitKept
+    - PerformLimitKept
+    - EventuallyAllSettled
+  mutants:
+    - { model: kills, mutant: skip_enqueue_check, violates: TotalLimitKept }
+    - { model: kills, mutant: ignore_others, violates: PerformLimitKept }
+    - { model: kills, mutant: no_backoff, violates: EventuallyAllSettled }
+  reach:
+    - { model: kills, invariant: NeverRefused }
+    - { model: kills, invariant: NeverRejected }
+    - { model: kills, invariant: NeverPromoted }
+    - { model: kills, invariant: NeverPending }
+
+order:
+  module: Order
+  properties:
+    - TypeOK
+    - NotBeforeScheduled
+    - RightQueue
+    - TakesFirst
+    - EventuallyAllFinished
+  mutants:
+    - { model: default, mutant: ignore_schedule, violates: NotBeforeScheduled }
+    - { model: default, mutant: ignore_queue, violates: RightQueue }
+    - { model: default, mutant: ignore_pause, violates: RightQueue }
+    - { model: default, mutant: ignore_priority, violates: TakesFirst }
+    - { model: default, mutant: newest_first, violates: TakesFirst }
+  reach:
+    - { model: default, invariant: NeverRetried }
+    - { model: default, invariant: NeverAllDone }
+    - { model: default, invariant: NeverTwoOwned }
+
+cron:
+  module: Cron
+  properties:
+    - TypeOK
+    - OnePerTime
+    - DisabledNotEnqueued
+    - EveryTimeGetsItsJob
+  mutants:
+    - { model: short_retention, mutant: no_unique_index, violates: OnePerTime }
+    - { model: short_retention, mutant: delete_cron_rows, violates: OnePerTime }
+    - { model: short_retention, mutant: fire_however_late, violates: OnePerTime }
+    - { model: disable, mutant: ignore_disabled, violates: DisabledNotEnqueued }
+    - { model: short_retention, mutant: insert_fails, violates: EveryTimeGetsItsJob }
+  reach:
+    - { model: short_retention, invariant: NeverEnqueued }
+    - { model: short_retention, invariant: NeverCleaned }
+    - { model: short_retention, invariant: NeverCaughtUp }
+
+retention:
+  module: Retention
+  properties:
+    - TypeOK
+    - UnfinishedKept
+    - KeptForRetention
+    - BatchJobsKept
+    - UnfinishedBatchKept
+    - BatchOutlivesJobs
+    - JobOutlivesExecutions
+  mutants:
+    - { model: default, mutant: delete_unfinished, violates: UnfinishedKept }
+    - { model: default, mutant: ignore_retention, violates: KeptForRetention }
+    - { model: default, mutant: ignore_batch, violates: BatchJobsKept }
+    - { model: default, mutant: delete_unfinished_batch, violates: UnfinishedBatchKept }
+    - { model: default, mutant: batch_first, violates: BatchOutlivesJobs }
+    - { model: default, mutant: jobs_before_executions, violates: JobOutlivesExecutions }
+  reach:
+    - { model: default, invariant: NeverJobDeleted }
+    - { model: default, invariant: NeverBatchDeleted }
+    - { model: default, invariant: NeverAllDeleted }
