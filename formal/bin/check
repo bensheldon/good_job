@@ -65,6 +65,30 @@ check() {
   fi
 }
 
+# The designs are written in PlusCal, and the checker runs the TLA+ that the
+# translator generated from them. Fail if any of it is out of date. The
+# translator is part of TLC, so this needs TLA2TOOLS_JAR.
+translations_current() {
+  local stale=0 work file
+  if [ -z "${TLA2TOOLS_JAR:-}" ]; then
+    echo "note    TLA2TOOLS_JAR is not set, so the PlusCal translations were not checked"
+    return 0
+  fi
+  work=$(mktemp -d)
+  for file in */*.tla; do
+    grep -q -- "--algorithm" "$file" || continue
+    cp "$file" "$work/$(basename "$file")"
+    (cd "$work" && java -cp "$TLA2TOOLS_JAR" pcal.trans -nocfg "$(basename "$file")" >/dev/null 2>&1)
+    if ! cmp -s "$file" "$work/$(basename "$file")"; then
+      echo "FAIL    $file: its translation is out of date; run pcal.trans on it"
+      stale=1
+    fi
+  done
+  rm -rf "$work"
+  return $stale
+}
+[ -n "$only" ] || translations_current || status=1
+
 JOB=OnePerformer,OwnerNamed,RunsRecorded,CompletionsRecorded,Fenced,FinishedIsFinal
 BATCH=CallbackOnce,JobsFinishedRecorded,CallbacksAfterJobs,DiscardCallbackMeansDiscard,SuccessMeansNoneDiscarded,FinishedAfterCallbacks,CallbackFindsBatch
 

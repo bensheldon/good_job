@@ -13,7 +13,7 @@ RSpec.describe "Cron model findings" do # rubocop:disable RSpec/DescribeClass
     stub_const "CronJob", Class.new(ActiveJob::Base) { define_method(:perform) { PERFORMED << :ran } }
   end
 
-  # today_short_retention, OnePerTime: Fire(p1), Run(1), Cleanup(1), Fire(p2)
+  # today_short_retention, OnePerTime: one process enqueues, the job runs, cleanup deletes it, another process fires late
   it "enqueues a second job for a cron time once cleanup has deleted the first" do
     entry = GoodJob::CronEntry.new(key: "example", cron: "* * * * *", class: "CronJob")
     cron_at = Time.current.at_beginning_of_minute

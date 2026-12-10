@@ -53,7 +53,8 @@ RSpec.describe "JobLock model findings" do # rubocop:disable RSpec/DescribeClass
     wait_until(max: 5) { expect(performing).not_to include(gate) }
   end
 
-  # skiplocked_faults_advisory_heartbeat, OnePerformer: RowClaim(s1), RowStart(s1), Drop(s1), Cleanup(s2,s1), RowClaim(s2), RowStart(s2)
+  # skiplocked_faults_advisory_heartbeat, OnePerformer: a worker performs, its LISTEN connection is lost,
+  # another process's cleanup releases the job, and a second worker claims it
   it "performs a job twice at once after the heartbeat connection of a :skiplocked worker drops" do
     pool = GoodJob::Process.connection_pool
     heartbeat = pool.checkout
@@ -74,7 +75,8 @@ RSpec.describe "JobLock model findings" do # rubocop:disable RSpec/DescribeClass
     expect(performing.size).to eq 2
   end
 
-  # skiplocked_faults, Fenced and OnePerformer: ..., Lapse(s1), Cleanup(s2,s1), RowClaim(s2), Finish(s1), then a third worker
+  # skiplocked_faults, Fenced and OnePerformer: a worker stalls, cleanup releases its job, a second worker claims it,
+  # the first finishes with a retry, and a third worker joins
   it "lets a third worker in when the worker that lost its claim finishes with a retry" do
     lapsed = GoodJob::Process.create!(id: SecureRandom.uuid)
     healthy = GoodJob::Process.create!(id: SecureRandom.uuid)
@@ -92,7 +94,8 @@ RSpec.describe "JobLock model findings" do # rubocop:disable RSpec/DescribeClass
     expect(performing.size).to eq 2
   end
 
-  # advisory_faults, Fenced and CompletionsRecorded: AdvisoryClaim(a1), AdvisoryStart(a1), JobDrop(a1), AdvisoryClaim(a2), AdvisoryStart(a2)
+  # advisory_faults, Fenced and CompletionsRecorded: a worker performs, its connection is lost,
+  # and a second worker locks and starts the job
   it "performs a job twice at once after the connection of an :advisory worker drops" do
     GatedJob.perform_later
     first = start_worker(SecureRandom.uuid, lock_strategy: :advisory)
@@ -114,7 +117,8 @@ RSpec.describe "JobLock model findings" do # rubocop:disable RSpec/DescribeClass
     expect(first_execution).to have_attributes(finished_at: be_present, error: start_with("GoodJob::InterruptedError"))
   end
 
-  # advisory_faults, OwnerNamed: AdvisoryClaim(a1), JobDrop(a1), AdvisoryClaim(a2), AdvisoryStart(a2), AdvisoryStart(a1)
+  # advisory_faults, OwnerNamed: a worker locks the job, its connection is lost, a second worker locks and starts,
+  # and then the first one starts
   it "lets an :advisory worker that lost its lock start the job and write itself over the owner" do
     GatedJob.perform_later
     first_id = SecureRandom.uuid
@@ -147,7 +151,8 @@ RSpec.describe "JobLock model findings" do # rubocop:disable RSpec/DescribeClass
     expect(GoodJob::Job.first.locked_by_id).to eq first_id
   end
 
-  # skiplocked_faults_advisory_heartbeat, EventuallyFinished: Drop(s1), Cleanup(s2,s1), RowClaim(s1), Crash(s1)
+  # skiplocked_faults_advisory_heartbeat, EventuallyFinished: a process's LISTEN connection is lost, cleanup deletes
+  # its record, it claims a job, and it is killed
   it "never releases a claim whose process record cleanup has already deleted" do
     GatedJob.perform_later
     GoodJob::Job.first.update_columns(locked_by_id: SecureRandom.uuid, locked_at: Time.current, lock_type: 1) # rubocop:disable Rails/SkipsModelValidations
@@ -159,7 +164,7 @@ RSpec.describe "JobLock model findings" do # rubocop:disable RSpec/DescribeClass
     expect(GoodJob::Job.perform_with_lock(lock_id: SecureRandom.uuid, lock_strategy: :skiplocked)).to be_nil
   end
 
-  # skiplocked_stops, StoppedOwnsNothing: RowClaim(s1), RowStart(s1), Stop(s1)
+  # skiplocked_stops, StoppedOwnsNothing: a worker performs, and its process is asked to stop
   it "leaves a job owned by a process that shut down in an orderly way" do
     started = Concurrent::Event.new
     stub_const "STARTED", started

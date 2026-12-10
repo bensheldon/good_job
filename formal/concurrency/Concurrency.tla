@@ -1,8 +1,8 @@
 ---------------------------- MODULE Concurrency ----------------------------
 (* A design: jobs that share one concurrency label are enqueued against
    total_limit and performed against perform_limit, with the
-   good_job_concurrency_claims table and the backoff behind it. README.md
-   maps each action to its Ruby method. The promises are in
+   good_job_concurrency_claims table and the backoff behind it. Written in
+   PlusCal. README.md maps each step to its Ruby method. The promises are in
    ConcurrencyIdeal.tla. *)
 EXTENDS Naturals, FiniteSets
 
@@ -12,159 +12,292 @@ CONSTANTS
   Design,     \* "today" or "candidate"
   Mutant
 
-VARIABLES
-  st,     \* per job: where it is
-  sched,  \* per job: its scheduled_at is "now" or "later"
-  claim,  \* per job: its good_job_concurrency_claims row: "none", "waiting",
-          \*   "granted", "pending" (PROMOTION_PENDING) or "promoted"
-  hook,   \* per job: the step its worker still owes after saving the job
-  kills
+(* --algorithm Concurrency
 
-vars == <<st, sched, claim, hook, kills>>
+variables
+  \* Where each job is:
+  \*   "new"          not enqueued yet
+  \*   "checked"      passed the enqueue check, not inserted yet
+  \*   "refused"      over total_limit, not enqueued
+  \*   "queued"       in the table, waiting for a worker
+  \*   "checking"     claimed by a worker, performed_at set, limit not checked yet
+  \*   "performing"   passed the limit, code running
+  \*   "rejected"     over the limit, finishing its turned-away execution
+  \*   "interrupted"  its process was killed; the row still says performed_at
+  \*   "finished"
+  st = [j \in Jobs |-> "new"],
+  \* Each job's scheduled_at is "now" or "later".
+  sched = [j \in Jobs |-> "now"],
+  \* Each job's good_job_concurrency_claims row: "none", "waiting", "granted",
+  \* "pending" (PROMOTION_PENDING) or "promoted".
+  claim = [j \in Jobs |-> "none"],
+  \* The step that a job's worker still owes after it saved the job.
+  hook = [j \in Jobs |-> "none"],
+  kills = 0;
 
-\* st: "new"          not enqueued yet
-\*     "checked"      passed the enqueue check, not inserted yet
-\*     "refused"      over total_limit, not enqueued
-\*     "queued"       in the table, waiting for a worker
-\*     "checking"     claimed by a worker, performed_at set, limit not checked yet
-\*     "performing"   passed the limit, code running
-\*     "rejected"     over the limit, finishing its turned-away execution
-\*     "interrupted"  its process was killed; the row still says performed_at
-\*     "finished"
+define
+  Unfinished(j) == st[j] \in {"queued", "checking", "performing", "rejected", "interrupted"}
+  \* The scope Job.running: performed_at set and not finished.
+  Running(j) == st[j] \in {"checking", "performing", "rejected", "interrupted"}
 
-Init ==
-  /\ st = [j \in Jobs |-> "new"]
-  /\ sched = [j \in Jobs |-> "now"]
-  /\ claim = [j \in Jobs |-> "none"]
-  /\ hook = [j \in Jobs |-> "none"]
-  /\ kills = 0
+  OverTotalLimit == Cardinality({k \in Jobs : Unfinished(k)}) + 1 > TotalLimit
 
-Unfinished(j) == st[j] \in {"queued", "checking", "performing", "rejected", "interrupted"}
-\* The scope Job.running: performed_at set and not finished.
-Running(j) == st[j] \in {"checking", "performing", "rejected", "interrupted"}
+  \* ConcurrencyClaim.claim counts the other running jobs, and leaves out those
+  \* that hold a claim that is not granted.
+  Held(j) == IF Mutant = "ignore_others" THEN 0
+             ELSE Cardinality({k \in Jobs \ {j} :
+                    Running(k) /\ claim[k] \notin {"waiting", "pending", "promoted"}})
+end define;
 
-\* --- enqueue: the before_enqueue check, then the INSERT ---
+\* ConcurrencyClaim.promote_next, given the claims as they are after a release:
+\* one waiting job is made to run now. If it is still finishing its turned-away
+\* execution, the promotion is left pending.
+macro promote(claims) begin
+  if {k \in Jobs : claims[k] = "waiting"} = {} then
+    claim := claims;
+  else
+    with k \in {w \in Jobs : claims[w] = "waiting"} do
+      if st[k] = "queued" then
+        claim := [claims EXCEPT ![k] = "promoted"];
+        sched[k] := "now";
+      else
+        claim := [claims EXCEPT ![k] = "pending"];
+      end if;
+    end with;
+  end if;
+end macro;
 
-\* Rule#check_enqueue: under the label's advisory lock, count the unfinished
-\* jobs. Today the transaction ends, and the lock with it, before the job is
-\* inserted. The candidate inserts while it still holds the lock.
-EnqueueCheck(j) ==
-  /\ st[j] = "new"
-  /\ LET over == Cardinality({k \in Jobs : Unfinished(k)}) + 1 > TotalLimit
-     IN st' = [st EXCEPT ![j] = IF over /\ Mutant # "skip_enqueue_check" THEN "refused"
-                                 ELSE IF Design = "candidate" THEN "queued" ELSE "checked"]
-  /\ UNCHANGED <<sched, claim, hook, kills>>
-
-EnqueueInsert(j) ==
-  /\ st[j] = "checked"
-  /\ st' = [st EXCEPT ![j] = "queued"]
-  /\ UNCHANGED <<sched, claim, hook, kills>>
-
-\* --- perform ---
-
-\* A worker claims the job and opens its execution: performed_at is set.
-Take(j) ==
-  /\ \/ st[j] = "queued" /\ sched[j] = "now"
-     \/ st[j] = "interrupted"
-  /\ st' = [st EXCEPT ![j] = "checking"]
-  /\ UNCHANGED <<sched, claim, hook, kills>>
-
-\* Rule#check_perform and ConcurrencyClaim.claim, under the label's advisory
-\* lock and committed before it is released: count the other running jobs,
-\* leaving out those that hold a claim that is not granted.
-Check(j) ==
-  /\ st[j] = "checking"
-  /\ LET held == IF Mutant = "ignore_others" THEN 0
-                 ELSE Cardinality({k \in Jobs \ {j} :
-                        Running(k) /\ claim[k] \notin {"waiting", "pending", "promoted"}})
-     IN IF held < PerformLimit
-          THEN /\ st' = [st EXCEPT ![j] = "performing"]
-               /\ claim' = [claim EXCEPT ![j] = "granted"]
-          ELSE /\ st' = [st EXCEPT ![j] = "rejected"]
-               /\ claim' = [claim EXCEPT ![j] = "waiting"]
-  /\ UNCHANGED <<sched, hook, kills>>
-
-\* ConcurrencyClaim.promote_next: one waiting job is made to run now. If it is
-\* still finishing its turned-away execution, the promotion is left pending.
-Promote(c) ==
-  LET waiting == {k \in Jobs : c[k] = "waiting"}
-  IN IF waiting = {} THEN /\ claim' = c /\ UNCHANGED sched
-     ELSE \E k \in waiting :
-            IF st[k] = "queued"
-              THEN /\ claim' = [c EXCEPT ![k] = "promoted"]
-                   /\ sched' = [sched EXCEPT ![k] = "now"]
-              ELSE /\ claim' = [c EXCEPT ![k] = "pending"]
-                   /\ UNCHANGED sched
-
-\* The job's code ends and the job is saved as finished.
-FinishPerform(j) ==
-  /\ st[j] = "performing"
-  /\ st' = [st EXCEPT ![j] = "finished"]
-  /\ hook' = [hook EXCEPT ![j] = "release"]
-  /\ UNCHANGED <<sched, claim, kills>>
-
-\* Job#release_concurrency_claims, after the save: the job's claims go, and
-\* a waiting job is promoted.
-Release(j) ==
-  /\ hook[j] = "release"
-  /\ hook' = [hook EXCEPT ![j] = "none"]
-  /\ Promote([claim EXCEPT ![j] = "none"])
-  /\ UNCHANGED <<st, kills>>
-
-\* The turned-away execution ends: retry_on puts the job back with a backoff.
-FinishRejected(j) ==
-  /\ st[j] = "rejected"
-  /\ st' = [st EXCEPT ![j] = "queued"]
-  /\ sched' = [sched EXCEPT ![j] = "later"]
-  /\ hook' = [hook EXCEPT ![j] = "promotion"]
-  /\ UNCHANGED <<claim, kills>>
-
-\* ConcurrencyClaim.job_finished for a job that was put back: a promotion that
-\* was left pending is applied.
-ApplyPromotion(j) ==
-  /\ hook[j] = "promotion"
-  /\ hook' = [hook EXCEPT ![j] = "none"]
-  /\ IF claim[j] = "pending"
-       THEN /\ claim' = [claim EXCEPT ![j] = "promoted"]
-            /\ sched' = [sched EXCEPT ![j] = "now"]
-       ELSE UNCHANGED <<claim, sched>>
-  /\ UNCHANGED <<st, kills>>
+\* One job. A killed process can move it from outside, so its steps are
+\* chosen by where the job is, not by a fixed sequence.
+fair process job \in Jobs
+begin
+Step:
+  while TRUE do
+    either
+      \* Rule#check_enqueue: under the label's advisory lock, count the
+      \* unfinished jobs. Today the transaction ends, and the lock with it,
+      \* before the job is inserted. The candidate inserts while it holds the lock.
+      await st[self] = "new";
+      if OverTotalLimit /\ Mutant # "skip_enqueue_check" then
+        st[self] := "refused";
+      elsif Design = "candidate" then
+        st[self] := "queued";
+      else
+        st[self] := "checked";
+      end if;
+    or
+      \* The INSERT.
+      await st[self] = "checked";
+      st[self] := "queued";
+    or
+      \* A worker claims the job and opens its execution: performed_at is set.
+      await (st[self] = "queued" /\ sched[self] = "now") \/ st[self] = "interrupted";
+      st[self] := "checking";
+    or
+      \* Rule#check_perform and ConcurrencyClaim.claim, under the label's
+      \* advisory lock and committed before it is released.
+      await st[self] = "checking";
+      if Held(self) < PerformLimit then
+        st[self] := "performing";
+        claim[self] := "granted";
+      else
+        st[self] := "rejected";
+        claim[self] := "waiting";
+      end if;
+    or
+      \* The job's code ends and the job is saved as finished.
+      await st[self] = "performing";
+      st[self] := "finished";
+      hook[self] := "release";
+    or
+      \* Job#release_concurrency_claims, after the save: the job's claims go,
+      \* and a waiting job is promoted.
+      await hook[self] = "release";
+      hook[self] := "none";
+      promote([claim EXCEPT ![self] = "none"]);
+    or
+      \* The turned-away execution ends: retry_on puts the job back with a backoff.
+      await st[self] = "rejected";
+      st[self] := "queued";
+      sched[self] := "later";
+      hook[self] := "promotion";
+    or
+      \* ConcurrencyClaim.job_finished for a job that was put back: a promotion
+      \* that was left pending is applied.
+      await hook[self] = "promotion";
+      hook[self] := "none";
+      if claim[self] = "pending" then
+        claim[self] := "promoted";
+        sched[self] := "now";
+      end if;
+    end either;
+  end while;
+end process;
 
 \* The backoff of a job that was put back runs out.
-BackoffEnds(j) ==
-  /\ Mutant # "no_backoff"
-  /\ st[j] = "queued" /\ sched[j] = "later"
-  /\ sched' = [sched EXCEPT ![j] = "now"]
-  /\ UNCHANGED <<st, claim, hook, kills>>
+fair process backoff \in {<<"backoff", j>> : j \in Jobs}
+begin
+BackoffEnds:
+  while TRUE do
+    await Mutant # "no_backoff";
+    await st[self[2]] = "queued" /\ sched[self[2]] = "later";
+    sched[self[2]] := "now";
+  end while;
+end process;
 
-\* --- a process is killed ---
-
-\* In the middle of a job: the row keeps performed_at.
-Kill(j) ==
-  /\ kills < MaxKills /\ st[j] \in {"checking", "performing", "rejected"}
-  /\ st' = [st EXCEPT ![j] = "interrupted"]
-  /\ kills' = kills + 1
-  /\ UNCHANGED <<sched, claim, hook>>
-
-\* After saving a job and before the step that follows.
-LoseHook(j) ==
-  /\ kills < MaxKills /\ hook[j] # "none"
-  /\ hook' = [hook EXCEPT ![j] = "none"]
-  /\ kills' = kills + 1
-  /\ UNCHANGED <<st, sched, claim>>
+\* A process is killed. Not fair: it happens, and then stops.
+process trouble = <<"trouble">>
+begin
+Trouble:
+  while TRUE do
+    with j \in Jobs do
+      await kills < MaxKills;
+      either
+        \* In the middle of a job: the row keeps performed_at.
+        await st[j] \in {"checking", "performing", "rejected"};
+        st[j] := "interrupted";
+      or
+        \* After saving a job, and before the step that follows.
+        await hook[j] # "none";
+        hook[j] := "none";
+      end either;
+      kills := kills + 1;
+    end with;
+  end while;
+end process;
 
 \* Process.cleanup: ConcurrencyClaim.release_process for a dead process.
-ProcessCleanup(j) ==
-  /\ st[j] = "interrupted" /\ claim[j] = "granted"
-  /\ Promote([claim EXCEPT ![j] = "none"])
-  /\ UNCHANGED <<st, hook, kills>>
+process cleanup = <<"cleanup">>
+begin
+Clean:
+  while TRUE do
+    with j \in Jobs do
+      await st[j] = "interrupted" /\ claim[j] = "granted";
+      promote([claim EXCEPT ![j] = "none"]);
+    end with;
+  end while;
+end process;
 
-Work(j) == \/ EnqueueCheck(j) \/ EnqueueInsert(j) \/ Take(j) \/ Check(j)
-           \/ FinishPerform(j) \/ Release(j) \/ FinishRejected(j) \/ ApplyPromotion(j)
+end algorithm; *)
+\* BEGIN TRANSLATION
+VARIABLES st, sched, claim, hook, kills
 
-Next == \E j \in Jobs : Work(j) \/ BackoffEnds(j) \/ Kill(j) \/ LoseHook(j) \/ ProcessCleanup(j)
-Spec == Init /\ [][Next]_vars
-FairSpec == Spec /\ \A j \in Jobs : WF_vars(Work(j)) /\ WF_vars(BackoffEnds(j))
+(* define statement *)
+Unfinished(j) == st[j] \in {"queued", "checking", "performing", "rejected", "interrupted"}
+
+Running(j) == st[j] \in {"checking", "performing", "rejected", "interrupted"}
+
+OverTotalLimit == Cardinality({k \in Jobs : Unfinished(k)}) + 1 > TotalLimit
+
+
+
+Held(j) == IF Mutant = "ignore_others" THEN 0
+           ELSE Cardinality({k \in Jobs \ {j} :
+                  Running(k) /\ claim[k] \notin {"waiting", "pending", "promoted"}})
+
+
+vars == << st, sched, claim, hook, kills >>
+
+ProcSet == (Jobs) \cup ({<<"backoff", j>> : j \in Jobs}) \cup {<<"trouble">>} \cup {<<"cleanup">>}
+
+Init == (* Global variables *)
+        /\ st = [j \in Jobs |-> "new"]
+        /\ sched = [j \in Jobs |-> "now"]
+        /\ claim = [j \in Jobs |-> "none"]
+        /\ hook = [j \in Jobs |-> "none"]
+        /\ kills = 0
+
+job(self) == /\ \/ /\ st[self] = "new"
+                   /\ IF OverTotalLimit /\ Mutant # "skip_enqueue_check"
+                         THEN /\ st' = [st EXCEPT ![self] = "refused"]
+                         ELSE /\ IF Design = "candidate"
+                                    THEN /\ st' = [st EXCEPT ![self] = "queued"]
+                                    ELSE /\ st' = [st EXCEPT ![self] = "checked"]
+                   /\ UNCHANGED <<sched, claim, hook>>
+                \/ /\ st[self] = "checked"
+                   /\ st' = [st EXCEPT ![self] = "queued"]
+                   /\ UNCHANGED <<sched, claim, hook>>
+                \/ /\ (st[self] = "queued" /\ sched[self] = "now") \/ st[self] = "interrupted"
+                   /\ st' = [st EXCEPT ![self] = "checking"]
+                   /\ UNCHANGED <<sched, claim, hook>>
+                \/ /\ st[self] = "checking"
+                   /\ IF Held(self) < PerformLimit
+                         THEN /\ st' = [st EXCEPT ![self] = "performing"]
+                              /\ claim' = [claim EXCEPT ![self] = "granted"]
+                         ELSE /\ st' = [st EXCEPT ![self] = "rejected"]
+                              /\ claim' = [claim EXCEPT ![self] = "waiting"]
+                   /\ UNCHANGED <<sched, hook>>
+                \/ /\ st[self] = "performing"
+                   /\ st' = [st EXCEPT ![self] = "finished"]
+                   /\ hook' = [hook EXCEPT ![self] = "release"]
+                   /\ UNCHANGED <<sched, claim>>
+                \/ /\ hook[self] = "release"
+                   /\ hook' = [hook EXCEPT ![self] = "none"]
+                   /\ IF {k \in Jobs : ([claim EXCEPT ![self] = "none"])[k] = "waiting"} = {}
+                         THEN /\ claim' = [claim EXCEPT ![self] = "none"]
+                              /\ sched' = sched
+                         ELSE /\ \E k \in {w \in Jobs : ([claim EXCEPT ![self] = "none"])[w] = "waiting"}:
+                                   IF st[k] = "queued"
+                                      THEN /\ claim' = [([claim EXCEPT ![self] = "none"]) EXCEPT ![k] = "promoted"]
+                                           /\ sched' = [sched EXCEPT ![k] = "now"]
+                                      ELSE /\ claim' = [([claim EXCEPT ![self] = "none"]) EXCEPT ![k] = "pending"]
+                                           /\ sched' = sched
+                   /\ st' = st
+                \/ /\ st[self] = "rejected"
+                   /\ st' = [st EXCEPT ![self] = "queued"]
+                   /\ sched' = [sched EXCEPT ![self] = "later"]
+                   /\ hook' = [hook EXCEPT ![self] = "promotion"]
+                   /\ claim' = claim
+                \/ /\ hook[self] = "promotion"
+                   /\ hook' = [hook EXCEPT ![self] = "none"]
+                   /\ IF claim[self] = "pending"
+                         THEN /\ claim' = [claim EXCEPT ![self] = "promoted"]
+                              /\ sched' = [sched EXCEPT ![self] = "now"]
+                         ELSE /\ TRUE
+                              /\ UNCHANGED << sched, claim >>
+                   /\ st' = st
+             /\ kills' = kills
+
+backoff(self) == /\ Mutant # "no_backoff"
+                 /\ st[self[2]] = "queued" /\ sched[self[2]] = "later"
+                 /\ sched' = [sched EXCEPT ![self[2]] = "now"]
+                 /\ UNCHANGED << st, claim, hook, kills >>
+
+trouble == /\ \E j \in Jobs:
+                /\ kills < MaxKills
+                /\ \/ /\ st[j] \in {"checking", "performing", "rejected"}
+                      /\ st' = [st EXCEPT ![j] = "interrupted"]
+                      /\ hook' = hook
+                   \/ /\ hook[j] # "none"
+                      /\ hook' = [hook EXCEPT ![j] = "none"]
+                      /\ st' = st
+                /\ kills' = kills + 1
+           /\ UNCHANGED << sched, claim >>
+
+cleanup == /\ \E j \in Jobs:
+                /\ st[j] = "interrupted" /\ claim[j] = "granted"
+                /\ IF {k \in Jobs : ([claim EXCEPT ![j] = "none"])[k] = "waiting"} = {}
+                      THEN /\ claim' = [claim EXCEPT ![j] = "none"]
+                           /\ sched' = sched
+                      ELSE /\ \E k \in {w \in Jobs : ([claim EXCEPT ![j] = "none"])[w] = "waiting"}:
+                                IF st[k] = "queued"
+                                   THEN /\ claim' = [([claim EXCEPT ![j] = "none"]) EXCEPT ![k] = "promoted"]
+                                        /\ sched' = [sched EXCEPT ![k] = "now"]
+                                   ELSE /\ claim' = [([claim EXCEPT ![j] = "none"]) EXCEPT ![k] = "pending"]
+                                        /\ sched' = sched
+           /\ UNCHANGED << st, hook, kills >>
+
+Next == trouble \/ cleanup
+           \/ (\E self \in Jobs: job(self))
+           \/ (\E self \in {<<"backoff", j>> : j \in Jobs}: backoff(self))
+
+Spec == /\ Init /\ [][Next]_vars
+        /\ \A self \in Jobs : WF_vars(job(self))
+        /\ \A self \in {<<"backoff", j>> : j \in Jobs} : WF_vars(backoff(self))
+
+\* END TRANSLATION
+
+FairSpec == Spec
 
 Ideal == INSTANCE ConcurrencyIdeal WITH
   unfinished <- {j \in Jobs : Unfinished(j)},

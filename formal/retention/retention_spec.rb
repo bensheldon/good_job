@@ -20,7 +20,7 @@ RSpec.describe "Retention model findings" do # rubocop:disable RSpec/DescribeCla
     GoodJob.cleanup_preserved_jobs(older_than: 0, include_discarded: true)
   end
 
-  # today, BatchJobsKept: Finish(j1), Age(j1), Start, Pluck, DeleteExecutions, DeleteJobs
+  # today, BatchJobsKept: one job finishes and its retention period passes; cleanup runs while the batch is unfinished
   it "deletes a job of a batch that is still unfinished" do
     batch = GoodJob::Batch.enqueue do
       OkJob.set(queue: "first").perform_later
@@ -34,7 +34,7 @@ RSpec.describe "Retention model findings" do # rubocop:disable RSpec/DescribeCla
     expect(GoodJob::Job.where(batch_id: batch.id).pluck(:queue_name)).to eq ["second"]
   end
 
-  # today, UnfinishedKept: Finish(j1), Age(j1), Start, Pluck, Retry(j1), DeleteExecutions, DeleteJobs
+  # today, UnfinishedKept: cleanup plucks a finished job, the job is retried, and cleanup deletes it
   it "deletes a job that was retried after cleanup picked it" do
     DiscardedJob.perform_later
     GoodJob.perform_inline
@@ -55,7 +55,7 @@ RSpec.describe "Retention model findings" do # rubocop:disable RSpec/DescribeCla
     expect(GoodJob::Job.count).to eq 0
   end
 
-  # today, BatchOutlivesJobs: Finish(j1), Finish(j2), FinishBatch, Retry(j1), Start, Pluck, DeleteBatch
+  # today, BatchOutlivesJobs: the batch finishes, a job is retried, and cleanup deletes the batch
   it "deletes a batch that still has a job" do
     batch = GoodJob::Batch.enqueue { DiscardedJob.perform_later }
     GoodJob.perform_inline

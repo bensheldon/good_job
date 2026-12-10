@@ -17,7 +17,7 @@ RSpec.describe "Concurrency model findings" do # rubocop:disable RSpec/DescribeC
     end)
   end
 
-  # today, TotalLimitKept: EnqueueCheck(j1), EnqueueCheck(j2), EnqueueInsert(j1), EnqueueInsert(j2)
+  # today, TotalLimitKept: both jobs pass the enqueue check, and then both are inserted
   it "enqueues two jobs over a total_limit of one when both are checked before either is inserted" do
     expect(LimitedJob.perform_later).to be_truthy
     expect(LimitedJob.perform_later).to be false

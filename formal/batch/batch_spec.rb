@@ -40,7 +40,7 @@ RSpec.describe "Batch model findings" do # rubocop:disable RSpec/DescribeClass
     scope.where.not(batch_callback_id: nil).map { |job| job.serialized_params.dig("arguments", 1, "event", "value") }
   end
 
-  # main, SuccessMeansNoneDiscarded: Finish(j1), Finish(j2), Pass(j2)
+  # main, SuccessMeansNoneDiscarded: both jobs finish, one discarded; the other job's pass runs first
   it "enqueues on_success for a batch with a discarded job" do
     batch = GoodJob::Batch.enqueue(on_success: "CallbackJob", on_discard: "CallbackJob") do
       DiscardedJob.perform_later
@@ -55,7 +55,8 @@ RSpec.describe "Batch model findings" do # rubocop:disable RSpec/DescribeClass
     expect(record(batch)).to have_attributes(discarded_at: nil)
   end
 
-  # main, FinishedAfterCallbacks and CallbackFindsBatch: Finish(j1), Finish(j2), Pass(j2), Perform(finish), Pass(finish), Pass(j1), Cleanup, Perform(discard)
+  # main, FinishedAfterCallbacks and CallbackFindsBatch: the other job's pass, on_finish runs and finishes the batch,
+  # the discarded job's pass, cleanup, and then on_discard runs
   it "enqueues on_discard after the batch finished, and cleanup deletes the batch under it" do
     batch = GoodJob::Batch.enqueue(on_finish: "CallbackJob", on_discard: "CallbackJob") do
       DiscardedJob.perform_later
@@ -76,7 +77,8 @@ RSpec.describe "Batch model findings" do # rubocop:disable RSpec/DescribeClass
     expect(EVENTS).to eq [:finish]
   end
 
-  # main_kills, EventuallyJobsFinished and EventuallyFinished: Finish(j1), Pass(j1), Finish(j2), LosePass(j2)
+  # main_kills, EventuallyJobsFinished and EventuallyFinished: the first job finishes and makes its pass,
+  # the second finishes and its process is killed before its pass
   it "never finishes a batch when a process is killed between saving its job and its pass" do
     stub_const "OtherOkJob", Class.new(OkJob)
     batch = GoodJob::Batch.enqueue(on_finish: "CallbackJob") do
@@ -99,7 +101,7 @@ RSpec.describe "Batch model findings" do # rubocop:disable RSpec/DescribeClass
     expect(EVENTS).to be_empty
   end
 
-  # Not modelled: the model's batch starts out enqueued. IDEAL.md: a batch that is still being filled runs no callbacks.
+  # main_changing, NoCallbacksWhileFilling: a job is discarded and makes its pass before the batch is enqueued
   it "enqueues on_discard for a batch that has not been enqueued yet" do
     batch = GoodJob::Batch.new(on_discard: "CallbackJob", on_finish: "CallbackJob")
     batch.add { DiscardedJob.perform_later }
@@ -110,7 +112,7 @@ RSpec.describe "Batch model findings" do # rubocop:disable RSpec/DescribeClass
     expect(callback_events).to eq ["discard"]
   end
 
-  # main_changing, DiscardCallbackMeansDiscard: Finish(j1), Open, Add(j2), Finish(j2), Pass(j2)
+  # main_changing, DiscardCallbackMeansDiscard: the batch finishes, a job is added late, and it is discarded
   it "enqueues on_discard on a finished batch when a job that was added late is discarded" do
     batch = GoodJob::Batch.enqueue(on_discard: "CallbackJob") { OkJob.perform_later }
     GoodJob.perform_inline
@@ -126,7 +128,8 @@ RSpec.describe "Batch model findings" do # rubocop:disable RSpec/DescribeClass
     expect(record(batch)).to be_finished
   end
 
-  # pr1937_deferred, FinishedAfterCallbacks: Finish(j1), Finish(j2), Pass(j1), Pass(j2), before Insert(finish)
+  # pr1937_deferred, FinishedAfterCallbacks: both jobs finish, the first pass defers on_finish,
+  # and the second pass runs before the insert
   it "finishes the batch in the pass of a second job before a deferred callback job is inserted" do
     skip "needs #1937" unless GoodJob::BatchRecord.private_method_defined?(:enqueue_callback_job)
 

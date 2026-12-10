@@ -8,7 +8,7 @@ The experiment has three steps. First, write down what GoodJob promises. Second,
 
 1. **[IDEAL.md](IDEAL.md)** states in sentences what GoodJob promises. It is the reference. It describes how GoodJob should work, which is not always how GoodJob works today.
 2. **The `*Ideal.tla` modules** state the same promises formally. There is one for each area: jobs, batches, concurrency controls, order, cron and retention. They contain no advisory locks, process records or after-commit hooks. They contain only things that an observer can see. Examples are which worker is performing a job, which worker the database records as its owner, and which execution records exist.
-3. **The other `.tla` modules** are designs, such as `JobLock.tla` and `Batch.tla`. A design can describe today's code, an open pull request, or a proposal. Each design defines the variables of the ideal in its own terms. TLC then checks that every behaviour of the design keeps the promises.
+3. **The other `.tla` modules** are designs, such as `JobLock.tla` and `Batch.tla`. They are written in PlusCal, which reads like pseudocode. A design can describe today's code, an open pull request, or a proposal. Each design defines the variables of the ideal in its own terms. TLC then checks that every behaviour of the design keeps the promises.
 
 Only the first two layers say what is right. When a design of today's code breaks a promise, that is a gap in GoodJob. The gaps are listed below.
 
@@ -39,6 +39,26 @@ Each line of `bin/check` is one run. A run has three parts:
 | `reach` | The run claims that the model can never reach a certain state. The claim must fail, which shows that the model can reach that state. | a violation |
 
 When someone fixes a gap in Ruby, they change the design to match, and the run changes from `gap` to `holds`.
+
+## Reading and editing a design
+
+Each design is a PlusCal algorithm in a comment near the top of its file. That is the part to read.
+
+- **A `process` is something that acts.** Examples are a worker thread, the cleanup, and the clock.
+- **A label, such as `Perform:`, starts one step.** A step is atomic. It stands for one statement or one transaction, and other processes can only act between steps.
+- **`await` makes a step wait** until its condition is true.
+- **A `fair process` keeps going.** A process without `fair` may stop at any time. Faults are modelled that way: they happen, and then they stop.
+- **A process named `trouble`** holds everything that goes wrong in that model.
+
+Below the algorithm, between `BEGIN TRANSLATION` and `END TRANSLATION`, is TLA+ that the PlusCal translator generated. The checker runs that part. Do not edit it by hand.
+
+After you change an algorithm, translate it again:
+
+```sh
+java -cp path/to/tla2tools.jar pcal.trans -nocfg formal/job_lock/JobLock.tla
+```
+
+`bin/check` fails if a translation is out of date. It can only tell when `TLA2TOOLS_JAR` is set, because the translator is part of TLC.
 
 ## How to trust the models
 
@@ -78,21 +98,20 @@ A fifth check is done by hand. Every concurrency bug in the issue tracker should
 
 This model describes how workers claim, perform and release one job under each `lock_strategy`. It has one job, and each process has one worker thread.
 
-| Model action | Ruby |
+| In the model | Ruby |
 |---|---|
-| `AdvisoryPeek`, `AdvisoryClaim` | `Job.perform_with_advisory_lock`. The dequeue query reads its snapshot and then takes `pg_try_advisory_lock`, in `with_advisory_lock_claim`. |
+| **`worker`**, one for each process | A worker thread. |
+| `Look` | The dequeue query. Under `:advisory` it only reads its snapshot (`Job.perform_with_advisory_lock`). Under `:skiplocked` and `:hybrid` it also claims the row: the `UPDATE` in `with_row_lock_claim`. |
+| `Lock` | Under `:advisory`, `pg_try_advisory_lock` in `with_advisory_lock_claim`. |
 | `AdvisoryStart` | `Job#executable?`, and then the first transaction of `Job#perform`. |
-| `RowClaim` | `Job.perform_with_skip_locked` and `.perform_with_hybrid_lock`. This is the `UPDATE` in `with_row_lock_claim`. |
 | `RowStart` | The first transaction of `Job#perform(already_claimed: true)`. |
-| `StartRun` | In that same transaction, unfinished executions are marked as interrupted and `executions.create!` runs. |
-| `Finish`, `EndRun` | `save!` or `destroy!` at the end of `Job#perform`, together with the execution. The job may retry or not. |
+| `start_run` | In that same transaction, unfinished executions are marked as interrupted and `executions.create!` runs. |
+| `Perform`, `end_run` | The job's code runs. Then `save!` or `destroy!` at the end of `Job#perform`, together with the execution. The job may retry or not. |
 | `Unlock` | The advisory unlock when the claim block ends. |
-| `Crash` | A process is killed. Its database sessions close, and their advisory locks are released. |
-| `Stop` | A process is asked to stop, and its job does not finish within `shutdown_timeout`. `Scheduler#shutdown` kills the job's thread, and the process exits. |
-| `Lapse`, `Refresh` | `Process::EXPIRED_INTERVAL` passes, and `Process#refresh` is called from `CapsuleTracker#renew`. |
-| `Drop`, `Reregister` | The `LISTEN` connection of `Notifier::ProcessHeartbeat` is lost. The notifier then registers again on a new connection. |
-| `JobDrop` | A worker thread loses its connection in the middle of a job. Active Record opens a new connection for the next query. |
-| `Cleanup` | `Process.cleanup`. It calls `Job.release_process` for each process in `Process.inactive` and then deletes that process's row. |
+| **`heartbeat`** | `Process#refresh`, called from `CapsuleTracker#renew`. Or, after the `LISTEN` connection was lost, the notifier registers again on a new connection. |
+| **`cleanup`** | `Process.cleanup`. It calls `Job.release_process` for each process in `Process.inactive` and then deletes that process's row. |
+| **`expiry`** | `Process::EXPIRED_INTERVAL` passes for a process that is dead. |
+| **`trouble`** | Everything that goes wrong, as five branches. A process is killed, and its database sessions close. A process is asked to stop, its job does not finish within `shutdown_timeout`, and `Scheduler#shutdown` kills the job's thread. A live process stalls for longer than its heartbeat allows. The `LISTEN` connection of `Notifier::ProcessHeartbeat` is lost. A worker thread loses its connection in the middle of a job, and Active Record opens a new connection for the next query. |
 | `finished`, `performedAt`, `lockedBy` | The columns `finished_at`, `performed_at` and `locked_by_id` of `good_jobs`. |
 | `rec`, `session`, `fresh` | The row in `good_job_processes` and its `lock_type`. The advisory lock on that row. Whether `updated_at` is within `EXPIRED_INTERVAL`. |
 | `recRunning`, `recInterrupted`, `recCompleted` | Rows in `good_job_executions`, grouped by what each row says about its run. |
@@ -191,17 +210,17 @@ These things are not modelled yet:
 
 This model describes one batch of two jobs. The jobs finish, or are discarded, in different threads. Each thread then checks the batch. This README calls that check a pass. A pass decides whether to mark the batch and enqueue its callback jobs. Workers then perform the callback jobs, and cleanup deletes the batch after it is finished.
 
-| Model action | Ruby |
+| In the model | Ruby |
 |---|---|
-| `Finish` | The end of `Job#perform`. The job is saved as finished or as discarded. |
-| `Pass`, `Body` | `BatchRecord#_continue_discard_or_finish`. It runs from the `perform_unlocked` callback of a job or of a callback job. It is one transaction that holds the batch's advisory lock. |
-| `Insert` | `ActiveRecord.after_all_transactions_commit`. A callback job that was deferred is inserted. |
-| `Perform` | A worker performs a callback job, and the job deserializes its batch. |
-| `Cleanup` | `GoodJob.cleanup_preserved_jobs` deletes a finished batch. |
-| `Open` | `Batch#enqueue` on a batch that is still being filled. It sets `enqueued_at` and makes a pass in the same transaction. |
-| `Reopen`, `Reopened` | `Batch#enqueue` on a batch that was enqueued before. A first transaction clears `discarded_at`, `jobs_finished_at` and `finished_at`. A second one makes a pass. |
-| `Add` | `Batch#add`. A job joins the batch while it runs. |
-| `LosePass`, `LoseInsert` | The process is killed after it saves a job and before its pass. Or it is killed after a commit and before the insert that follows. |
+| **`member`**, one for each job | A job of the batch, and the worker that performs it. |
+| `Join` | `Batch#add`. A late job joins the batch while it runs. |
+| `Perform` | The end of `Job#perform`. The job is saved as finished or as discarded. |
+| `Pass`, and the `pass` macro | `BatchRecord#_continue_discard_or_finish`. It runs from the `perform_unlocked` callback of a job or of a callback job. It is one transaction that holds the batch's advisory lock. |
+| **`callback`**, one for each callback | A callback job. `ActiveRecord.after_all_transactions_commit` inserts it if it was deferred. A worker performs it, and it deserializes its batch. The worker then makes its pass. |
+| **`enqueuer`** | `Batch#enqueue`. On a batch that is still being filled, it sets `enqueued_at` and makes a pass in the same transaction. On a batch that was enqueued before, a first transaction clears `discarded_at`, `jobs_finished_at` and `finished_at`, and a second one (`Reopened`) makes a pass. |
+| **`cleanup`** | `GoodJob.cleanup_preserved_jobs` deletes a finished batch. |
+| **`trouble`** | The process is killed after it saves a job and before its pass. Or it is killed after a commit and before the insert that follows. |
+| **`sweeper`** | Only in the candidate design. |
 | `Deferred` | `Job.enqueue_after_commit?` for the classes of the callback jobs. |
 | `discardedAt`, `jobsFinishedAt`, `finishedAt` | The columns of `good_job_batches`. |
 
@@ -265,15 +284,17 @@ These things are not modelled yet:
 
 This model describes jobs that share one concurrency label. They are enqueued against `total_limit` and performed against `perform_limit`. It has three jobs, a `total_limit` of two and a `perform_limit` of one.
 
-| Model action | Ruby |
+| In the model | Ruby |
 |---|---|
-| `EnqueueCheck`, `EnqueueInsert` | `Rule#check_enqueue` in the `before_enqueue` callback, and then the adapter's `INSERT`. |
-| `Take` | A worker claims the job and `Job#perform` sets `performed_at`. |
-| `Check` | `Rule#check_perform` and `ConcurrencyClaim.claim`, which run while holding the label's advisory lock. |
-| `FinishPerform`, `Release` | The job is saved as finished. `Job#release_concurrency_claims` then removes its claim and calls `promote_next`. |
-| `FinishRejected`, `ApplyPromotion` | `retry_on` puts a job that was turned away back with a backoff. `ConcurrencyClaim.job_finished` then applies a promotion that was left pending. |
-| `BackoffEnds` | The backoff of a job that was put back runs out. |
-| `Kill`, `LoseHook`, `ProcessCleanup` | A process is killed in the middle of a job, or after it saves a job. `Process.cleanup` later calls `ConcurrencyClaim.release_process`. |
+| **`job`**, one for each job | A job, and whichever thread is handling it. A killed process can move the job from outside, so its steps are chosen by where the job is (`st`) and not by a fixed sequence. Each branch has a comment that names its Ruby. |
+| enqueue check, then insert | `Rule#check_enqueue` in the `before_enqueue` callback, and then the adapter's `INSERT`. |
+| claim | A worker claims the job and `Job#perform` sets `performed_at`. |
+| limit check | `Rule#check_perform` and `ConcurrencyClaim.claim`, which run while holding the label's advisory lock. |
+| finish, then release | The job is saved as finished. `Job#release_concurrency_claims` then removes its claim and calls `promote_next`, which is the `promote` macro. |
+| turned away, then promotion | `retry_on` puts a job that was turned away back with a backoff. `ConcurrencyClaim.job_finished` then applies a promotion that was left pending. |
+| **`backoff`** | The backoff of a job that was put back runs out. |
+| **`trouble`** | A process is killed in the middle of a job, or after it saves a job. |
+| **`cleanup`** | `Process.cleanup` calls `ConcurrencyClaim.release_process` for a dead process. |
 
 | Promise | Today |
 |---|---|
@@ -291,11 +312,12 @@ These things are not modelled yet: `enqueue_limit`, throttles, more than one lab
 
 This model describes which job a worker takes. It has two jobs, two workers that are assigned to different queues, a clock, a retry, and a queue that can be paused.
 
-| Model action | Ruby |
+| In the model | Ruby |
 |---|---|
-| `Take` | `Job.perform_with_lock`. The worker takes the first row of the dequeue query. `Candidate` is the query's `WHERE`, and `Ahead` is its `ORDER BY`, from `dequeueing_ordered`. |
+| **`worker`**, `Take` | `Job.perform_with_lock`. The worker takes the first row of the dequeue query. `Candidate` is the query's `WHERE`, and `Ahead` is its `ORDER BY`, from `dequeueing_ordered`. |
 | `Finish` | The end of `Job#perform`. The job is finished, or it is put back with a later `scheduled_at`. |
-| `Pause`, `Unpause` | `GoodJob.pause` and `GoodJob.unpause`. |
+| **`clock`** | Time passes. |
+| **`pauser`**, **`unpauser`** | `GoodJob.pause` and `GoodJob.unpause`. |
 | `Sort` | `config.dequeue_query_sort`. |
 
 | Promise | `created_at`, today's default | `scheduled_at` |
@@ -311,13 +333,14 @@ These things are not modelled yet: ordered queues such as `+a,b`, `queue_select_
 
 This model describes one cron entry and two processes. Each process enqueues the entry's jobs from its own timer. A process can restart and try the times that it missed, and cleanup deletes finished jobs.
 
-| Model action | Ruby |
+| In the model | Ruby |
 |---|---|
-| `Fire` | `CronManager#create_task`. The timer of a process fires for its next time. |
-| `Insert` | `CronEntry#enqueue`. The unique index on `cron_key` and `cron_at` refuses a second row for the same time. |
-| `Restart`, `CatchUp` | `CronManager#create_graceful_tasks`. After a restart, the process tries the times within `cron_graceful_restart_period`. |
-| `Cleanup` | `GoodJob.cleanup_preserved_jobs` deletes a finished job. |
-| `Toggle` | The dashboard disables or enables the entry. |
+| **`cron`**, one for each process | A process that has cron enabled. It has three branches. Its timer fires for its next time (`CronManager#create_task`). It restarts, and works out which times to try again (`CronManager#create_graceful_tasks`). It tries one of those times. |
+| the `insert` macro | `CronEntry#enqueue`. The unique index on `cron_key` and `cron_at` refuses a second row for the same time. |
+| **`clock`** | Time passes. |
+| **`worker`** | A worker performs a cron job. |
+| **`cleanup`** | `GoodJob.cleanup_preserved_jobs` deletes a finished job. |
+| **`dashboard`** | The dashboard disables or enables the entry. |
 
 | Promise | Long retention | Short retention |
 |---|---|---|
@@ -332,13 +355,15 @@ The candidate differs in two ways. Cleanup keeps the row of a cron job for as lo
 
 This model describes `GoodJob.cleanup_preserved_jobs`. It deletes the jobs of one batch, their executions, and the batch. Meanwhile jobs finish, time passes, and someone retries a finished job from the dashboard.
 
-| Model action | Ruby |
+| In the model | Ruby |
 |---|---|
+| **`cleanup`** | One run of `GoodJob.cleanup_preserved_jobs`, as four steps. |
 | `Pluck` | `jobs_query.pluck(:active_job_id)`. Cleanup collects the ids of finished jobs that are old enough. |
 | `DeleteExecutions`, `DeleteJobs` | Two `delete_all` statements that delete by those ids. |
 | `DeleteBatch` | `batches_query.delete_all`, which runs after no more jobs are left to delete. |
-| `Retry` | `Job#retry_job` from the dashboard. |
-| `Age`, `AgeBatch` | The retention period of a job, or of the batch, passes. |
+| **`job`**, **`batch`** | A worker performs a job. The batch finishes once all of its jobs are finished. |
+| **`dashboard`** | `Job#retry_job` from the dashboard. |
+| **`time`** | The retention period of a job, or of the batch, passes. |
 
 | Promise | Today |
 |---|---|

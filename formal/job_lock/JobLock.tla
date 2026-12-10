@@ -1,316 +1,569 @@
------------------------------- MODULE JobLock ------------------------------
-(* A design: how GoodJob workers claim, perform and release one job under
-   each lock_strategy, with processes that crash, connections that drop,
-   heartbeats that lapse, and the cleanup that recovers their jobs. One job
-   and one worker thread per process. README.md maps each action to its
-   Ruby method. The promises it is checked against are in JobIdeal.tla. *)
+--------------------------- MODULE JobLock ------------------------------
+(* A design: how GoodJob workers claim, perform and release one job under each
+   lock_strategy, written in PlusCal. A worker is a
+   sequence of steps. Everything that happens to a worker from outside is a
+   separate process. The promises it is checked against are in JobIdeal.tla. *)
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS
-  AdvisoryProcs,      \* processes with lock_strategy = :advisory
-  SkipLockedProcs,    \* ... = :skiplocked
-  HybridProcs,        \* ... = :hybrid
-  None,
-  AdvisoryHeartbeat,  \* config.advisory_lock_heartbeat
-  MaxCrashes,         \* how many processes may be killed
-  MaxStops,           \* how many processes may be asked to stop while their job is still running
-  MaxFaults,          \* how many of the faults below may happen
-  MaxRetries,         \* how many executions may end in a retry
-  LeaseCanLapse,      \* fault: a live process goes EXPIRED_INTERVAL without a heartbeat
-  SessionCanDrop,     \* fault: the heartbeat connection dies under a live process
-  JobSessionCanDrop,  \* fault: the connection of a worker thread dies and reconnects
-  Design,             \* "today", or "candidate": see README.md
-  Mutant              \* "none", or a deliberate break that some promise must catch
+  AdvisoryProcs, SkipLockedProcs, HybridProcs, None,
+  AdvisoryHeartbeat, MaxCrashes, MaxStops, MaxFaults, MaxRetries,
+  LeaseCanLapse, SessionCanDrop, JobSessionCanDrop,
+  Design, Mutant
 
 Procs    == AdvisoryProcs \cup SkipLockedProcs \cup HybridProcs
 RowProcs == SkipLockedProcs \cup HybridProcs
 
-VARIABLES
-  finished, performedAt, lockedBy,  \* good_jobs.finished_at, performed_at, locked_by_id
-  advJob,     \* session holding the advisory lock on the job, or None
-  alive, pc,  \* per process: running?, and where its worker thread is
-  rec,        \* per process: its good_job_processes row, by lock_type
-  session,    \* per process: holds the advisory lock on its process row
-  fresh,      \* per process: updated_at is within EXPIRED_INTERVAL
-  flt,        \* per process: a fault has hit it since it claimed
-  runNo, cur, \* runs of the job's code so far, and per process the run it is in
-  recRunning, recInterrupted, recCompleted,  \* good_job_executions rows, by what they say
-  done,       \* the runs that reached the end of perform
-  halted,     \* per process: it stopped in an orderly way
-  crashes, faults, retries
+(* --algorithm JobLock
 
-vars == <<finished, performedAt, lockedBy, advJob, alive, pc, rec, session,
-          fresh, flt, runNo, cur, recRunning, recInterrupted, recCompleted, done,
-          halted, crashes, faults, retries>>
-ex   == <<runNo, cur, recRunning, recInterrupted, recCompleted, done>>
-job  == <<finished, performedAt, lockedBy>>
-proc == <<rec, session, fresh>>
-cnt  == <<crashes, faults, halted>>
+variables
+  \* the job's row: good_jobs.finished_at, performed_at, locked_by_id
+  finished = FALSE, performedAt = FALSE, lockedBy = None,
+  \* the session that holds the advisory lock on the job
+  advJob = None,
+  \* each process: is it running, and its good_job_processes row
+  alive   = [p \in Procs |-> TRUE],
+  rec     = [p \in Procs |-> IF AdvisoryHeartbeat THEN "advisory" ELSE "heartbeat"],
+  session = [p \in Procs |-> AdvisoryHeartbeat],  \* holds the advisory lock on its row
+  fresh   = [p \in Procs |-> TRUE],               \* its heartbeat is recent
+  flt     = [p \in Procs |-> FALSE],              \* a fault has hit it since it claimed
+  halted  = [p \in Procs |-> FALSE],              \* it stopped in an orderly way
+  \* good_job_executions: the runs so far, and what each row says
+  runNo = 0, cur = [p \in Procs |-> 0],
+  recRunning = {}, recInterrupted = {}, recCompleted = {}, done = {},
+  crashes = 0, faults = 0, retries = 0;
 
-Init ==
-  /\ finished = FALSE /\ performedAt = FALSE /\ lockedBy = None /\ advJob = None
-  /\ alive = [p \in Procs |-> TRUE]
-  /\ pc = [p \in Procs |-> "idle"]
-  /\ rec = [p \in Procs |-> IF AdvisoryHeartbeat THEN "advisory" ELSE "heartbeat"]
-  /\ session = [p \in Procs |-> AdvisoryHeartbeat]
-  /\ fresh = [p \in Procs |-> TRUE]
-  /\ flt = [p \in Procs |-> FALSE]
-  /\ halted = [p \in Procs |-> FALSE]
-  /\ runNo = 0 /\ cur = [p \in Procs |-> 0]
-  /\ recRunning = {} /\ recInterrupted = {} /\ recCompleted = {} /\ done = {}
-  /\ crashes = 0 /\ faults = 0 /\ retries = 0
+define
+  Inactive(p)   == \/ rec[p] = "advisory" /\ ~session[p]
+                   \/ rec[p] = "heartbeat" /\ ~fresh[p]
+  Healthy(p)    == rec[p] # "none" /\ ~Inactive(p)
+  \* Candidate: a claim is only written for a process that has its row.
+  Registered(p) == Design = "candidate" => rec[p] # "none"
+  \* Does the end of a run write its execution record as completed?
+  WritesExecution(r, wroteJob) ==
+    \/ r \in recRunning
+    \/ /\ Design = "candidate" /\ (wroteJob \/ Mutant # "fenced_execution")
+       /\ r \in recInterrupted
+end define;
 
-Inactive(p) == \/ rec[p] = "advisory" /\ ~session[p]
-               \/ rec[p] = "heartbeat" /\ ~fresh[p]
-Healthy(p)  == rec[p] # "none" /\ ~Inactive(p)
-
-\* The first transaction of perform: the executions a previous start left
+\* The first transaction of Job#perform: executions that a previous start left
 \* unfinished are marked interrupted, and this run gets its own record.
-StartRun(p) ==
-  /\ runNo' = runNo + 1
-  /\ cur' = [cur EXCEPT ![p] = runNo + 1]
-  /\ recRunning' = (IF performedAt THEN {} ELSE recRunning)
-                      \cup (IF Mutant = "no_execution_record" THEN {} ELSE {runNo + 1})
-  /\ recInterrupted' = recInterrupted \cup (IF performedAt THEN recRunning ELSE {})
-  /\ UNCHANGED <<recCompleted, done>>
+macro start_run() begin
+  recInterrupted := recInterrupted \cup (IF performedAt THEN recRunning ELSE {});
+  recRunning := (IF performedAt THEN {} ELSE recRunning)
+                  \cup (IF Mutant = "no_execution_record" THEN {} ELSE {runNo + 1});
+  cur[self] := runNo + 1;
+  runNo := runNo + 1;
+  performedAt := TRUE;
+end macro;
 
-\* The end of perform writes the execution. Today it is saved with the job, and
-\* an execution that was marked interrupted keeps saying so. The candidate
-\* always records the completion, whether or not it still has the job.
-EndRun(p, wroteJob) ==
-  LET r == cur[p]
-      rewrite == Design = "candidate" /\ (wroteJob \/ Mutant # "fenced_execution")
-      write   == r \in recRunning \/ (rewrite /\ r \in recInterrupted)
-  IN /\ done' = done \cup {r}
-     /\ recCompleted' = IF write THEN recCompleted \cup {r} ELSE recCompleted
-     /\ recRunning' = recRunning \ {r}
-     /\ recInterrupted' = IF write THEN recInterrupted \ {r} ELSE recInterrupted \cup (recRunning \cap {r})
-     /\ UNCHANGED <<runNo, cur>>
+\* The end of Job#perform writes the execution.
+macro end_run(wroteJob) begin
+  done := done \cup {cur[self]};
+  if WritesExecution(cur[self], wroteJob) then
+    recCompleted := recCompleted \cup {cur[self]};
+    recInterrupted := recInterrupted \ {cur[self]};
+  end if;
+  recRunning := recRunning \ {cur[self]};
+end macro;
 
-\* Candidate: a claim is only written for a process that has its row, checked
-\* in the statement that writes it. With cleanup releasing a process's claims
-\* and deleting its row as one step, no claim is left without a process.
+\* ---------------------------------------------------------------------------
+\* A worker thread. Each label is one step: one statement or one transaction.
+\* ---------------------------------------------------------------------------
+fair process worker \in Procs
+begin
+Look:
+  \* The dequeue query. :skiplocked and :hybrid claim the row in this statement.
+  await alive[self] /\ ~finished;
+  if self \in AdvisoryProcs then
+    goto Lock;
+  else
+    await lockedBy = None \/ Mutant = "ignore_row_claim";
+    await Registered(self);
+    await self \in HybridProcs => advJob = None;
+    lockedBy := self;
+    if self \in HybridProcs then advJob := self; end if;
+    flt[self] := flt[self] \/ ~Healthy(self);
+    goto RowStart;
+  end if;
+
+Lock:
+  \* :advisory: pg_try_advisory_lock. It does not look at locked_by_id.
+  await alive[self];
+  if advJob = None \/ Mutant = "ignore_advisory_lock" then
+    advJob := self;
+    flt[self] := flt[self] \/ ~Healthy(self);
+  else
+    goto Look;
+  end if;
+
+AdvisoryStart:
+  \* :advisory: executable? reloads the row, then the execution is opened.
+  \* The candidate also gives up unless this session still holds the lock.
+  await alive[self];
+  if \/ finished /\ Mutant # "no_reload"
+     \/ Design = "candidate" /\ (advJob # self \/ ~Registered(self)) then
+    if advJob = self then advJob := None; end if;
+    goto Look;
+  else
+    if Mutant # "no_owner_write" then lockedBy := self; end if;
+    start_run();
+    goto Perform;
+  end if;
+
+RowStart:
+  \* :skiplocked and :hybrid: the execution is opened. Today the row is not
+  \* read again. The candidate starts only while the row still names it.
+  await alive[self];
+  if Design = "candidate" /\ lockedBy # self then
+    goto Unlock;
+  else
+    start_run();
+  end if;
+
+Perform:
+  \* The job's code runs, and then save! Today: UPDATE ... WHERE id = ?,
+  \* whoever has the row now. The candidate adds: AND locked_by_id is still mine.
+  await alive[self];
+  with retry \in BOOLEAN do
+    await retry => retries < MaxRetries;
+    if Design = "candidate" /\ Mutant # "unfenced" /\ lockedBy # self then
+      end_run(FALSE);
+    else
+      end_run(TRUE);
+      lockedBy := None;
+      finished := ~retry;
+      performedAt := IF retry THEN FALSE ELSE performedAt;
+      retries := IF retry THEN retries + 1 ELSE retries;
+    end if;
+  end with;
+
+Unlock:
+  \* The advisory unlock when the claim block ends.
+  await alive[self];
+  if advJob = self then advJob := None; end if;
+  flt[self] := ~Healthy(self);
+  goto Look;
+end process;
+
+\* ---------------------------------------------------------------------------
+\* What each process does besides its job.
+\* ---------------------------------------------------------------------------
+
+\* The heartbeat: Process#refresh, or the notifier registering again.
+fair process heartbeat \in {<<"heartbeat", p>> : p \in Procs}
+begin
+Beat:
+  while TRUE do
+    await alive[self[2]];
+    either
+      await ~AdvisoryHeartbeat /\ (rec[self[2]] = "none" \/ ~fresh[self[2]]);
+      rec[self[2]] := "heartbeat";
+      fresh[self[2]] := TRUE;
+    or
+      await AdvisoryHeartbeat /\ ~session[self[2]];
+      rec[self[2]] := "advisory";
+      session[self[2]] := TRUE;
+    end either;
+    flt[self[2]] := flt[self[2]] /\ pc[self[2]] # "Look";
+  end while;
+end process;
+
+\* Process.cleanup: release the jobs of a process that looks dead, then delete its row.
+fair process cleanup \in {<<"cleanup", q>> : q \in Procs}
+begin
+Clean:
+  while TRUE do
+    with p \in Procs \ {self[2]} do
+      await Mutant # "no_cleanup" /\ alive[self[2]] /\ Inactive(p);
+      if lockedBy = p then lockedBy := None; end if;
+      rec[p] := "none";
+    end with;
+  end while;
+end process;
+
+\* Time passes, and the heartbeat of a dead process becomes old.
+fair process expiry \in {<<"expiry", p>> : p \in Procs}
+begin
+Expire:
+  await ~alive[self[2]] /\ rec[self[2]] = "heartbeat" /\ fresh[self[2]];
+  fresh[self[2]] := FALSE;
+end process;
+
+\* ---------------------------------------------------------------------------
+\* What goes wrong. This process is not fair: faults happen, and then stop.
+\* ---------------------------------------------------------------------------
+process trouble = <<"trouble">>
+begin
+Trouble:
+  while TRUE do
+    with p \in Procs do
+      await alive[p];
+      either
+        \* SIGKILL: the sessions close, so every advisory lock goes. The rows stay.
+        await crashes < MaxCrashes;
+        alive[p] := FALSE;
+        session[p] := FALSE;
+        if advJob = p then advJob := None; end if;
+        crashes := crashes + 1;
+      or
+        \* SIGTERM, and the job outlasts shutdown_timeout. Today nothing is
+        \* released. The candidate releases the job and deletes the process row.
+        await pc[p] \in {"AdvisoryStart", "RowStart", "Perform"};
+        await Cardinality({q \in Procs : halted[q]}) < MaxStops;
+        alive[p] := FALSE;
+        session[p] := FALSE;
+        halted[p] := TRUE;
+        if advJob = p then advJob := None; end if;
+        if Design = "candidate" /\ Mutant # "stop_without_release" then
+          if lockedBy = p then lockedBy := None; end if;
+          rec[p] := "none";
+        end if;
+      or
+        \* The process stalls for longer than its heartbeat allows.
+        await LeaseCanLapse /\ faults < MaxFaults;
+        await rec[p] = "heartbeat" /\ fresh[p];
+        fresh[p] := FALSE;
+        flt[p] := TRUE;
+        faults := faults + 1;
+      or
+        \* The LISTEN connection is lost, and its advisory locks with it.
+        await SessionCanDrop /\ faults < MaxFaults /\ session[p];
+        session[p] := FALSE;
+        flt[p] := TRUE;
+        faults := faults + 1;
+      or
+        \* A worker thread's connection is lost in the middle of a job.
+        await JobSessionCanDrop /\ faults < MaxFaults /\ pc[p] # "Look";
+        if advJob = p then advJob := None; end if;
+        flt[p] := TRUE;
+        faults := faults + 1;
+      end either;
+    end with;
+  end while;
+end process;
+
+end algorithm; *)
+\* BEGIN TRANSLATION
+VARIABLES pc, finished, performedAt, lockedBy, advJob, alive, rec, session, 
+          fresh, flt, halted, runNo, cur, recRunning, recInterrupted, 
+          recCompleted, done, crashes, faults, retries
+
+(* define statement *)
+Inactive(p)   == \/ rec[p] = "advisory" /\ ~session[p]
+                 \/ rec[p] = "heartbeat" /\ ~fresh[p]
+Healthy(p)    == rec[p] # "none" /\ ~Inactive(p)
+
 Registered(p) == Design = "candidate" => rec[p] # "none"
 
-\* --- lock_strategy = :advisory ---
+WritesExecution(r, wroteJob) ==
+  \/ r \in recRunning
+  \/ /\ Design = "candidate" /\ (wroteJob \/ Mutant # "fenced_execution")
+     /\ r \in recInterrupted
 
-\* The dequeue query reads a snapshot in which the job is unfinished ...
-AdvisoryPeek(p) ==
-  /\ p \in AdvisoryProcs /\ alive[p] /\ pc[p] = "idle" /\ ~finished
-  /\ pc' = [pc EXCEPT ![p] = "peeked"]
-  /\ UNCHANGED <<ex, job, advJob, alive, proc, flt, cnt, retries>>
 
-\* ... and then takes pg_try_advisory_lock. It does not look at locked_by_id.
-AdvisoryClaim(p) ==
-  /\ p \in AdvisoryProcs /\ alive[p] /\ pc[p] = "peeked"
-  /\ IF advJob = None \/ Mutant = "ignore_advisory_lock"
-       THEN /\ advJob' = p /\ pc' = [pc EXCEPT ![p] = "claimed"]
-            /\ flt' = [flt EXCEPT ![p] = flt[p] \/ ~Healthy(p)]
-       ELSE /\ pc' = [pc EXCEPT ![p] = "idle"] /\ UNCHANGED <<advJob, flt>>
-  /\ UNCHANGED <<ex, job, alive, proc, cnt, retries>>
+vars == << pc, finished, performedAt, lockedBy, advJob, alive, rec, session, 
+           fresh, flt, halted, runNo, cur, recRunning, recInterrupted, 
+           recCompleted, done, crashes, faults, retries >>
 
-\* executable? reloads the row; then the transaction that opens the execution.
-\* The candidate also gives up unless this session still holds the advisory lock.
-AdvisoryStart(p) ==
-  /\ p \in AdvisoryProcs /\ alive[p] /\ pc[p] = "claimed"
-  /\ IF \/ finished /\ Mutant # "no_reload"
-        \/ Design = "candidate" /\ (advJob # p \/ ~Registered(p))
-       THEN /\ advJob' = IF advJob = p THEN None ELSE advJob
-            /\ pc' = [pc EXCEPT ![p] = "idle"]
-            /\ UNCHANGED <<job, ex>>
-       ELSE /\ lockedBy' = IF Mutant = "no_owner_write" THEN lockedBy ELSE p
-            /\ performedAt' = TRUE
-            /\ pc' = [pc EXCEPT ![p] = "performing"]
-            /\ StartRun(p)
-            /\ UNCHANGED <<finished, advJob>>
-  /\ UNCHANGED <<alive, proc, flt, cnt, retries>>
+ProcSet == (Procs) \cup ({<<"heartbeat", p>> : p \in Procs}) \cup ({<<"cleanup", q>> : q \in Procs}) \cup ({<<"expiry", p>> : p \in Procs}) \cup {<<"trouble">>}
 
-\* --- lock_strategy = :skiplocked and :hybrid ---
+Init == (* Global variables *)
+        /\ finished = FALSE
+        /\ performedAt = FALSE
+        /\ lockedBy = None
+        /\ advJob = None
+        /\ alive = [p \in Procs |-> TRUE]
+        /\ rec = [p \in Procs |-> IF AdvisoryHeartbeat THEN "advisory" ELSE "heartbeat"]
+        /\ session = [p \in Procs |-> AdvisoryHeartbeat]
+        /\ fresh = [p \in Procs |-> TRUE]
+        /\ flt = [p \in Procs |-> FALSE]
+        /\ halted = [p \in Procs |-> FALSE]
+        /\ runNo = 0
+        /\ cur = [p \in Procs |-> 0]
+        /\ recRunning = {}
+        /\ recInterrupted = {}
+        /\ recCompleted = {}
+        /\ done = {}
+        /\ crashes = 0
+        /\ faults = 0
+        /\ retries = 0
+        /\ pc = [self \in ProcSet |-> CASE self \in Procs -> "Look"
+                                        [] self \in {<<"heartbeat", p>> : p \in Procs} -> "Beat"
+                                        [] self \in {<<"cleanup", q>> : q \in Procs} -> "Clean"
+                                        [] self \in {<<"expiry", p>> : p \in Procs} -> "Expire"
+                                        [] self = <<"trouble">> -> "Trouble"]
 
-\* One statement: unfinished, locked_by_id IS NULL, FOR NO KEY UPDATE SKIP
-\* LOCKED, and for :hybrid pg_try_advisory_lock; sets locked_by_id.
-RowClaim(p) ==
-  /\ p \in RowProcs /\ alive[p] /\ pc[p] = "idle"
-  /\ ~finished
-  /\ lockedBy = None \/ Mutant = "ignore_row_claim"
-  /\ Registered(p)
-  /\ p \in HybridProcs => advJob = None
-  /\ lockedBy' = p
-  /\ advJob' = IF p \in HybridProcs THEN p ELSE advJob
-  /\ pc' = [pc EXCEPT ![p] = "claimed"]
-  /\ flt' = [flt EXCEPT ![p] = flt[p] \/ ~Healthy(p)]
-  /\ UNCHANGED <<ex, finished, performedAt, alive, proc, cnt, retries>>
+Look(self) == /\ pc[self] = "Look"
+              /\ alive[self] /\ ~finished
+              /\ IF self \in AdvisoryProcs
+                    THEN /\ pc' = [pc EXCEPT ![self] = "Lock"]
+                         /\ UNCHANGED << lockedBy, advJob, flt >>
+                    ELSE /\ lockedBy = None \/ Mutant = "ignore_row_claim"
+                         /\ Registered(self)
+                         /\ self \in HybridProcs => advJob = None
+                         /\ lockedBy' = self
+                         /\ IF self \in HybridProcs
+                               THEN /\ advJob' = self
+                               ELSE /\ TRUE
+                                    /\ UNCHANGED advJob
+                         /\ flt' = [flt EXCEPT ![self] = flt[self] \/ ~Healthy(self)]
+                         /\ pc' = [pc EXCEPT ![self] = "RowStart"]
+              /\ UNCHANGED << finished, performedAt, alive, rec, session, 
+                              fresh, halted, runNo, cur, recRunning, 
+                              recInterrupted, recCompleted, done, crashes, 
+                              faults, retries >>
 
-\* perform(already_claimed: true): a second transaction. Today it does not
-\* read the row again; the candidate starts only while it still has the claim.
-RowStart(p) ==
-  /\ p \in RowProcs /\ alive[p] /\ pc[p] = "claimed"
-  /\ IF Design = "candidate" /\ lockedBy # p
-       THEN pc' = [pc EXCEPT ![p] = "saved"] /\ UNCHANGED <<performedAt, ex>>
-       ELSE performedAt' = TRUE /\ pc' = [pc EXCEPT ![p] = "performing"] /\ StartRun(p)
-  /\ UNCHANGED <<finished, lockedBy, advJob, alive, proc, flt, cnt, retries>>
+Lock(self) == /\ pc[self] = "Lock"
+              /\ alive[self]
+              /\ IF advJob = None \/ Mutant = "ignore_advisory_lock"
+                    THEN /\ advJob' = self
+                         /\ flt' = [flt EXCEPT ![self] = flt[self] \/ ~Healthy(self)]
+                         /\ pc' = [pc EXCEPT ![self] = "AdvisoryStart"]
+                    ELSE /\ pc' = [pc EXCEPT ![self] = "Look"]
+                         /\ UNCHANGED << advJob, flt >>
+              /\ UNCHANGED << finished, performedAt, lockedBy, alive, rec, 
+                              session, fresh, halted, runNo, cur, recRunning, 
+                              recInterrupted, recCompleted, done, crashes, 
+                              faults, retries >>
 
-\* --- every strategy ---
+AdvisoryStart(self) == /\ pc[self] = "AdvisoryStart"
+                       /\ alive[self]
+                       /\ IF \/ finished /\ Mutant # "no_reload"
+                             \/ Design = "candidate" /\ (advJob # self \/ ~Registered(self))
+                             THEN /\ IF advJob = self
+                                        THEN /\ advJob' = None
+                                        ELSE /\ TRUE
+                                             /\ UNCHANGED advJob
+                                  /\ pc' = [pc EXCEPT ![self] = "Look"]
+                                  /\ UNCHANGED << performedAt, lockedBy, runNo, 
+                                                  cur, recRunning, 
+                                                  recInterrupted >>
+                             ELSE /\ IF Mutant # "no_owner_write"
+                                        THEN /\ lockedBy' = self
+                                        ELSE /\ TRUE
+                                             /\ UNCHANGED lockedBy
+                                  /\ recInterrupted' = (recInterrupted \cup (IF performedAt THEN recRunning ELSE {}))
+                                  /\ recRunning' = (IF performedAt THEN {} ELSE recRunning)
+                                                     \cup (IF Mutant = "no_execution_record" THEN {} ELSE {runNo + 1})
+                                  /\ cur' = [cur EXCEPT ![self] = runNo + 1]
+                                  /\ runNo' = runNo + 1
+                                  /\ performedAt' = TRUE
+                                  /\ pc' = [pc EXCEPT ![self] = "Perform"]
+                                  /\ UNCHANGED advJob
+                       /\ UNCHANGED << finished, alive, rec, session, fresh, 
+                                       flt, halted, recCompleted, done, 
+                                       crashes, faults, retries >>
 
-\* save! at the end of perform. Today: UPDATE ... WHERE id = ?, whoever has
-\* the row now. The candidate adds: AND locked_by_id is still mine.
-Finish(p) ==
-  /\ alive[p] /\ pc[p] = "performing"
-  /\ pc' = [pc EXCEPT ![p] = "saved"]
-  /\ \E retry \in BOOLEAN :
-       /\ retry => retries < MaxRetries
-       /\ IF Design = "candidate" /\ Mutant # "unfenced" /\ lockedBy # p
-            THEN UNCHANGED <<job, retries>> /\ EndRun(p, FALSE)
-            ELSE /\ EndRun(p, TRUE)
-                 /\ lockedBy' = None
-                 /\ finished' = ~retry
-                 /\ performedAt' = IF retry THEN FALSE ELSE performedAt
-                 /\ retries' = IF retry THEN retries + 1 ELSE retries
-  /\ UNCHANGED <<advJob, alive, proc, flt, cnt>>
+RowStart(self) == /\ pc[self] = "RowStart"
+                  /\ alive[self]
+                  /\ IF Design = "candidate" /\ lockedBy # self
+                        THEN /\ pc' = [pc EXCEPT ![self] = "Unlock"]
+                             /\ UNCHANGED << performedAt, runNo, cur, 
+                                             recRunning, recInterrupted >>
+                        ELSE /\ recInterrupted' = (recInterrupted \cup (IF performedAt THEN recRunning ELSE {}))
+                             /\ recRunning' = (IF performedAt THEN {} ELSE recRunning)
+                                                \cup (IF Mutant = "no_execution_record" THEN {} ELSE {runNo + 1})
+                             /\ cur' = [cur EXCEPT ![self] = runNo + 1]
+                             /\ runNo' = runNo + 1
+                             /\ performedAt' = TRUE
+                             /\ pc' = [pc EXCEPT ![self] = "Perform"]
+                  /\ UNCHANGED << finished, lockedBy, advJob, alive, rec, 
+                                  session, fresh, flt, halted, recCompleted, 
+                                  done, crashes, faults, retries >>
 
-Unlock(p) ==
-  /\ alive[p] /\ pc[p] = "saved"
-  /\ advJob' = IF advJob = p THEN None ELSE advJob
-  /\ pc' = [pc EXCEPT ![p] = "idle"]
-  /\ flt' = [flt EXCEPT ![p] = ~Healthy(p)]
-  /\ UNCHANGED <<ex, job, alive, proc, cnt, retries>>
+Perform(self) == /\ pc[self] = "Perform"
+                 /\ alive[self]
+                 /\ \E retry \in BOOLEAN:
+                      /\ retry => retries < MaxRetries
+                      /\ IF Design = "candidate" /\ Mutant # "unfenced" /\ lockedBy # self
+                            THEN /\ done' = (done \cup {cur[self]})
+                                 /\ IF WritesExecution(cur[self], FALSE)
+                                       THEN /\ recCompleted' = (recCompleted \cup {cur[self]})
+                                            /\ recInterrupted' = recInterrupted \ {cur[self]}
+                                       ELSE /\ TRUE
+                                            /\ UNCHANGED << recInterrupted, 
+                                                            recCompleted >>
+                                 /\ recRunning' = recRunning \ {cur[self]}
+                                 /\ UNCHANGED << finished, performedAt, 
+                                                 lockedBy, retries >>
+                            ELSE /\ done' = (done \cup {cur[self]})
+                                 /\ IF WritesExecution(cur[self], TRUE)
+                                       THEN /\ recCompleted' = (recCompleted \cup {cur[self]})
+                                            /\ recInterrupted' = recInterrupted \ {cur[self]}
+                                       ELSE /\ TRUE
+                                            /\ UNCHANGED << recInterrupted, 
+                                                            recCompleted >>
+                                 /\ recRunning' = recRunning \ {cur[self]}
+                                 /\ lockedBy' = None
+                                 /\ finished' = ~retry
+                                 /\ performedAt' = IF retry THEN FALSE ELSE performedAt
+                                 /\ retries' = IF retry THEN retries + 1 ELSE retries
+                 /\ pc' = [pc EXCEPT ![self] = "Unlock"]
+                 /\ UNCHANGED << advJob, alive, rec, session, fresh, flt, 
+                                 halted, runNo, cur, crashes, faults >>
 
-\* --- processes, and what goes wrong with them ---
+Unlock(self) == /\ pc[self] = "Unlock"
+                /\ alive[self]
+                /\ IF advJob = self
+                      THEN /\ advJob' = None
+                      ELSE /\ TRUE
+                           /\ UNCHANGED advJob
+                /\ flt' = [flt EXCEPT ![self] = ~Healthy(self)]
+                /\ pc' = [pc EXCEPT ![self] = "Look"]
+                /\ UNCHANGED << finished, performedAt, lockedBy, alive, rec, 
+                                session, fresh, halted, runNo, cur, recRunning, 
+                                recInterrupted, recCompleted, done, crashes, 
+                                faults, retries >>
 
-\* SIGKILL: the sessions close, so every advisory lock goes; the rows stay.
-Crash(p) ==
-  /\ alive[p] /\ crashes < MaxCrashes
-  /\ alive' = [alive EXCEPT ![p] = FALSE]
-  /\ session' = [session EXCEPT ![p] = FALSE]
-  /\ advJob' = IF advJob = p THEN None ELSE advJob
-  /\ crashes' = crashes + 1
-  /\ UNCHANGED <<ex, job, pc, rec, fresh, flt, faults, halted, retries>>
+worker(self) == Look(self) \/ Lock(self) \/ AdvisoryStart(self)
+                   \/ RowStart(self) \/ Perform(self) \/ Unlock(self)
 
-\* SIGTERM, and the job does not finish within shutdown_timeout: the scheduler
-\* kills the job's thread and the process exits. Today the killed thread's
-\* cleanup (release_lock_claim, and destroying the process record) runs in a
-\* transaction, and Active Record rolls back a transaction in a thread that
-\* is being killed. So nothing is released, as after a SIGKILL. The candidate
-\* releases the process's claims and deletes its record before it exits, which
-\* is possible when the database can be reached and the process is not killed
-\* from outside.
-Stop(p) ==
-  /\ alive[p] /\ pc[p] \in {"claimed", "performing"}
-  /\ Cardinality({q \in Procs : halted[q]}) < MaxStops
-  /\ alive' = [alive EXCEPT ![p] = FALSE]
-  /\ session' = [session EXCEPT ![p] = FALSE]
-  /\ advJob' = IF advJob = p THEN None ELSE advJob
-  /\ halted' = [halted EXCEPT ![p] = TRUE]
-  /\ IF Design = "candidate" /\ Mutant # "stop_without_release"
-       THEN /\ lockedBy' = IF lockedBy = p THEN None ELSE lockedBy
-            /\ rec' = [rec EXCEPT ![p] = "none"]
-       ELSE UNCHANGED <<lockedBy, rec>>
-  /\ UNCHANGED <<ex, finished, performedAt, pc, fresh, flt, crashes, faults, retries>>
+Beat(self) == /\ pc[self] = "Beat"
+              /\ alive[self[2]]
+              /\ \/ /\ ~AdvisoryHeartbeat /\ (rec[self[2]] = "none" \/ ~fresh[self[2]])
+                    /\ rec' = [rec EXCEPT ![self[2]] = "heartbeat"]
+                    /\ fresh' = [fresh EXCEPT ![self[2]] = TRUE]
+                    /\ UNCHANGED session
+                 \/ /\ AdvisoryHeartbeat /\ ~session[self[2]]
+                    /\ rec' = [rec EXCEPT ![self[2]] = "advisory"]
+                    /\ session' = [session EXCEPT ![self[2]] = TRUE]
+                    /\ fresh' = fresh
+              /\ flt' = [flt EXCEPT ![self[2]] = flt[self[2]] /\ pc[self[2]] # "Look"]
+              /\ pc' = [pc EXCEPT ![self] = "Beat"]
+              /\ UNCHANGED << finished, performedAt, lockedBy, advJob, alive, 
+                              halted, runNo, cur, recRunning, recInterrupted, 
+                              recCompleted, done, crashes, faults, retries >>
 
-\* EXPIRED_INTERVAL passes without a refresh: always for a dead process, and
-\* as a fault for a live one that stalls or cannot reach the database.
-Lapse(p) ==
-  /\ rec[p] = "heartbeat" /\ fresh[p]
-  /\ ~alive[p] \/ (LeaseCanLapse /\ faults < MaxFaults)
-  /\ fresh' = [fresh EXCEPT ![p] = FALSE]
-  /\ flt' = [flt EXCEPT ![p] = flt[p] \/ alive[p]]
-  /\ faults' = IF alive[p] THEN faults + 1 ELSE faults
-  /\ UNCHANGED <<ex, job, advJob, alive, pc, rec, session, crashes, halted, retries>>
+heartbeat(self) == Beat(self)
 
-\* Process#refresh, which also puts back a row that cleanup deleted.
-Refresh(p) ==
-  /\ alive[p] /\ ~AdvisoryHeartbeat
-  /\ rec[p] = "none" \/ ~fresh[p]
-  /\ rec' = [rec EXCEPT ![p] = "heartbeat"]
-  /\ fresh' = [fresh EXCEPT ![p] = TRUE]
-  /\ flt' = [flt EXCEPT ![p] = flt[p] /\ pc[p] # "idle"]
-  /\ UNCHANGED <<ex, job, advJob, alive, pc, session, cnt, retries>>
+Clean(self) == /\ pc[self] = "Clean"
+               /\ \E p \in Procs \ {self[2]}:
+                    /\ Mutant # "no_cleanup" /\ alive[self[2]] /\ Inactive(p)
+                    /\ IF lockedBy = p
+                          THEN /\ lockedBy' = None
+                          ELSE /\ TRUE
+                               /\ UNCHANGED lockedBy
+                    /\ rec' = [rec EXCEPT ![p] = "none"]
+               /\ pc' = [pc EXCEPT ![self] = "Clean"]
+               /\ UNCHANGED << finished, performedAt, advJob, alive, session, 
+                               fresh, flt, halted, runNo, cur, recRunning, 
+                               recInterrupted, recCompleted, done, crashes, 
+                               faults, retries >>
 
-\* The LISTEN connection dies; Postgres drops its advisory locks at once.
-\* The job threads use other connections and go on.
-Drop(p) ==
-  /\ SessionCanDrop /\ faults < MaxFaults /\ alive[p] /\ session[p]
-  /\ session' = [session EXCEPT ![p] = FALSE]
-  /\ flt' = [flt EXCEPT ![p] = TRUE]
-  /\ faults' = faults + 1
-  /\ UNCHANGED <<ex, job, advJob, alive, pc, rec, fresh, crashes, halted, retries>>
+cleanup(self) == Clean(self)
 
-\* The notifier reconnects and registers again.
-Reregister(p) ==
-  /\ alive[p] /\ AdvisoryHeartbeat /\ ~session[p]
-  /\ session' = [session EXCEPT ![p] = TRUE]
-  /\ rec' = [rec EXCEPT ![p] = "advisory"]
-  /\ flt' = [flt EXCEPT ![p] = flt[p] /\ pc[p] # "idle"]
-  /\ UNCHANGED <<ex, job, advJob, alive, pc, fresh, cnt, retries>>
+Expire(self) == /\ pc[self] = "Expire"
+                /\ ~alive[self[2]] /\ rec[self[2]] = "heartbeat" /\ fresh[self[2]]
+                /\ fresh' = [fresh EXCEPT ![self[2]] = FALSE]
+                /\ pc' = [pc EXCEPT ![self] = "Done"]
+                /\ UNCHANGED << finished, performedAt, lockedBy, advJob, alive, 
+                                rec, session, flt, halted, runNo, cur, 
+                                recRunning, recInterrupted, recCompleted, done, 
+                                crashes, faults, retries >>
 
-\* A worker thread's connection dies mid-job and Postgres drops the advisory
-\* lock on the job. Active Record reconnects on the next query; the thread
-\* does not notice. A database restart is this and Drop, for every process.
-JobDrop(p) ==
-  /\ JobSessionCanDrop /\ faults < MaxFaults /\ alive[p] /\ pc[p] # "idle"
-  /\ advJob' = IF advJob = p THEN None ELSE advJob
-  /\ flt' = [flt EXCEPT ![p] = TRUE]
-  /\ faults' = faults + 1
-  /\ UNCHANGED <<ex, job, alive, pc, rec, session, fresh, crashes, halted, retries>>
+expiry(self) == Expire(self)
 
-\* Process.cleanup, run by q: Job.release_process, then delete the row.
-Cleanup(q, p) ==
-  /\ Mutant # "no_cleanup"
-  /\ alive[q] /\ q # p /\ Inactive(p)
-  /\ lockedBy' = IF lockedBy = p THEN None ELSE lockedBy
-  /\ rec' = [rec EXCEPT ![p] = "none"]
-  /\ UNCHANGED <<ex, finished, performedAt, advJob, alive, pc, session, fresh, flt, cnt, retries>>
+Trouble == /\ pc[<<"trouble">>] = "Trouble"
+           /\ \E p \in Procs:
+                /\ alive[p]
+                /\ \/ /\ crashes < MaxCrashes
+                      /\ alive' = [alive EXCEPT ![p] = FALSE]
+                      /\ session' = [session EXCEPT ![p] = FALSE]
+                      /\ IF advJob = p
+                            THEN /\ advJob' = None
+                            ELSE /\ TRUE
+                                 /\ UNCHANGED advJob
+                      /\ crashes' = crashes + 1
+                      /\ UNCHANGED <<lockedBy, rec, fresh, flt, halted, faults>>
+                   \/ /\ pc[p] \in {"AdvisoryStart", "RowStart", "Perform"}
+                      /\ Cardinality({q \in Procs : halted[q]}) < MaxStops
+                      /\ alive' = [alive EXCEPT ![p] = FALSE]
+                      /\ session' = [session EXCEPT ![p] = FALSE]
+                      /\ halted' = [halted EXCEPT ![p] = TRUE]
+                      /\ IF advJob = p
+                            THEN /\ advJob' = None
+                            ELSE /\ TRUE
+                                 /\ UNCHANGED advJob
+                      /\ IF Design = "candidate" /\ Mutant # "stop_without_release"
+                            THEN /\ IF lockedBy = p
+                                       THEN /\ lockedBy' = None
+                                       ELSE /\ TRUE
+                                            /\ UNCHANGED lockedBy
+                                 /\ rec' = [rec EXCEPT ![p] = "none"]
+                            ELSE /\ TRUE
+                                 /\ UNCHANGED << lockedBy, rec >>
+                      /\ UNCHANGED <<fresh, flt, crashes, faults>>
+                   \/ /\ LeaseCanLapse /\ faults < MaxFaults
+                      /\ rec[p] = "heartbeat" /\ fresh[p]
+                      /\ fresh' = [fresh EXCEPT ![p] = FALSE]
+                      /\ flt' = [flt EXCEPT ![p] = TRUE]
+                      /\ faults' = faults + 1
+                      /\ UNCHANGED <<lockedBy, advJob, alive, rec, session, halted, crashes>>
+                   \/ /\ SessionCanDrop /\ faults < MaxFaults /\ session[p]
+                      /\ session' = [session EXCEPT ![p] = FALSE]
+                      /\ flt' = [flt EXCEPT ![p] = TRUE]
+                      /\ faults' = faults + 1
+                      /\ UNCHANGED <<lockedBy, advJob, alive, rec, fresh, halted, crashes>>
+                   \/ /\ JobSessionCanDrop /\ faults < MaxFaults /\ pc[p] # "Look"
+                      /\ IF advJob = p
+                            THEN /\ advJob' = None
+                            ELSE /\ TRUE
+                                 /\ UNCHANGED advJob
+                      /\ flt' = [flt EXCEPT ![p] = TRUE]
+                      /\ faults' = faults + 1
+                      /\ UNCHANGED <<lockedBy, alive, rec, session, fresh, halted, crashes>>
+           /\ pc' = [pc EXCEPT ![<<"trouble">>] = "Trouble"]
+           /\ UNCHANGED << finished, performedAt, runNo, cur, recRunning, 
+                           recInterrupted, recCompleted, done, retries >>
 
-Work(p) == \/ AdvisoryPeek(p) \/ AdvisoryClaim(p) \/ AdvisoryStart(p)
-           \/ RowClaim(p) \/ RowStart(p) \/ Finish(p) \/ Unlock(p)
+trouble == Trouble
 
-Next == \E p \in Procs : \/ Work(p) \/ Refresh(p) \/ Reregister(p)
-                         \/ Crash(p) \/ Stop(p) \/ Lapse(p) \/ Drop(p) \/ JobDrop(p)
-                         \/ \E q \in Procs : Cleanup(q, p)
+Next == trouble
+           \/ (\E self \in Procs: worker(self))
+           \/ (\E self \in {<<"heartbeat", p>> : p \in Procs}: heartbeat(self))
+           \/ (\E self \in {<<"cleanup", q>> : q \in Procs}: cleanup(self))
+           \/ (\E self \in {<<"expiry", p>> : p \in Procs}: expiry(self))
 
-Spec == Init /\ [][Next]_vars
+Spec == /\ Init /\ [][Next]_vars
+        /\ \A self \in Procs : WF_vars(worker(self))
+        /\ \A self \in {<<"heartbeat", p>> : p \in Procs} : WF_vars(heartbeat(self))
+        /\ \A self \in {<<"cleanup", q>> : q \in Procs} : WF_vars(cleanup(self))
+        /\ \A self \in {<<"expiry", p>> : p \in Procs} : WF_vars(expiry(self))
 
-\* Live processes keep working and keep their heartbeat up, time passes for
-\* dead ones, cleanup keeps running. Crashes and faults are not fair: they stop.
-FairSpec == /\ Spec
-            /\ \A p \in Procs : /\ WF_vars(Work(p))
-                                /\ WF_vars(~alive[p] /\ Lapse(p))
-                                /\ WF_vars(\E q \in Procs : Cleanup(q, p))
-                                /\ WF_vars(Refresh(p)) /\ WF_vars(Reregister(p))
+\* END TRANSLATION
+
+FairSpec == Spec
 
 \* --- the promises, in this design's terms ---
 
 Ideal == INSTANCE JobIdeal WITH
   requeues   <- retries,
   owner      <- lockedBy,
-  performing <- {p \in Procs : alive[p] /\ pc[p] = "performing"},
+  performing <- {p \in Procs : alive[p] /\ pc[p] = "Perform"},
   faulted    <- {p \in Procs : flt[p]},
   started    <- 1..runNo,
   completed  <- done,
   recorded   <- recRunning \cup recInterrupted \cup recCompleted,
   recordedCompleted <- recCompleted
 
-OnePerformer       == Ideal!OnePerformer
-OwnerNamed         == Ideal!OwnerNamed
-Fenced             == Ideal!Fenced
-FinishedIsFinal    == Ideal!FinishedIsFinal
-RunsRecorded       == Ideal!RunsRecorded
+OnePerformer        == Ideal!OnePerformer
+OwnerNamed          == Ideal!OwnerNamed
+Fenced              == Ideal!Fenced
+FinishedIsFinal     == Ideal!FinishedIsFinal
+RunsRecorded        == Ideal!RunsRecorded
 CompletionsRecorded == Ideal!CompletionsRecorded
-EventuallyFinished == Ideal!EventuallyFinished
+EventuallyFinished  == Ideal!EventuallyFinished
 
-\* --- not a promise: something a design can do where it is possible ---
-
-\* A process that stopped has released its job. IDEAL.md promises only that
-\* the job is released in the end, because a release at shutdown cannot always
-\* happen. Today's design never does it; the candidate does.
+\* Not a promise: a process that stopped has released its job.
 StoppedOwnsNothing == \A p \in Procs : halted[p] => lockedBy # p
 
 \* --- states that must be reachable, each stated as its denial ---
 
-NeverFinished      == ~finished
-NeverRetried       == retries = 0
-NeverTwoPerformers == Cardinality({p \in Procs : alive[p] /\ pc[p] = "performing"}) <= 1
+NeverFinished       == ~finished
+NeverRetried        == retries = 0
+NeverTwoPerformers  == Cardinality({p \in Procs : alive[p] /\ pc[p] = "Perform"}) <= 1
 NeverTwoCompletions == Cardinality(done) <= 1 + retries
-NeverStopped == \A p \in Procs : ~halted[p]
-NeverReleased      == [][lockedBy' = None => \E p \in Procs : pc[p] = "performing" /\ pc'[p] = "saved"]_vars
+NeverStopped        == \A p \in Procs : ~halted[p]
+NeverReleased       == [][lockedBy' = None => \E p \in Procs : pc[p] = "Perform" /\ pc'[p] = "Unlock"]_vars
 =============================================================================

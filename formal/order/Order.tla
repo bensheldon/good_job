@@ -1,7 +1,8 @@
 -------------------------------- MODULE Order --------------------------------
 (* A design: workers dequeue jobs in the order of the dequeue query, while
-   time passes, jobs retry, and a queue is paused. README.md maps each
-   action to its Ruby method. The promises are in OrderIdeal.tla. *)
+   time passes, jobs retry, and a queue is paused. Written in PlusCal.
+   README.md maps each step to its Ruby method. The promises are in
+   OrderIdeal.tla. *)
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS
@@ -15,45 +16,109 @@ Workers == {"w_all", "w_a"}
 Queues  == {"a", "b"}
 Works(w, q) == w = "w_all" \/ q = "a"
 
-VARIABLES now, priority, created, schedule, queue, paused, owner, finished, retries, pauses
+(* --algorithm Order
 
-vars == <<now, priority, created, schedule, queue, paused, owner, finished, retries, pauses>>
-fixed == <<priority, created, queue>>
+variables
+  now = 0,
+  priority \in [Jobs -> 0..1],
+  created = [j \in Jobs |-> 0],
+  schedule \in [Jobs -> 0..1],
+  queue \in [Jobs -> Queues],
+  paused = {}, pauses = 0,
+  owner = [j \in Jobs |-> None],
+  finished = [j \in Jobs |-> FALSE],
+  retries = 0;
 
-Init ==
-  /\ now = 0
-  /\ priority \in [Jobs -> 0..1]
-  /\ created = [j \in Jobs |-> 0]
-  /\ schedule \in [Jobs -> 0..1]
-  /\ queue \in [Jobs -> Queues]
-  /\ paused = {} /\ pauses = 0
-  /\ owner = [j \in Jobs |-> None]
-  /\ finished = [j \in Jobs |-> FALSE]
-  /\ retries = 0
+define
+  \* The WHERE of the dequeue query: unfinished, not claimed, only_scheduled,
+  \* the worker's queues, exclude_paused.
+  Candidate(w, j) ==
+    /\ ~finished[j] /\ owner[j] = None
+    /\ schedule[j] <= now \/ Mutant = "ignore_schedule"
+    /\ Works(w, queue[j]) \/ Mutant = "ignore_queue"
+    /\ queue[j] \notin paused \/ Mutant = "ignore_pause"
 
-Tick ==
-  /\ now < MaxNow /\ now' = now + 1
-  /\ UNCHANGED <<fixed, schedule, paused, owner, finished, retries, pauses>>
+  \* The ORDER BY of the dequeue query (dequeueing_ordered).
+  SortKey(j) == IF Sort = "created_at" THEN created[j] ELSE schedule[j]
+  Ahead(j, k) ==
+    IF Mutant = "ignore_priority" THEN SortKey(j) < SortKey(k)
+    ELSE IF Mutant = "newest_first" THEN \/ priority[j] < priority[k]
+                                         \/ priority[j] = priority[k] /\ SortKey(j) > SortKey(k)
+    ELSE \/ priority[j] < priority[k]
+         \/ priority[j] = priority[k] /\ SortKey(j) < SortKey(k)
+end define;
 
-\* GoodJob.pause(queue:) and GoodJob.unpause
-Pause(q) ==
-  /\ pauses < 1 /\ q \notin paused
-  /\ paused' = paused \cup {q} /\ pauses' = pauses + 1
-  /\ UNCHANGED <<now, fixed, schedule, owner, finished, retries>>
+\* A worker thread.
+fair process worker \in Workers
+variable mine = None;
+begin
+Take:
+  while TRUE do
+    \* Job.perform_with_lock: the first row of the dequeue query.
+    with j \in Jobs do
+      await Candidate(self, j);
+      await ~\E k \in Jobs : Candidate(self, k) /\ Ahead(k, j);
+      owner[j] := self;
+      mine := j;
+    end with;
+Finish:
+    \* The end of Job#perform: finished, or put back to retry at a later time.
+    \* A job that is put back keeps its row, and so its created_at.
+    either
+      finished[mine] := TRUE;
+    or
+      await retries < MaxRetries /\ now < MaxNow;
+      schedule[mine] := now + 1;
+      retries := retries + 1;
+    end either;
+    owner[mine] := None;
+  end while;
+end process;
 
-Unpause(q) ==
-  /\ q \in paused /\ paused' = paused \ {q}
-  /\ UNCHANGED <<now, fixed, schedule, owner, finished, retries, pauses>>
+\* Time passes.
+fair process clock = "clock"
+begin
+Tick:
+  while now < MaxNow do
+    now := now + 1;
+  end while;
+end process;
 
-\* The WHERE of the dequeue query: unfinished, not claimed, only_scheduled,
-\* the worker's queues, exclude_paused.
+\* GoodJob.pause(queue:), from the dashboard. Not fair: nobody has to pause.
+process pauser = "pauser"
+begin
+Pause:
+  with q \in Queues do
+    await pauses < 1 /\ q \notin paused;
+    paused := paused \cup {q};
+    pauses := pauses + 1;
+  end with;
+end process;
+
+\* GoodJob.unpause. Fair: a queue does not stay paused for ever.
+fair process unpauser = "unpauser"
+begin
+Unpause:
+  while TRUE do
+    with q \in paused do
+      paused := paused \ {q};
+    end with;
+  end while;
+end process;
+
+end algorithm; *)
+\* BEGIN TRANSLATION
+VARIABLES pc, now, priority, created, schedule, queue, paused, pauses, owner, 
+          finished, retries
+
+(* define statement *)
 Candidate(w, j) ==
   /\ ~finished[j] /\ owner[j] = None
   /\ schedule[j] <= now \/ Mutant = "ignore_schedule"
   /\ Works(w, queue[j]) \/ Mutant = "ignore_queue"
   /\ queue[j] \notin paused \/ Mutant = "ignore_pause"
 
-\* The ORDER BY of the dequeue query (dequeueing_ordered).
+
 SortKey(j) == IF Sort = "created_at" THEN created[j] ELSE schedule[j]
 Ahead(j, k) ==
   IF Mutant = "ignore_priority" THEN SortKey(j) < SortKey(k)
@@ -62,30 +127,97 @@ Ahead(j, k) ==
   ELSE \/ priority[j] < priority[k]
        \/ priority[j] = priority[k] /\ SortKey(j) < SortKey(k)
 
-\* Job.perform_with_lock: the first row of the query.
-Take(w, j) ==
-  /\ Candidate(w, j)
-  /\ ~\E k \in Jobs : Candidate(w, k) /\ Ahead(k, j)
-  /\ owner' = [owner EXCEPT ![j] = w]
-  /\ UNCHANGED <<now, fixed, schedule, paused, finished, retries, pauses>>
+VARIABLE mine
 
-\* The end of Job#perform: finished, or put back to retry at a later time.
-\* A job that is put back keeps its row, and so its created_at.
-Finish(j) ==
-  /\ owner[j] # None
-  /\ owner' = [owner EXCEPT ![j] = None]
-  /\ \/ finished' = [finished EXCEPT ![j] = TRUE] /\ UNCHANGED <<schedule, retries>>
-     \/ /\ retries < MaxRetries /\ now < MaxNow
-        /\ schedule' = [schedule EXCEPT ![j] = now + 1]
-        /\ retries' = retries + 1
-        /\ UNCHANGED finished
-  /\ UNCHANGED <<now, fixed, paused, pauses>>
+vars == << pc, now, priority, created, schedule, queue, paused, pauses, owner, 
+           finished, retries, mine >>
 
-Work == \/ \E w \in Workers, j \in Jobs : Take(w, j)
-        \/ \E j \in Jobs : Finish(j)
-Next == Work \/ Tick \/ \E q \in Queues : Pause(q) \/ Unpause(q)
-Spec == Init /\ [][Next]_vars
-FairSpec == Spec /\ WF_vars(Work) /\ WF_vars(Tick) /\ WF_vars(\E q \in Queues : Unpause(q))
+ProcSet == (Workers) \cup {"clock"} \cup {"pauser"} \cup {"unpauser"}
+
+Init == (* Global variables *)
+        /\ now = 0
+        /\ priority \in [Jobs -> 0..1]
+        /\ created = [j \in Jobs |-> 0]
+        /\ schedule \in [Jobs -> 0..1]
+        /\ queue \in [Jobs -> Queues]
+        /\ paused = {}
+        /\ pauses = 0
+        /\ owner = [j \in Jobs |-> None]
+        /\ finished = [j \in Jobs |-> FALSE]
+        /\ retries = 0
+        (* Process worker *)
+        /\ mine = [self \in Workers |-> None]
+        /\ pc = [self \in ProcSet |-> CASE self \in Workers -> "Take"
+                                        [] self = "clock" -> "Tick"
+                                        [] self = "pauser" -> "Pause"
+                                        [] self = "unpauser" -> "Unpause"]
+
+Take(self) == /\ pc[self] = "Take"
+              /\ \E j \in Jobs:
+                   /\ Candidate(self, j)
+                   /\ ~\E k \in Jobs : Candidate(self, k) /\ Ahead(k, j)
+                   /\ owner' = [owner EXCEPT ![j] = self]
+                   /\ mine' = [mine EXCEPT ![self] = j]
+              /\ pc' = [pc EXCEPT ![self] = "Finish"]
+              /\ UNCHANGED << now, priority, created, schedule, queue, paused, 
+                              pauses, finished, retries >>
+
+Finish(self) == /\ pc[self] = "Finish"
+                /\ \/ /\ finished' = [finished EXCEPT ![mine[self]] = TRUE]
+                      /\ UNCHANGED <<schedule, retries>>
+                   \/ /\ retries < MaxRetries /\ now < MaxNow
+                      /\ schedule' = [schedule EXCEPT ![mine[self]] = now + 1]
+                      /\ retries' = retries + 1
+                      /\ UNCHANGED finished
+                /\ owner' = [owner EXCEPT ![mine[self]] = None]
+                /\ pc' = [pc EXCEPT ![self] = "Take"]
+                /\ UNCHANGED << now, priority, created, queue, paused, pauses, 
+                                mine >>
+
+worker(self) == Take(self) \/ Finish(self)
+
+Tick == /\ pc["clock"] = "Tick"
+        /\ IF now < MaxNow
+              THEN /\ now' = now + 1
+                   /\ pc' = [pc EXCEPT !["clock"] = "Tick"]
+              ELSE /\ pc' = [pc EXCEPT !["clock"] = "Done"]
+                   /\ now' = now
+        /\ UNCHANGED << priority, created, schedule, queue, paused, pauses, 
+                        owner, finished, retries, mine >>
+
+clock == Tick
+
+Pause == /\ pc["pauser"] = "Pause"
+         /\ \E q \in Queues:
+              /\ pauses < 1 /\ q \notin paused
+              /\ paused' = (paused \cup {q})
+              /\ pauses' = pauses + 1
+         /\ pc' = [pc EXCEPT !["pauser"] = "Done"]
+         /\ UNCHANGED << now, priority, created, schedule, queue, owner, 
+                         finished, retries, mine >>
+
+pauser == Pause
+
+Unpause == /\ pc["unpauser"] = "Unpause"
+           /\ \E q \in paused:
+                paused' = paused \ {q}
+           /\ pc' = [pc EXCEPT !["unpauser"] = "Unpause"]
+           /\ UNCHANGED << now, priority, created, schedule, queue, pauses, 
+                           owner, finished, retries, mine >>
+
+unpauser == Unpause
+
+Next == clock \/ pauser \/ unpauser
+           \/ (\E self \in Workers: worker(self))
+
+Spec == /\ Init /\ [][Next]_vars
+        /\ \A self \in Workers : WF_vars(worker(self))
+        /\ WF_vars(clock)
+        /\ WF_vars(unpauser)
+
+\* END TRANSLATION
+
+FairSpec == Spec
 
 Ideal == INSTANCE OrderIdeal WITH Workers <- Workers, Works <- Works
 
