@@ -114,6 +114,39 @@ RSpec.describe "JobLock model findings" do # rubocop:disable RSpec/DescribeClass
     expect(first_execution).to have_attributes(finished_at: be_present, error: start_with("GoodJob::InterruptedError"))
   end
 
+  # advisory_faults, OwnerNamed: AdvisoryClaim(a1), JobDrop(a1), AdvisoryClaim(a2), AdvisoryStart(a2), AdvisoryStart(a1)
+  it "lets an :advisory worker that lost its lock start the job and write itself over the owner" do
+    GatedJob.perform_later
+    first_id = SecureRandom.uuid
+    second_id = SecureRandom.uuid
+    claimed = Concurrent::Event.new
+    go_on = Concurrent::Event.new
+
+    # The first worker has claimed the job and has not started it yet.
+    threads << Thread.new do
+      Rails.application.executor.wrap do
+        GoodJob::Job.perform_with_lock(lock_id: first_id, lock_strategy: :advisory) do
+          claimed.set
+          go_on.wait(10)
+        end
+      end
+    end
+    expect(claimed.wait(5)).to be true
+
+    backend_pid = PgLock.current_database.advisory_lock.pick(:pid)
+    GoodJob::Job.connection_pool.with_connection { |conn| conn.execute("SELECT pg_terminate_backend(#{backend_pid})") } # JobDrop(a1)
+    wait_until(max: 5) { expect(PgLock.current_database.advisory_lock.count).to eq 0 }
+
+    start_worker(second_id, lock_strategy: :advisory)
+    expect(GoodJob::Job.first.locked_by_id).to eq second_id
+
+    go_on.set # the first worker starts, without its lock
+    wait_until(max: 5) { expect(gates.size).to eq 2 }
+
+    expect(performing.size).to eq 2
+    expect(GoodJob::Job.first.locked_by_id).to eq first_id
+  end
+
   # skiplocked_faults_advisory_heartbeat, EventuallyFinished: Drop(s1), Cleanup(s2,s1), RowClaim(s1), Crash(s1)
   it "never releases a claim whose process record cleanup has already deleted" do
     GatedJob.perform_later

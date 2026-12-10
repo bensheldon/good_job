@@ -44,7 +44,6 @@ To survive a fault means two things. Every promise below still holds. And after 
 | The database records which worker is performing the job. | `OwnerNamed` |
 | Only the worker that the database records as the owner can finish the job or put it back to retry. | `Fenced` |
 | A finished job stays finished, and no worker starts performing it. | `FinishedIsFinal` |
-| A process that stops in an orderly way leaves no job owned. | `StoppedOwnsNothing` |
 | Every run of the job's code has an execution record. Nothing else has one. | `RunsRecorded` |
 | An execution record says that its run completed if, and only if, the run did complete. It does not matter which worker owns the job by then. | `CompletionsRecorded` |
 | A job is finished in the end, after faults stop and as long as one worker survives. | `EventuallyFinished` |
@@ -108,13 +107,13 @@ Stated formally in `cron/CronIdeal.tla` as `OnePerTime`, `DisabledNotEnqueued` a
 
 ### Shutdown
 
-The last promise is stated formally in `job_lock/JobIdeal.tla` as `StoppedOwnsNothing`. The job model covers a process that is asked to stop while its job is still running. The promises about one job, in the table above, cover what happens to that job afterwards.
+The job model covers a process that is asked to stop while its job is still running. The promises about one job, in the table above, cover what happens to that job afterwards.
 
 - When a process is asked to stop, it takes no new jobs.
-- A running job gets until `shutdown_timeout` to finish.
+- A running job gets until `shutdown_timeout` to finish. By default that is forever, and GoodJob kills nothing.
 - If a job did not finish, GoodJob recovers it and starts it again after the process is gone. The job's execution record says that it was interrupted, which is true.
 - An interruption does not count as an attempt. Suppose a job never finishes within `shutdown_timeout`. Every deploy interrupts it, and GoodJob starts it again each time, without limit. A job can change this for itself by including `InterruptErrors`.
-- When a process stops in an orderly way, it leaves no job owned. Other workers can claim its jobs at once. They do not wait for a heartbeat to expire.
+- A process that stops releases its jobs when it can, so that other workers can claim them at once. This is a best effort and not a promise. It cannot happen when the database is unreachable, or when the process is killed from outside. The promise is that the jobs are released in the end, when the process's heartbeat expires (`EventuallyFinished`).
 
 ### Batches that change
 

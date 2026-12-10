@@ -51,6 +51,29 @@ A model that passes proves little by itself. Four checks give it meaning.
 
 A fifth check is done by hand. Every concurrency bug in the issue tracker should be a violation of some promise in IDEAL.md. If a bug cannot be stated as a violation, then a promise is missing.
 
+## Where to find each finding
+
+[#1941](https://github.com/bensheldon/good_job/issues/1941) lists the findings in plain language. This table connects each item there to the promise that it breaks and to the spec that replays it.
+
+| Item in #1941 | Promise | Model | Replayed in |
+|---|---|---|---|
+| 1. A worker can finish a job that it no longer owns | `Fenced`, `FinishedIsFinal`, `OnePerformer` | `job_lock` | `job_lock/job_lock_spec.rb` |
+| 2. Under the advisory strategy, a worker starts a job without checking its lock | `OwnerNamed` | `job_lock` | `job_lock/job_lock_spec.rb` |
+| 3. A run that completed can be recorded as interrupted | `CompletionsRecorded` | `job_lock` | `job_lock/job_lock_spec.rb` |
+| 4. A job can stay locked forever | `EventuallyFinished` | `job_lock` | `job_lock/job_lock_spec.rb` |
+| 5. After a shutdown timeout, an interrupted job waits before it can run again | none; see the section on shutdown | `job_lock` | `job_lock/job_lock_spec.rb` |
+| 6. A batch only finds out about a discarded job from that job's own check | `SuccessMeansNoneDiscarded`, `FinishedAfterCallbacks`, `CallbackFindsBatch` | `batch` | `batch/batch_spec.rb` |
+| 7. A batch can finish before its callback job is inserted | `FinishedAfterCallbacks` | `batch` | `batch/batch_spec.rb`, with #1937 applied |
+| 8. A batch never finishes if a process is killed at the wrong moment | `EventuallyJobsFinished`, `EventuallyFinished` | `batch` | `batch/batch_spec.rb` |
+| 9. `on_discard` runs for a batch that has not been enqueued yet | `NoCallbacksWhileFilling` | `batch` | `batch/batch_spec.rb` |
+| 10. A job that is added late can still trigger `on_discard` | `DiscardCallbackMeansDiscard` | `batch` | `batch/batch_spec.rb` |
+| 11. Two jobs enqueued at the same moment can both pass `total_limit` | `TotalLimitKept` | `concurrency` | `concurrency/concurrency_spec.rb` |
+| 12. Jobs of the same priority are taken in the order they were created | `TakesFirst` | `order` | `order/order_spec.rb` |
+| 13. Cron can enqueue a second job for the same time | `OnePerTime` | `cron` | `cron/cron_spec.rb` |
+| 14. Cleanup deletes jobs that belong to an unfinished batch | `BatchJobsKept` | `retention` | `retention/retention_spec.rb` |
+| 15. Cleanup can delete a job that was just retried | `UnfinishedKept`, `KeptForRetention` | `retention` | `retention/retention_spec.rb` |
+| 16. Cleanup can delete a batch that still has a job | `BatchOutlivesJobs` | `retention` | `retention/retention_spec.rb` |
+
 ## `job_lock`
 
 This model describes how workers claim, perform and release one job under each `lock_strategy`. It has one job, and each process has one worker thread.
@@ -93,14 +116,11 @@ Each world has three processes that use the same strategy.
 | `CompletionsRecorded` | holds | **gap** | **gap** | **gap** |
 | `EventuallyFinished` | holds | holds | **gap** | **gap** |
 
-| Promise | A process stops in an orderly way, under any strategy |
-|---|---|
-| `StoppedOwnsNothing` | **gap** |
-| every other promise | holds |
+When a process stops in an orderly way while its job is still running, every promise holds under every strategy. The section on shutdown below explains what today's design still does poorly there.
 
 GoodJob's main README allows two rolling deploys: `:hybrid` together with `:advisory`, and `:hybrid` together with `:skiplocked`. Both keep every promise when there are no faults. The README forbids `:advisory` together with `:skiplocked`, and that combination breaks `OnePerformer`.
 
-Five things in the code cause the gaps.
+Four things in the code cause the gaps.
 
 **A worker can complete a job that it no longer owns.** The `save!` at the end of `Job#perform` is an `UPDATE` that matches on the job's id only. A worker can lose a job in two ways. Cleanup can release the worker's claim, or the worker's advisory lock can be released when its connection is lost. That worker can still finish the job, put it back to retry, or clear the claim of the worker that owns the job now.
 
@@ -121,17 +141,28 @@ Five things in the code cause the gaps.
 
 `Process.cleanup` only looks at process rows, so nothing releases the job. Under `:skiplocked` and `:hybrid`, no worker claims the job again. This breaks `EventuallyFinished`.
 
-**A process that stops in an orderly way leaves its job owned.** When a job does not finish within `shutdown_timeout`, GoodJob kills the job's thread. The thread's cleanup then tries to release the job and to delete the process record. Both run inside a transaction. Active Record rolls back any transaction that finishes in a thread that is being killed, so neither change is saved.
-
-- The job's row still names the process as its owner, and the process record still exists.
-- The record's heartbeat is recent, so cleanup in other processes leaves it alone for five minutes.
-- Under `:skiplocked` and `:hybrid`, no worker can claim the job during that time. Under `:advisory`, a worker can claim it at once, but until then the job is shown as running.
-
-This breaks `StoppedOwnsNothing`. No fault is needed, only a job that runs longer than `shutdown_timeout`.
-
 `job_lock_spec.rb` replays these gaps on the real code.
 
 The models have no clock, so they do not model time. In the code, every time comes from the clock of the process that asks. One process writes a heartbeat, and another process compares it with its own `EXPIRED_INTERVAL.ago`. The same is true of `locked_at` and of the check that `scheduled_at` has passed. IDEAL.md allows this as long as clocks agree within 5 seconds. `EXPIRED_INTERVAL` is five minutes, which is far more than that.
+
+### Shutdown: no gap, but a delay
+
+This is not a broken promise. IDEAL.md promises that an interrupted job is released in the end, and that holds. It is something today's design could do better.
+
+It only happens when `shutdown_timeout` is set and a job runs longer than it. By default GoodJob waits for every job and kills nothing.
+
+1. The timeout runs out, and `Scheduler#shutdown` kills the job's thread.
+2. The thread's cleanup tries to release the job and to delete the process record. Both run inside a transaction.
+3. Active Record rolls back any transaction that finishes in a thread that is being killed. Neither change is saved.
+
+The job's row still names the dead process as its owner, and the process record still exists with a recent heartbeat. Cleanup in other processes leaves that record alone for five minutes.
+
+- Under `:skiplocked` and `:hybrid`, no worker can claim the job during that time.
+- Under `:advisory`, a worker can claim it at once. Until then, the dashboard shows the job as running.
+
+The model checks this as `StoppedOwnsNothing`, which is a property of a design and not a promise. Today's design can reach a state where a stopped process still owns its job. The candidate cannot. A real release can only be a best effort: it cannot happen when the database is unreachable, or when the process is killed from outside.
+
+`job_lock_spec.rb` replays this on the real code, with the same `Capsule#shutdown` that `good_job start` calls.
 
 ### The candidate design
 
@@ -142,7 +173,7 @@ The candidate is a design that keeps every promise in every world. It differs fr
 3. Under `:skiplocked` and `:hybrid`, a worker starts a job only while the job's row still records that worker as the owner.
 4. Under `:advisory`, a worker starts a job only while its database session still holds the advisory lock.
 5. A claim is written only for a process that has a row. The statement that writes the claim checks this. Cleanup releases a process's claims and deletes its row in one step.
-6. A process that stops releases its claims and deletes its record before it exits, in a thread that is not being killed.
+6. A process that stops releases its claims and deletes its record before it exits, in a thread that is not being killed. This is the best effort that the section on shutdown describes.
 
 These things are not modelled yet:
 

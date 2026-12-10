@@ -65,7 +65,7 @@ check() {
   fi
 }
 
-JOB=OnePerformer,OwnerNamed,RunsRecorded,CompletionsRecorded,Fenced,FinishedIsFinal,StoppedOwnsNothing
+JOB=OnePerformer,OwnerNamed,RunsRecorded,CompletionsRecorded,Fenced,FinishedIsFinal
 BATCH=CallbackOnce,JobsFinishedRecorded,CallbacksAfterJobs,DiscardCallbackMeansDiscard,SuccessMeansNoneDiscarded,FinishedAfterCallbacks,CallbackFindsBatch
 
 # --- job_lock: today's design, when the only thing that goes wrong is a killed process ---
@@ -107,12 +107,13 @@ for strategy in advisory skiplocked hybrid; do
 done
 
 # --- job_lock: a process stops in an orderly way while its job is still running ---
-STOP=OnePerformer,OwnerNamed,RunsRecorded,CompletionsRecorded,Fenced,FinishedIsFinal
+# Every promise holds. Releasing the job at once is not a promise: today's design
+# never does it (the state is reachable), and the candidate does.
 for strategy in advisory skiplocked hybrid; do
-  check job_lock JobLock ${strategy}_stops holds $STOP
+  check job_lock JobLock ${strategy}_stops holds $JOB
   check job_lock JobLock ${strategy}_stops holds EventuallyFinished
-  check job_lock JobLock ${strategy}_stops gap   StoppedOwnsNothing
-  check job_lock JobLock candidate_${strategy}_stops holds $JOB
+  check job_lock JobLock ${strategy}_stops reach StoppedOwnsNothing
+  check job_lock JobLock candidate_${strategy}_stops holds $JOB,StoppedOwnsNothing
   check job_lock JobLock candidate_${strategy}_stops holds EventuallyFinished
 done
 

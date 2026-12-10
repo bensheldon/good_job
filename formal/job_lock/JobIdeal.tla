@@ -18,13 +18,12 @@ VARIABLES
   owner,       \* the worker the database names as performing the job, or the model's None
   performing,  \* the workers running the job's code
   faulted,     \* of those, the ones that lost a connection or stalled since they claimed
-  stopped,     \* the workers whose process stopped in an orderly way
   started,            \* the runs of the job's code that began
   completed,          \* the runs that reached their end
   recorded,           \* the runs that have an execution record
   recordedCompleted   \* the runs whose execution record says they completed
 
-obs == <<finished, requeues, owner, performing, faulted, stopped,
+obs == <<finished, requeues, owner, performing, faulted,
          started, completed, recorded, recordedCompleted>>
 
 \* Without a fault, a job is performed by one worker at a time.
@@ -39,9 +38,6 @@ Fenced == [][finished' # finished \/ requeues' # requeues
 
 \* A finished job stays finished, and nobody starts performing it.
 FinishedIsFinal == [][finished => finished' /\ performing' \subseteq performing]_obs
-
-\* A process that stops in an orderly way leaves no job owned.
-StoppedOwnsNothing == owner \notin stopped
 
 \* Every run of the job's code has an execution record, and only runs have one.
 RunsRecorded == recorded = started

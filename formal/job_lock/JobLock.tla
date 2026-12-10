@@ -191,7 +191,9 @@ Crash(p) ==
 \* cleanup (release_lock_claim, and destroying the process record) runs in a
 \* transaction, and Active Record rolls back a transaction in a thread that
 \* is being killed. So nothing is released, as after a SIGKILL. The candidate
-\* releases the process's claims and deletes its record before it exits.
+\* releases the process's claims and deletes its record before it exits, which
+\* is possible when the database can be reached and the process is not killed
+\* from outside.
 Stop(p) ==
   /\ alive[p] /\ pc[p] \in {"claimed", "performing"}
   /\ Cardinality({q \in Procs : halted[q]}) < MaxStops
@@ -283,7 +285,6 @@ Ideal == INSTANCE JobIdeal WITH
   owner      <- lockedBy,
   performing <- {p \in Procs : alive[p] /\ pc[p] = "performing"},
   faulted    <- {p \in Procs : flt[p]},
-  stopped    <- {p \in Procs : halted[p]},
   started    <- 1..runNo,
   completed  <- done,
   recorded   <- recRunning \cup recInterrupted \cup recCompleted,
@@ -293,10 +294,16 @@ OnePerformer       == Ideal!OnePerformer
 OwnerNamed         == Ideal!OwnerNamed
 Fenced             == Ideal!Fenced
 FinishedIsFinal    == Ideal!FinishedIsFinal
-StoppedOwnsNothing == Ideal!StoppedOwnsNothing
 RunsRecorded       == Ideal!RunsRecorded
 CompletionsRecorded == Ideal!CompletionsRecorded
 EventuallyFinished == Ideal!EventuallyFinished
+
+\* --- not a promise: something a design can do where it is possible ---
+
+\* A process that stopped has released its job. IDEAL.md promises only that
+\* the job is released in the end, because a release at shutdown cannot always
+\* happen. Today's design never does it; the candidate does.
+StoppedOwnsNothing == \A p \in Procs : halted[p] => lockedBy # p
 
 \* --- states that must be reachable, each stated as its denial ---
 
