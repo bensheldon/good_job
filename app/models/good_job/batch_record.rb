@@ -65,35 +65,17 @@ module GoodJob
             update(discarded_at: Time.current)
 
             discard_job_class = on_discard.presence&.constantize
-            if discard_job_class
-              Job.defer_after_commit_maybe(discard_job_class) do
-                Batch.within_thread(batch_id: nil, batch_callback_id: id) do
-                  discard_job_class.set(priority: callback_priority, queue: callback_queue_name).perform_later(to_batch, { event: :discard })
-                end
-              end
-            end
+            enqueue_callback_job(discard_job_class, :discard) if discard_job_class
           end
 
           if enqueued_at && !(self.class.jobs_finished_at_migrated? ? jobs_finished_at : finished_at) && jobs.where(finished_at: nil).none?
             self.class.jobs_finished_at_migrated? ? update(jobs_finished_at: Time.current) : update(finished_at: Time.current)
 
             success_job_class = on_success.presence&.constantize unless discarded_at
-            if success_job_class
-              Job.defer_after_commit_maybe(success_job_class) do
-                Batch.within_thread(batch_id: nil, batch_callback_id: id) do
-                  success_job_class.set(priority: callback_priority, queue: callback_queue_name).perform_later(to_batch, { event: :success })
-                end
-              end
-            end
+            enqueue_callback_job(success_job_class, :success) if success_job_class
 
             finish_job_class = on_finish.presence&.constantize
-            if finish_job_class
-              Job.defer_after_commit_maybe(finish_job_class) do
-                Batch.within_thread(batch_id: nil, batch_callback_id: id) do
-                  finish_job_class.set(priority: callback_priority, queue: callback_queue_name).perform_later(to_batch, { event: :finish })
-                end
-              end
-            end
+            enqueue_callback_job(finish_job_class, :finish) if finish_job_class
           end
 
           update(finished_at: Time.current) if !finished_at && self.class.jobs_finished_at_migrated? && jobs_finished? && callback_jobs.where(finished_at: nil).none?
@@ -136,6 +118,23 @@ module GoodJob
     end
 
     private
+
+    # Inserts the callback job inside the batch's transaction, ignoring enqueue_after_transaction_commit,
+    # so the batch can't be marked finished before its callback jobs exist. Enqueue callbacks still run.
+    def enqueue_callback_job(job_class, event)
+      Batch.within_thread(batch_id: nil, batch_callback_id: id) do
+        job = job_class.new(to_batch, { event: event }).set(priority: callback_priority, queue: callback_queue_name)
+        next job.enqueue unless Job.enqueue_after_commit?(job_class)
+
+        # Skip EnqueueAfterTransactionCommit#raw_enqueue, which defers the insert, by calling Active Job's own.
+        raw_enqueue = ActiveJob::Enqueuing.instance_method(:raw_enqueue)
+        if ActiveJob::Enqueuing.private_method_defined?(:_raw_enqueue) # Rails 8.1+: raw_enqueue runs the enqueue callbacks
+          raw_enqueue.bind_call(job)
+        else # Rails 7.2, 8.0: enqueue runs the callbacks around raw_enqueue
+          job.run_callbacks(:enqueue) { raw_enqueue.bind_call(job) }
+        end
+      end
+    end
 
     def advisory_lock_maybe(value, &block)
       if value

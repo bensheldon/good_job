@@ -64,6 +64,8 @@ module ::ENTERED; end
 module ::HOLD; end
 module ::HoldingJob; end
 module ::LimitedJob; end
+module ::AfterCommitCallbackJob; end
+module ::ENQUEUE_CALLBACKS; end
 module ::AdapterDefaultJob; end
 module ::DeferredJob; end
 module ::ImmediateJob; end
