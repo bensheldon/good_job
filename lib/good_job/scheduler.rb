@@ -267,11 +267,11 @@ module GoodJob # :nodoc:
 
     # @return [void]
     def create_executor
-      register_instance
       instrument("scheduler_create_pool", { performer_name: performer.name, max_threads: @executor_options[:max_threads] }) do
         @timer_set = TimerSet.new
         @executor = ThreadPoolExecutor.new(@executor_options)
       end
+      register_instance
     end
 
     # @param delay [Integer]
