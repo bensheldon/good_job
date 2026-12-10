@@ -59,7 +59,7 @@ To survive a fault means two things. Every property below still holds. And after
 4. **An RSpec file for each area**, such as `batch/batch_spec.rb`. It says how the real code should behave in the situations that the specification covers.
 5. **[gaps.yml](gaps.yml)** lists the places where the real code does not behave that way yet.
 
-The areas are `job`, `batch`, `concurrency`, `order`, `cron` and `retention`.
+The areas are `job`, `batch`, `concurrency`, `order`, `cron`, `retention` and `scheduler`.
 
 ## Running
 
@@ -439,6 +439,29 @@ The specification expects three things that today's code does not do. Each is a 
 3. Cleanup deletes a batch only after all of its jobs are gone.
 
 The specification does not cover these things: the separate retention period for discarded jobs, concurrency claims, process records, and cron rows, which the `cron` specification covers.
+
+## `scheduler`
+
+This specification describes a process that starts schedulers while other threads read every scheduler's stats. It has two schedulers and two reading threads.
+
+### Properties
+
+Stated in `scheduler/Scheduler.tla` as `VisibleIsReady` and `NoCrash`.
+
+- A scheduler that other threads can find is ready to be used.
+- No thread fails because it used a scheduler that was not ready.
+
+### The specification
+
+| In the specification | Ruby |
+|---|---|
+| **`scheduler`**, one for each scheduler | `Scheduler#initialize`, and `create_executor` in it. `First` makes the thread pool, `@executor`. `Second` adds the scheduler to `Scheduler.instances`. |
+| **`reader`**, one for each reading thread | `Process.process_state`, which a job thread calls when it registers the process. `List` reads `Scheduler.instances`. `Read` calls `Scheduler#stats` on each, which calls a method on the thread pool. |
+| `ready`, `visible` | The scheduler has its `@executor`. The scheduler is in `Scheduler.instances`. |
+
+The specification expects one thing that today's code does not do, and it is a gap in `gaps.yml`. A scheduler makes its thread pool before it adds itself to `Scheduler.instances`. Today it does these in the other order, and a thread that reads the stats in between fails with `NoMethodError`. That is a flaky failure of `spec/integration/lock_strategy_spec.rb` on JRuby.
+
+The specification does not cover these things: a scheduler that restarts or shuts down while its stats are read, and the other classes that keep a list of their instances.
 
 ## What could come next
 

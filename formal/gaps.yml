@@ -196,3 +196,18 @@
   notes: >-
     Needs a job of a finished batch to be retried. Cleanup chooses batches by
     their own finished_at and does not look at their jobs.
+
+# --- schedulers -------------------------------------------------------------
+
+- id: scheduler-visible-before-ready
+  title: A scheduler can be found by other threads before it has its thread pool.
+  cause: code
+  properties: [VisibleIsReady, NoCrash]
+  issue: "A flaky spec: lock_strategy_spec.rb, mixed-mode coexistence, on JRuby"
+  notes: >-
+    Needs no fault, only two things at the same moment. Scheduler#create_executor
+    adds the scheduler to Scheduler.instances and then makes its thread pool.
+    Process.process_state calls stats on every instance, including ones that
+    are not ready, and stats calls a method on the missing pool. The error is
+    NoMethodError, undefined method ready_worker_count for nil. It shows up in
+    a process that starts a second scheduler while a job thread is registering.

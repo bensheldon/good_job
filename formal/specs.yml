@@ -159,3 +159,16 @@ retention:
     - { model: default, invariant: NeverJobDeleted }
     - { model: default, invariant: NeverBatchDeleted }
     - { model: default, invariant: NeverAllDeleted }
+
+scheduler:
+  module: Scheduler
+  properties:
+    - TypeOK
+    - VisibleIsReady
+    - NoCrash
+  mutants:
+    - { model: default, mutant: register_first, violates: VisibleIsReady }
+    - { model: default, mutant: register_first, violates: NoCrash }
+  reach:
+    - { model: default, invariant: NeverRead }
+    - { model: default, invariant: NeverAllVisible }
