@@ -1,0 +1,286 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# Checks the formal specifications of GoodJob in formal/. See formal/README.md.
+#
+#   bin/formal                   # translations, then check
+#   bin/formal check             # check every specification against its properties
+#   bin/formal check batch       # only the checks whose name matches
+#   bin/formal check --verbose   # print every check, not only the failures
+#   bin/formal check --tlc       # use TLC, the reference checker, in place of Manyan
+#   bin/formal translations      # fail if a PlusCal algorithm was edited and not translated
+#   bin/formal translate         # translate every PlusCal algorithm again
+#   bin/formal replay            # run the specs under formal/ on the real code
+#
+# The tools are downloaded to tmp/formal/ the first time they are needed, and
+# their checksums are verified. Manyan is the model checker. TLC's jar translates
+# PlusCal and detects a translation that is out of date; it needs Java.
+# Set TLC_BIN or TLA2TOOLS_JAR to use your own copies.
+#
+# formal/specs.yml lists each specification's properties, mutants and reachable
+# states. A specification describes how we expect GoodJob to work, and every
+# property must hold in it. formal/gaps.yml lists the places where GoodJob does
+# not work that way yet. The RSpec files under formal/ show each of those on
+# the real code.
+
+require "yaml"
+require "open3"
+require "tmpdir"
+require "fileutils"
+require "etc"
+
+require "digest"
+require "rbconfig"
+
+REPO = File.expand_path("..", __dir__)
+ROOT = File.join(REPO, "formal")
+TOOLS = File.join(REPO, "tmp", "formal")
+TIMEOUT = Integer(ENV.fetch("CHECK_TIMEOUT", "300"))
+
+MANYAN_VERSION = "0.23.0"
+MANYAN_SHA256 = {
+  "macos-arm64" => "83439846c5199cbb39602e0dfa5a6c96cf5df6ced0f621d41680c235dfa37fd9",
+  "macos-x86_64" => "7d3b20d96a8739b36c1ca42cf8d45b105dc66ad17efa38feb6bceabdf559a0c9",
+  "linux-arm64" => "ac6f1dc3faacfa79483e56fc5aae0f27127e260fb11fe2fe91772faee0a3353f",
+  "linux-x86_64" => "7f76c066a643a132ff356202e25cfc60f75359519cd7760107f5dd55c28663b1",
+}.freeze
+TLA2TOOLS_VERSION = "1.7.4"
+TLA2TOOLS_SHA256 = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
+
+Check = Struct.new(:kind, :spec, :model, :property, :mutant, :result, :detail, keyword_init: true) do
+  def name
+    "#{spec}/#{model}#{" +#{mutant}" if mutant}: #{property}"
+  end
+end
+
+# --- the tools ------------------------------------------------------------------
+
+def download(url, path, checksum)
+  FileUtils.mkdir_p(File.dirname(path))
+  puts "Downloading #{url}"
+  system("curl", "--fail", "--silent", "--show-error", "--location", "--output", path, url) || abort("Could not download #{url}")
+  actual = Digest::SHA256.file(path).hexdigest
+  return if actual == checksum
+
+  File.delete(path)
+  abort "#{url} has the checksum #{actual}, and #{checksum} was expected. Nothing was installed."
+end
+
+def manyan
+  return ENV["TLC_BIN"] if ENV["TLC_BIN"]
+
+  os = RbConfig::CONFIG["host_os"].include?('darwin') ? "macos" : "linux"
+  cpu = RbConfig::CONFIG["host_cpu"].match?(/arm64|aarch64/) ? "arm64" : "x86_64"
+  platform = "#{os}-#{cpu}"
+  name = "manyan-#{MANYAN_VERSION}-#{platform}"
+  binary = File.join(TOOLS, name, "manyan")
+  unless File.executable?(binary)
+    checksum = MANYAN_SHA256.fetch(platform) { abort "Manyan has no build for #{platform}. Set TLC_BIN, or use --tlc." }
+    archive = File.join(TOOLS, "#{name}.tar.gz")
+    download("https://github.com/soasme/manyan/releases/download/v#{MANYAN_VERSION}/#{name}.tar.gz", archive, checksum)
+    system("tar", "-xzf", archive, "-C", TOOLS) || abort("Could not unpack #{archive}")
+    File.delete(archive)
+  end
+  binary
+end
+
+def tla2tools
+  return ENV["TLA2TOOLS_JAR"] if ENV["TLA2TOOLS_JAR"]
+
+  system("java", "-version", out: File::NULL, err: File::NULL) || abort("This needs Java, for TLC's PlusCal translator.")
+  jar = File.join(TOOLS, "tla2tools-#{TLA2TOOLS_VERSION}.jar")
+  download("https://github.com/tlaplus/tlaplus/releases/download/v#{TLA2TOOLS_VERSION}/tla2tools.jar", jar, TLA2TOOLS_SHA256) unless File.exist?(jar)
+  jar
+end
+
+def pluscal_files
+  Dir[File.join(ROOT, "*", "*.tla")].select { |path| File.read(path).include?("--algorithm") }.sort
+end
+
+# bin/formal translate
+def translate
+  jar = tla2tools
+  pluscal_files.each do |path|
+    output, status = Open3.capture2e("java", "-cp", jar, "pcal.trans", "-nocfg", File.basename(path), chdir: File.dirname(path))
+    FileUtils.rm_f(path.sub(/\.tla\z/, ".old"))
+    abort "#{path}\n#{output}" unless status.success? && output.include?("Translation completed")
+    puts "translated  #{path.delete_prefix("#{REPO}/")}"
+  end
+end
+
+# bin/formal translations. TLC's parser compares each file with the checksums
+# that the translator wrote into it.
+def translations_current?
+  jar = tla2tools
+  stale = pluscal_files.select do |path|
+    abort "#{path} has no checksums. Run bin/formal translate." unless File.read(path).include?("BEGIN TRANSLATION (chksum")
+    output, = Open3.capture2e("java", "-cp", jar, "tla2sany.SANY", File.basename(path), chdir: File.dirname(path))
+    output.match?(/has changed since its last translation|\*\*\* Errors|Fatal errors/)
+  end
+  stale.each { |path| puts "FAIL    #{path.delete_prefix("#{REPO}/")}: it was edited and not translated. Run bin/formal translate." }
+  puts "#{pluscal_files.size} PlusCal algorithms are translated and current." if stale.empty?
+  stale.empty?
+end
+
+command = %w[check translations translate replay].include?(ARGV.first) ? ARGV.shift : "all"
+case command
+when "translate"
+  translate
+  exit
+when "translations"
+  exit(translations_current? ? 0 : 1)
+when "replay"
+  exec("bundle", "exec", "rspec", "formal", *ARGV, chdir: REPO)
+when "all"
+  translations_current? || exit(1)
+end
+
+# --- bin/formal check -------------------------------------------------------------
+
+SPECS = YAML.load_file(File.join(ROOT, "specs.yml"))
+GAPS = YAML.load_file(File.join(ROOT, "gaps.yml"))
+verbose = ARGV.delete("--verbose")
+USE_TLC = !ARGV.delete("--tlc").nil?
+only = ARGV.first
+# TLC uses every core by itself, and two of them in one directory can get in each other's way.
+JOBS = Integer(ENV.fetch("CHECK_JOBS", USE_TLC ? "1" : "2"))
+CHECKER = USE_TLC ? ["java", "-Xmx8g", "-XX:+UseParallelGC", "-cp", tla2tools, "tlc2.TLC"] : [manyan]
+# Newer TLC writes a trace specification beside the spec for each violation, unless it is told not to.
+# The release that this script downloads does not, and does not know the option.
+CHECKER_OPTIONS = USE_TLC && !ENV["TLA2TOOLS_JAR"] ? [] : ["-noGenerateSpecTE"]
+
+def checker_command(args)
+  [*CHECKER, *args]
+end
+
+# The names in a spec that are temporal formulas. The checker is told about
+# those as PROPERTIES, and about the rest as INVARIANTS.
+def temporal_names(path)
+  File.read(path)
+      .scan(/^(\w+)\s*==(.*?)(?=^\w[\w(), ]*==|^\\\*|^=+$|\z)/m)
+      # A tuple such as <<>> is not the operator <>, so remove tuple brackets first.
+      .select { |_, body| body.gsub(/<<|>>/, "").match?(/\[\]\[|<>|~>/) }
+      .map(&:first)
+end
+
+# A model is a spec with values for its constants: one .cfg file.
+def models(spec)
+  Dir[File.join(ROOT, spec, "*.cfg")].map { |path| File.basename(path, ".cfg") }.sort
+end
+
+# Runs the checker once. Returns :holds, :violated or :error, and the output.
+def run_check(check, temporal)
+  dir = File.join(ROOT, check.spec)
+  mod = SPECS.fetch(check.spec).fetch("module")
+  Dir.mktmpdir do |tmp|
+    behaviour = check.property.start_with?("Eventually") ? "FairSpec" : "Spec"
+    constants = File.read(File.join(dir, "#{check.model}.cfg"))
+    constants = constants.sub('Mutant = "none"', %(Mutant = "#{check.mutant}")) if check.mutant
+    section = temporal.include?(check.property) ? "PROPERTIES" : "INVARIANTS"
+    File.write(File.join(tmp, "run.cfg"), "SPECIFICATION #{behaviour}\n#{constants}#{section} #{check.property}\n")
+
+    args = ["-workers", "auto", "-deadlock", *CHECKER_OPTIONS, "-metadir", File.join(tmp, "meta"),
+            "-config", File.join(tmp, "run.cfg"), "#{mod}.tla"]
+    output = +""
+    Open3.popen2e(*checker_command(args), chdir: dir, pgroup: true) do |stdin, out, thread|
+      stdin.close
+      reader = Thread.new { output << out.read }
+      # A spec with an unbounded state space would take all the memory there is.
+      unless thread.join(TIMEOUT)
+        Process.kill("KILL", -thread.pid)
+        reader.join(5)
+        return [:error, "killed after #{TIMEOUT} seconds\n#{output[-2000..]}"]
+      end
+      reader.join
+    end
+
+    if output.match?(/is violated|was violated|were violated/)
+      [:violated, output]
+    elsif output.include?("No error has been found")
+      [:holds, output]
+    else
+      [:error, output]
+    end
+  end
+end
+
+# --- what gaps.yml declares ---------------------------------------------------
+
+CAUSES = %w[code spec undecided accepted].freeze
+problems = []
+tagged = Dir[File.join(ROOT, "*", "*_spec.rb")].flat_map { |path| File.read(path).scan(/gap: "([\w-]+)"/).flatten }
+GAPS.each do |gap|
+  id = gap.fetch("id")
+  problems << "gaps.yml: #{id} needs a cause of #{CAUSES.join(', ')}" unless CAUSES.include?(gap["cause"])
+  problems << "gaps.yml: #{id} has no example. Tag one with gap: \"#{id}\"." unless tagged.include?(id)
+  Array(gap["properties"]).each do |property|
+    problems << "gaps.yml: #{id} names #{property}, which is not a property of any spec" unless SPECS.values.any? { |config| config.fetch("properties").include?(property) }
+  end
+end
+(tagged.uniq - GAPS.map { |gap| gap.fetch("id") }).each do |id|
+  problems << "An example is tagged gap: \"#{id}\", and gaps.yml has no such gap. Remove the tag: it is an ordinary example now."
+end
+
+# --- the checks -----------------------------------------------------------------
+
+checks = []
+SPECS.each do |spec, config|
+  models(spec).each do |model|
+    config.fetch("properties").each do |property|
+      checks << Check.new(kind: :property, spec: spec, model: model, property: property)
+    end
+  end
+  Array(config["mutants"]).each do |mutant|
+    checks << Check.new(kind: :mutant, spec: spec, model: mutant.fetch("model"), property: mutant.fetch("violates"), mutant: mutant.fetch("mutant"))
+  end
+  Array(config["reach"]).each do |reach|
+    checks << Check.new(kind: :reach, spec: spec, model: reach.fetch("model"), property: reach.fetch("invariant"))
+  end
+end
+checks.select! { |check| "#{check.kind} #{check.name}".include?(only) } if only
+
+temporal = SPECS.to_h { |spec, config| [spec, temporal_names(File.join(ROOT, spec, "#{config.fetch('module')}.tla"))] }
+
+queue = Queue.new
+checks.each { |check| queue << check }
+Array.new(JOBS) do
+  Thread.new do
+    while (check = begin
+      queue.pop(true)
+    rescue ThreadError
+      nil
+    end)
+      check.result, check.detail = run_check(check, temporal.fetch(check.spec))
+    end
+  end
+end.each(&:join)
+
+# --- the verdicts -----------------------------------------------------------------
+
+failures = checks.select do |check|
+  verdict =
+    case [check.kind, check.result]
+    in [_, :error] then "the checker failed"
+    in [:property, :violated] then "the specification violates this property"
+    in [:mutant, :holds] then "this mutant should violate the property, and it does not"
+    in [:reach, :holds] then "the specification cannot reach this state"
+    else nil
+    end
+
+  if verdict
+    puts "FAIL    #{check.name}\n        #{verdict}"
+    puts check.detail.lines.last(25).join.gsub(/^/, "        ") if check.result == :error
+  elsif verbose
+    puts "#{check.kind.to_s.ljust(8)} #{check.name}"
+  end
+  verdict
+end
+
+problems.each { |problem| puts "FAIL    #{problem}" } unless only
+
+puts
+puts "#{checks.size} checks: #{checks.count { |check| check.kind == :property }} of properties in models, " \
+     "#{checks.count { |check| check.kind == :mutant }} mutants, #{checks.count { |check| check.kind == :reach }} reachable states."
+puts "#{GAPS.size} gaps are declared in gaps.yml. Run bin/formal replay to check them against the code." unless only
+
+exit(failures.empty? && (only || problems.empty?) ? 0 : 1)
