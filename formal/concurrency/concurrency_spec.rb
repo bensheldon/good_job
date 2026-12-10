@@ -1,12 +1,12 @@
 # typed: ignore
 # frozen_string_literal: true
 
-# Replays on the real code the traces in which today's design breaks a promise of IDEAL.md.
-# Not part of the suite: bundle exec rspec formal/concurrency/concurrency_spec.rb
+# How GoodJob should keep concurrency limits, on the real code. See formal/README.md.
+# Not part of the suite: bin/formal replay
 
-require_relative "../../spec/rails_helper"
+require_relative "../gap_helper"
 
-RSpec.describe "Concurrency model findings" do # rubocop:disable RSpec/DescribeClass
+RSpec.describe "Concurrency limits" do # rubocop:disable RSpec/DescribeClass
   before do
     ActiveJob::Base.queue_adapter = GoodJob::Adapter.new(execution_mode: :external)
     stub_const "LimitedJob", (Class.new(ActiveJob::Base) do
@@ -17,25 +17,23 @@ RSpec.describe "Concurrency model findings" do # rubocop:disable RSpec/DescribeC
     end)
   end
 
-  # today, TotalLimitKept: both jobs pass the enqueue check, and then both are inserted
-  it "enqueues two jobs over a total_limit of one when both are checked before either is inserted" do
+  it "refuses a second job over total_limit" do
     expect(LimitedJob.perform_later).to be_truthy
     expect(LimitedJob.perform_later).to be false
-    GoodJob::Job.delete_all
+  end
 
-    # The first enqueue has passed its check and is about to insert when the second one runs.
-    second = nil
+  # TotalLimitKept. Both jobs pass the enqueue check before either is inserted.
+  it "refuses a second job that is enqueued at the same moment", gap: "enqueue-limit-race" do
     nested = false
     allow(GoodJob::Job).to receive(:enqueue).and_wrap_original do |original, *args, **kwargs|
       unless nested
         nested = true
-        second = Thread.new { Rails.application.executor.wrap { LimitedJob.perform_later } }.value
+        Thread.new { Rails.application.executor.wrap { LimitedJob.perform_later } }.join
       end
       original.call(*args, **kwargs)
     end
-    first = LimitedJob.perform_later
+    LimitedJob.perform_later
 
-    expect([first, second]).to all(be_truthy)
-    expect(GoodJob::Job.where(finished_at: nil).count).to eq 2
+    expect(GoodJob::Job.where(finished_at: nil).count).to eq 1
   end
 end

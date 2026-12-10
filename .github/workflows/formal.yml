@@ -28,14 +28,12 @@ jobs:
       - name: Check that every PlusCal algorithm is translated
         run: bin/formal translations
 
-      # Manyan checks each design against its promises. A promise that breaks
-      # and is not declared in formal/gaps.yml fails this step. So does a gap
-      # that is declared there and no longer breaks.
+      # Manyan checks each design against its promises, in every world.
       - name: Check every design against its promises
         run: bin/formal check
 
   replay:
-    name: Replay the known gaps on the real code
+    name: Check the real code against the designs
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
@@ -72,8 +70,9 @@ jobs:
       - name: Set up the database
         run: bin/rails db:test:prepare
 
-      # Each gap in formal/gaps.yml names a spec that shows it on the real
-      # code. When a fix makes one of these fail, the gap is closing: change
-      # the design model to match the fix, and remove the gap from gaps.yml.
-      - name: Replay the gaps
+      # The specs under formal/ say how the real code should behave. An example
+      # that is tagged with a gap from formal/gaps.yml is expected to fail. This
+      # step fails if an example fails that no gap covers, and if an example
+      # passes while its gap is still declared.
+      - name: Run the specs
         run: bin/formal replay

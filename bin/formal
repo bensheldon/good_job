@@ -3,14 +3,14 @@
 
 # Checks the formal models of GoodJob in formal/. See formal/README.md.
 #
-#   bin/formal                   # everything that CI runs: translations, then check
+#   bin/formal                   # translations, then check
 #   bin/formal check             # check every design against its ideal
 #   bin/formal check batch       # only the checks whose name matches
 #   bin/formal check --verbose   # print every check, not only the failures
 #   bin/formal check --tlc       # use TLC, the reference checker, in place of Manyan
 #   bin/formal translations      # fail if a PlusCal algorithm was edited and not translated
 #   bin/formal translate         # translate every PlusCal algorithm again
-#   bin/formal replay            # run the specs that replay each gap on the real code
+#   bin/formal replay            # run the specs under formal/ on the real code
 #
 # The tools are downloaded to tmp/formal/ the first time they are needed, and
 # their checksums are verified. Manyan checks the models. TLC's jar translates
@@ -18,16 +18,9 @@
 # Set TLC_BIN or TLA2TOOLS_JAR to use your own copies.
 #
 # formal/models.yml lists each model's promises, mutants and reachable states.
-# formal/gaps.yml lists the promises that today's design is known to break.
-#
-# A world is a .cfg file of constants. A world whose name starts with
-# "candidate" describes a design that is meant to keep every promise. Every
-# other world describes GoodJob as it is, or as a pull request would make it,
-# and there the ratchet applies:
-#
-#   a promise is broken and gaps.yml declares it      -> a known gap
-#   a promise is broken and gaps.yml does not         -> FAIL: a new gap
-#   gaps.yml declares a gap and the promise now holds -> FAIL: remove it from gaps.yml
+# Each model describes how we expect GoodJob to work, and every promise must
+# hold in it. formal/gaps.yml lists the places where GoodJob does not work that
+# way yet. The specs under formal/ show each of those on the real code.
 
 require "yaml"
 require "open3"
@@ -174,14 +167,10 @@ def worlds(model)
   Dir[File.join(ROOT, model, "*.cfg")].map { |path| File.basename(path, ".cfg") }.sort
 end
 
-def candidate?(world)
-  world.start_with?("candidate")
-end
-
 # Runs the checker once. Returns :holds, :violated or :error, and the output.
 def run_check(check, temporal)
   dir = File.join(ROOT, check.model)
-  mod = MODELS.fetch(check.model).fetch("module")
+  mod = MODELS.fetch(check.model).fetch("design")
   Dir.mktmpdir do |tmp|
     spec = check.promise.start_with?("Eventually") ? "FairSpec" : "Spec"
     constants = File.read(File.join(dir, "#{check.world}.cfg"))
@@ -217,38 +206,18 @@ end
 # --- what gaps.yml declares ---------------------------------------------------
 
 CAUSES = %w[code model undecided accepted].freeze
-declared = Hash.new { |hash, key| hash[key] = [] } # [model, world, promise] => [gap ids]
 problems = []
+tagged = Dir[File.join(ROOT, "*", "*_spec.rb")].flat_map { |path| File.read(path).scan(/gap: "([\w-]+)"/).flatten }
 GAPS.each do |gap|
   id = gap.fetch("id")
-  matched = false
-  gap.fetch("breaks").each do |model, promises|
-    promises.each do |promise, patterns|
-      problems << "gaps.yml: #{id} names #{promise}, which is not a promise of #{model}" unless MODELS.fetch(model).fetch("promises").include?(promise)
-      worlds(model).reject { |world| candidate?(world) }.each do |world|
-        next unless Array(patterns).any? { |pattern| File.fnmatch(pattern, world) }
-
-        declared[[model, world, promise]] << id
-        matched = true
-      end
-    end
-  end
-  problems << "gaps.yml: #{id} does not match any world" unless matched
-  problems << "gaps.yml: #{id} needs a cause of code, model, undecided or accepted" unless CAUSES.include?(gap["cause"])
-
-  Array(gap["replays"]).each do |replay|
-    file, example = replay.first
-    path = File.join(REPO, file)
-    problems << "gaps.yml: #{id} names a replay that does not exist: #{file}: #{example}" unless File.exist?(path) && File.read(path).include?(%(it "#{example}"))
+  problems << "gaps.yml: #{id} needs a cause of #{CAUSES.join(', ')}" unless CAUSES.include?(gap["cause"])
+  problems << "gaps.yml: #{id} has no spec. Tag an example with gap: \"#{id}\"." unless tagged.include?(id)
+  Array(gap["promises"]).each do |promise|
+    problems << "gaps.yml: #{id} names #{promise}, which no model promises" unless MODELS.values.any? { |config| (config.fetch("promises") + Array(config["also"])).include?(promise) }
   end
 end
-
-replayed = GAPS.flat_map { |gap| Array(gap["replays"]).map { |replay| replay.first.last } }
-replayed += MODELS.values.flat_map { |config| Array(config["reach"]).filter_map { |reach| reach["replay"] } }
-Dir[File.join(ROOT, "*", "*_spec.rb")].each do |path|
-  File.read(path).scan(/^\s*it "(.*?)" do/).flatten.each do |example|
-    problems << "#{File.basename(path)}: no gap in gaps.yml names the example #{example.inspect}" unless replayed.include?(example)
-  end
+(tagged.uniq - GAPS.map { |gap| gap.fetch("id") }).each do |id|
+  problems << "A spec is tagged gap: \"#{id}\", and gaps.yml has no such gap. Remove the tag: the spec is an ordinary spec now."
 end
 
 # --- the checks -----------------------------------------------------------------
@@ -256,10 +225,9 @@ end
 checks = []
 MODELS.each do |model, config|
   worlds(model).each do |world|
-    promises = config.fetch("promises")
-    promises += Array(config["candidate_also"]) if candidate?(world)
-    kind = candidate?(world) ? :candidate : :ratchet
-    promises.each { |promise| checks << Check.new(kind: kind, model: model, world: world, promise: promise) }
+    (config.fetch("promises") + Array(config["also"])).each do |promise|
+      checks << Check.new(kind: :promise, model: model, world: world, promise: promise)
+    end
   end
   Array(config["mutants"]).each do |mutant|
     checks << Check.new(kind: :mutant, model: model, world: mutant.fetch("world"), promise: mutant.fetch("breaks"), mutant: mutant.fetch("mutant"))
@@ -270,7 +238,7 @@ MODELS.each do |model, config|
 end
 checks.select! { |check| "#{check.kind} #{check.name}".include?(only) } if only
 
-temporal = MODELS.to_h { |model, config| [model, temporal_names(File.join(ROOT, model), [config.fetch("module"), config.fetch("ideal")])] }
+temporal = MODELS.to_h { |model, config| [model, temporal_names(File.join(ROOT, model), [config.fetch("design"), config.fetch("promises_module")])] }
 
 queue = Queue.new
 checks.each { |check| queue << check }
@@ -288,44 +256,30 @@ end.each(&:join)
 
 # --- the verdicts -----------------------------------------------------------------
 
-LABELS = { candidate: "holds", mutant: "mutant", reach: "reach" }.freeze
-failures = []
-known = []
-checks.each do |check|
-  ids = declared[[check.model, check.world, check.promise]]
+failures = checks.select do |check|
   verdict =
     case [check.kind, check.result]
     in [_, :error] then "the checker failed"
-    in [:candidate, :violated] then "the candidate design breaks this promise"
+    in [:promise, :violated] then "the design breaks this promise"
     in [:mutant, :holds] then "this mutant should break the promise, and it does not"
     in [:reach, :holds] then "the model cannot reach this state"
-    in [:ratchet, :violated] if ids.empty? then "a new gap: this promise is broken, and gaps.yml does not declare it"
-    in [:ratchet, :holds] if ids.any? then "this promise holds now: remove it from #{ids.join(', ')} in gaps.yml"
     else nil
     end
 
-  known << check if check.kind == :ratchet && check.result == :violated && ids.any?
   if verdict
-    failures << check
     puts "FAIL    #{check.name}\n        #{verdict}"
     puts check.detail.lines.last(25).join.gsub(/^/, "        ") if check.result == :error
   elsif verbose
-    label = LABELS.fetch(check.kind) { check.result == :violated ? "gap" : "holds" }
-    puts "#{label.ljust(7)} #{check.name}"
+    puts "#{check.kind.to_s.ljust(7)} #{check.name}"
   end
+  verdict
 end
 
 problems.each { |problem| puts "FAIL    #{problem}" } unless only
 
 puts
-puts "#{checks.size} checks: #{checks.count { |check| check.result == :holds && check.kind != :mutant && check.kind != :reach }} promises hold, " \
-     "#{known.size} are known gaps, #{checks.count { |check| check.kind == :mutant }} mutants, #{checks.count { |check| check.kind == :reach }} reachable states."
-unless only
-  puts "#{GAPS.size} gaps are declared in gaps.yml:"
-  GAPS.each do |gap|
-    broken = known.count { |check| declared[[check.model, check.world, check.promise]].include?(gap.fetch("id")) }
-    puts "  #{gap.fetch('id').ljust(42)} #{gap.fetch('cause').ljust(10)} #{broken} broken promises"
-  end
-end
+puts "#{checks.size} checks: #{checks.count { |check| check.kind == :promise }} promises in every world, " \
+     "#{checks.count { |check| check.kind == :mutant }} mutants, #{checks.count { |check| check.kind == :reach }} reachable states."
+puts "#{GAPS.size} gaps are declared in gaps.yml. Run bin/formal replay to check them against the code." unless only
 
 exit(failures.empty? && (only || problems.empty?) ? 0 : 1)
