@@ -179,7 +179,7 @@ Clean:
 end process;
 
 end algorithm; *)
-\* BEGIN TRANSLATION
+\* BEGIN TRANSLATION (chksum(pcal) = "e15a13e9" /\ chksum(tla) = "d4774cb1")
 VARIABLES st, sched, claim, hook, kills
 
 (* define statement *)
@@ -295,7 +295,7 @@ Spec == /\ Init /\ [][Next]_vars
         /\ \A self \in Jobs : WF_vars(job(self))
         /\ \A self \in {<<"backoff", j>> : j \in Jobs} : WF_vars(backoff(self))
 
-\* END TRANSLATION
+\* END TRANSLATION 
 
 FairSpec == Spec
 

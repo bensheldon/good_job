@@ -15,30 +15,55 @@ Only the first two layers say what is right. When a design of today's code break
 ## Running
 
 ```sh
-TLC_BIN=path/to/manyan formal/bin/check               # about 40 seconds
-TLA2TOOLS_JAR=path/to/tla2tools.jar formal/bin/check   # the reference checker; about 2 minutes
-formal/bin/check batch                                 # only the runs that match a pattern
-bundle exec rspec formal                               # replays the gaps on the real code
+bin/formal                  # everything that CI runs; about 35 seconds
+bin/formal check batch      # only the checks whose name matches
+bin/formal check --verbose  # print every check, not only the failures
+bin/formal check --tlc      # use TLC, the reference checker; a few minutes
+bin/formal translate        # translate every PlusCal algorithm again
+bin/formal replay           # run the specs that replay each gap on the real code
 ```
 
-TLC is one jar file from the [tlaplus releases](https://github.com/tlaplus/tlaplus/releases), and it needs Java. [Manyan](https://github.com/soasme/manyan) is a newer model checker that is written in C. It reads the same files and is about three times faster on these models. Manyan is young, so use it while you work and use TLC to confirm the result.
+`bin/formal` downloads its two tools to `tmp/formal/` the first time, and verifies their checksums.
 
-`bin/check` kills any run that takes longer than `CHECK_TIMEOUT`, which is 300 seconds by default. A model with an unbounded number of states would otherwise use all of the machine's memory.
+- **[Manyan](https://github.com/soasme/manyan)** checks the models. It is a young model checker that is written in C, and it needs nothing else installed.
+- **TLC** is the reference checker, from the [tlaplus releases](https://github.com/tlaplus/tlaplus/releases). It needs Java. `bin/formal` uses it to translate PlusCal and to detect a translation that is out of date. With `--tlc` it also runs the checks, which is slower and gives the same results.
 
-Each line of `bin/check` is one run. A run has three parts:
+`bin/formal` kills any check that takes longer than `CHECK_TIMEOUT`, which is 300 seconds by default. A model with an unbounded number of states would otherwise use all of the machine's memory.
 
-- **A world.** A world is a `.cfg` file of constants. It sets which processes exist, which faults can happen, and which design is checked.
-- **The promises to check.**
-- **The kind of run**, which says what result is expected.
+## The ratchet
 
-| Kind | Meaning | Expected result |
+CI runs `bin/formal` on every pull request. It checks every promise of each model in every world. A world is a `.cfg` file of constants. It sets which processes exist, which faults can happen, and which design is checked.
+
+GoodJob does not keep every promise today. [gaps.yml](gaps.yml) lists the ones that it breaks, each with a sentence that says what goes wrong. `bin/formal` compares what the checker finds with that list.
+
+| What the checker finds | What `gaps.yml` says | Result |
 |---|---|---|
-| `holds` | The design keeps these promises. | no violation |
-| `gap` | Today's design breaks this promise. This is a known problem. | a violation, until the code is fixed |
-| `mutant` | A design that was broken on purpose must break this promise. | a violation |
-| `reach` | The run claims that the model can never reach a certain state. The claim must fail, which shows that the model can reach that state. | a violation |
+| The promise holds. | nothing | pass |
+| The promise is broken. | A gap declares it. | pass, as a known gap |
+| The promise is broken. | nothing | **fail**: this is a new gap |
+| The promise holds. | A gap declares it. | **fail**: remove it from the gap |
 
-When someone fixes a gap in Ruby, they change the design to match, and the run changes from `gap` to `holds`.
+So the list can get shorter, and it cannot get longer without someone writing the new gap down.
+
+Each gap has a `cause`, because a broken promise is not always a bug in GoodJob.
+
+| Cause | Meaning |
+|---|---|
+| `code` | GoodJob should change. |
+| `model` | The model or the promise is wrong, and GoodJob is fine. Fix the model or IDEAL.md. |
+| `undecided` | We do not know yet which of those two it is. |
+| `accepted` | A known limit that we do not plan to remove. |
+
+Each gap also names the specs that replay it on the real code. CI runs those specs too. They assert that the gap exists, so a fix in Ruby makes one fail. That failure is the signal to change the design model to match the fix, and then to remove the gap from `gaps.yml`.
+
+To close a gap:
+
+1. Fix the Ruby. The replay spec for the gap now fails.
+2. Change the design in the model's `.tla` file to match the fix, and run `bin/formal translate`.
+3. Run `bin/formal`. It reports the promises that hold now. Remove them from the gap, and remove the gap when no promise is left.
+4. Delete the replay spec, or turn it into an ordinary spec in `spec/` that asserts the fixed behaviour.
+
+The worlds whose names start with `candidate` are not part of the ratchet. They describe a design that is meant to keep every promise, and they must keep all of them. [models.yml](models.yml) lists two more kinds of check that guard the models themselves: mutants and reachable states. The section on trusting the models explains them.
 
 ## Reading and editing a design
 
@@ -52,28 +77,22 @@ Each design is a PlusCal algorithm in a comment near the top of its file. That i
 
 Below the algorithm, between `BEGIN TRANSLATION` and `END TRANSLATION`, is TLA+ that the PlusCal translator generated. The checker runs that part. Do not edit it by hand.
 
-After you change an algorithm, translate it again:
-
-```sh
-java -cp path/to/tla2tools.jar pcal.trans -nocfg formal/job_lock/JobLock.tla
-```
-
-`bin/check` fails if a translation is out of date. It can only tell when `TLA2TOOLS_JAR` is set, because the translator is part of TLC.
+After you change an algorithm, translate it again with `bin/formal translate`. That needs Java. `bin/formal translations` fails if an algorithm was edited and not translated, and CI runs it first.
 
 ## How to trust the models
 
 A model that passes proves little by itself. Four checks give it meaning.
 
 - **Are the promises strong enough?** Every promise has a mutant. A mutant is a one-line change that breaks the candidate design, and it must violate the promise. If no mutant can violate a promise, then that promise checks nothing.
-- **Can the model do anything interesting?** The `reach` runs show that jobs finish, retry, are released, and run twice. They also show that batches finish, are deleted, and run each callback.
+- **Can the model do anything interesting?** The reachable states in `models.yml` show that jobs finish, retry, are released, and run twice. They also show that batches finish, are deleted, and run each callback.
 - **Can any design keep all the promises?** The candidate designs keep every promise under every fault that is modelled. A candidate is a design and not code. Other designs could keep the promises as well.
-- **Does the model match the code?** For each gap, a spec replays the failing sequence on the real code. The specs are the `*_spec.rb` files. This check covers violations only. Nothing yet connects a `holds` result to the Ruby code. That would need a stress spec that runs real workers and checks the promises against the database.
+- **Does the model match the code?** For each gap, a spec replays the failing sequence on the real code. The specs are the `*_spec.rb` files. This check covers violations only. Nothing yet connects a promise that holds in a model to the Ruby code. That would need a stress spec that runs real workers and checks the promises against the database.
 
 A fifth check is done by hand. Every concurrency bug in the issue tracker should be a violation of some promise in IDEAL.md. If a bug cannot be stated as a violation, then a promise is missing.
 
 ## Where to find each finding
 
-[#1941](https://github.com/bensheldon/good_job/issues/1941) lists the findings in plain language. This table connects each item there to the promise that it breaks and to the spec that replays it.
+[#1941](https://github.com/bensheldon/good_job/issues/1941) lists the findings in plain language. This table connects each item there to the promise that it breaks and to the spec that replays it. [gaps.yml](gaps.yml) holds the same information in the form that `bin/formal` checks.
 
 | Item in #1941 | Promise | Model | Replayed in |
 |---|---|---|---|
@@ -388,4 +407,4 @@ These things are not modelled yet: the separate retention period for discarded j
 
 - **The parts that each model leaves out.** Every section above ends with a list.
 - **The reactor of [#1889](https://github.com/bensheldon/good_job/pull/1889).** A model could cover how a connection is replaced and how the process's advisory lock moves to the new connection. The design can be checked before it is written as code.
-- **A stress spec.** It would run the models' actions in random order on real workers, and check the promises against the database after each step. This is the check that would connect a `holds` result to the Ruby code.
+- **A stress spec.** It would run the models' actions in random order on real workers, and check the promises against the database after each step. This is the check that would connect a promise that holds in a model to the Ruby code.

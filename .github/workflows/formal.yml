@@ -1,0 +1,79 @@
+name: Formal models
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+jobs:
+  check:
+    name: Check the models against the promises
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@v1
+
+      - name: Restore the model checkers
+        uses: actions/cache@v6
+        with:
+          path: tmp/formal
+          key: formal-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bin/formal') }}
+
+      # The designs are written in PlusCal, and the checker runs the TLA+ that
+      # was translated from it. TLC's parser fails this step if an algorithm
+      # was edited and not translated again. It needs Java, which the runner has.
+      - name: Check that every PlusCal algorithm is translated
+        run: bin/formal translations
+
+      # Manyan checks each design against its promises. A promise that breaks
+      # and is not declared in formal/gaps.yml fails this step. So does a gap
+      # that is declared there and no longer breaks.
+      - name: Check every design against its promises
+        run: bin/formal check
+
+  replay:
+    name: Replay the known gaps on the real code
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      PGHOST: localhost
+      PGUSER: good_job
+      RAILS_ENV: test
+      BUNDLE_JOBS: 4
+      BUNDLE_RETRY: 3
+      BUNDLE_PATH: vendor/bundle
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: good_job
+          POSTGRES_DB: good_job_test
+          POSTGRES_PASSWORD: ""
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: [ "5432:5432" ]
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          bundler-cache: true
+          rubygems: latest
+
+      - name: Set up the database
+        run: bin/rails db:test:prepare
+
+      # Each gap in formal/gaps.yml names a spec that shows it on the real
+      # code. When a fix makes one of these fail, the gap is closing: change
+      # the design model to match the fix, and remove the gap from gaps.yml.
+      - name: Replay the gaps
+        run: bin/formal replay

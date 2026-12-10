@@ -1,0 +1,274 @@
+# The promises of IDEAL.md that GoodJob is known to break today.
+#
+# bin/formal treats this file as a ratchet:
+#
+#   - If a model breaks a promise that no gap here declares, bin/formal fails.
+#     Either fix the change that broke it, or declare a new gap here.
+#   - If a gap here declares a broken promise that now holds, bin/formal fails.
+#     Remove the promise from the gap, and remove the gap when nothing is left.
+#
+# So this list can only get shorter without someone saying so.
+#
+# Each gap has:
+#
+#   id       a short name
+#   title    one sentence that says what goes wrong
+#   cause    where we think the problem is:
+#              code       GoodJob should change
+#              model      the model or the promise is wrong, and GoodJob is fine
+#              undecided  we do not know yet which of the two it is
+#              accepted   a known limit that we do not plan to remove
+#   issue    where it is discussed
+#   notes    anything a reader needs before they work on it
+#   breaks   for each model, the promises that break and the worlds where they
+#            break. A world is a .cfg file in the model's directory; * matches
+#            any part of a name.
+#   replays  the specs that show the gap on the real code. When a fix makes
+#            one fail, the gap is closing: change the design model to match
+#            the fix, and then remove the gap here.
+
+# --- jobs -------------------------------------------------------------------
+
+- id: completion-not-fenced
+  title: A worker can finish a job that it no longer owns.
+  cause: code
+  issue: "#1941, item 1"
+  notes: >-
+    Needs a fault first: a lost connection, a database restart, or a process
+    that stalls. The save at the end of Job#perform matches on the job's id
+    only. #1927 reports the first step of this.
+  breaks:
+    job_lock:
+      Fenced: ["*_faults*"]
+      FinishedIsFinal: ["*_faults*"]
+      OwnerNamed: ["*_faults*"]
+      OnePerformer: ["skiplocked_faults*"]
+  replays:
+    - formal/job_lock/job_lock_spec.rb: "lets a third worker in when the worker that lost its claim finishes with a retry"
+    - formal/job_lock/job_lock_spec.rb: "performs a job twice at once after the heartbeat connection of a :skiplocked worker drops"
+    - formal/job_lock/job_lock_spec.rb: "performs a job twice at once after the connection of an :advisory worker drops"
+
+- id: advisory-start-without-lock
+  title: Under the advisory strategy, a worker starts a job without checking that it still holds the lock.
+  cause: code
+  issue: "#1941, item 2"
+  notes: >-
+    Needs a fault first. The worker writes its own id to locked_by_id, over
+    the id of the worker that owns the job.
+  breaks:
+    job_lock:
+      OwnerNamed: ["advisory_faults*"]
+  replays:
+    - formal/job_lock/job_lock_spec.rb: "lets an :advisory worker that lost its lock start the job and write itself over the owner"
+
+- id: completed-run-recorded-as-interrupted
+  title: A run that completed can be recorded as interrupted.
+  cause: code
+  issue: "#1941, item 3"
+  notes: >-
+    Needs a fault first. A second worker marks the first run's execution as
+    interrupted. The first run then completes, and its record keeps the
+    InterruptedError.
+  breaks:
+    job_lock:
+      CompletionsRecorded: ["*_faults*"]
+  replays:
+    - formal/job_lock/job_lock_spec.rb: "performs a job twice at once after the connection of an :advisory worker drops"
+
+- id: claim-outlives-process-record
+  title: A job can stay locked for ever when its process record is deleted.
+  cause: code
+  issue: "#1941, item 4"
+  notes: >-
+    Needs a fault and then a kill. Cleanup only looks at process records, so
+    nothing releases a job that names a process without one. #1889 lists
+    follow-ups that cover part of this.
+  breaks:
+    job_lock:
+      EventuallyFinished: ["skiplocked_faults*", "hybrid_faults*"]
+  replays:
+    - formal/job_lock/job_lock_spec.rb: "never releases a claim whose process record cleanup has already deleted"
+
+- id: advisory-with-skiplocked
+  title: Workers on the advisory strategy and workers on the skiplocked strategy perform the same job at once.
+  cause: accepted
+  issue: "README, SKIP LOCKED experimental mode"
+  notes: >-
+    The README forbids running these two strategies together, and says to
+    deploy :hybrid in between. The model has this world to show why.
+  breaks:
+    job_lock:
+      OnePerformer: ["advisory_with_skiplocked"]
+      OwnerNamed: ["advisory_with_skiplocked"]
+      Fenced: ["advisory_with_skiplocked"]
+      FinishedIsFinal: ["advisory_with_skiplocked"]
+      CompletionsRecorded: ["advisory_with_skiplocked"]
+
+# --- batches ----------------------------------------------------------------
+
+- id: batch-learns-of-discard-from-one-pass
+  title: A batch only finds out about a discarded job from that job's own check.
+  cause: code
+  issue: "#1941, item 6"
+  notes: >-
+    Needs no fault, only two jobs that finish at about the same time. It can
+    enqueue on_success for a batch with a discarded job, enqueue on_discard on
+    a batch that is already finished, or never enqueue on_discard. #1937 does
+    not change this.
+  breaks:
+    batch:
+      SuccessMeansNoneDiscarded: ["main*", "pr1937*"]
+      FinishedAfterCallbacks: ["main", "main_kills", "main_deferred*", "main_changing", "pr1937*"]
+      CallbackFindsBatch: ["main", "main_kills", "main_deferred*", "main_changing", "pr1937*"]
+      EventuallyCallbacks: ["main", "main_kills", "main_deferred*", "main_changing", "pr1937*"]
+  replays:
+    - formal/batch/batch_spec.rb: "enqueues on_success for a batch with a discarded job"
+    - formal/batch/batch_spec.rb: "enqueues on_discard after the batch finished, and cleanup deletes the batch under it"
+
+- id: batch-finishes-before-deferred-callback
+  title: A batch can finish before its callback job is inserted.
+  cause: undecided
+  issue: "#1941, item 7"
+  notes: >-
+    Only when the callback job's class enqueues after the transaction commits,
+    which Rails 8.2 turns on for new apps. #1937 fixes the common case and
+    leaves the case of two jobs that finish at the same moment. The promise
+    may get an exception for this in IDEAL.md, in which case this is not a gap.
+  breaks:
+    batch:
+      FinishedAfterCallbacks: ["main_deferred*", "pr1937_deferred*"]
+      CallbackFindsBatch: ["main_deferred*", "pr1937_deferred*"]
+  replays:
+    - formal/batch/batch_spec.rb: "finishes the batch in the pass of a second job before a deferred callback job is inserted"
+
+- id: batch-pass-lost-with-its-process
+  title: A batch never finishes if a process is killed between saving a job and checking the batch.
+  cause: code
+  issue: "#1941, item 8"
+  notes: >-
+    Needs a kill at one moment. Only the worker that finished a job checks the
+    batch for it, and it does so once. A callback job that was deferred and
+    not yet inserted is lost the same way.
+  breaks:
+    batch:
+      EventuallyJobsFinished: ["*_kills"]
+      EventuallyFinished: ["*_kills"]
+      EventuallyCallbacks: ["*_kills"]
+  replays:
+    - formal/batch/batch_spec.rb: "never finishes a batch when a process is killed between saving its job and its pass"
+
+- id: on-discard-before-batch-is-enqueued
+  title: on_discard runs for a batch that has not been enqueued yet.
+  cause: code
+  issue: "#1941, item 9"
+  notes: >-
+    Needs no fault. on_finish and on_success wait until the batch is enqueued,
+    and on_discard does not.
+  breaks:
+    batch:
+      NoCallbacksWhileFilling: ["main_changing"]
+  replays:
+    - formal/batch/batch_spec.rb: "enqueues on_discard for a batch that has not been enqueued yet"
+
+- id: late-job-triggers-on-discard
+  title: A job that is added to a finished batch can still trigger on_discard.
+  cause: code
+  issue: "#1941, item 10"
+  notes: >-
+    Needs no fault. The README says that `add` adds a job without running the
+    batch's callbacks again.
+  breaks:
+    batch:
+      DiscardCallbackMeansDiscard: ["main_changing"]
+  replays:
+    - formal/batch/batch_spec.rb: "enqueues on_discard on a finished batch when a job that was added late is discarded"
+
+# --- concurrency controls ---------------------------------------------------
+
+- id: enqueue-limit-race
+  title: Two jobs that are enqueued at the same moment can both pass total_limit or enqueue_limit.
+  cause: code
+  issue: "#1941, item 11"
+  notes: >-
+    Needs no fault. The check counts jobs while it holds a lock, and releases
+    the lock before the job is inserted. perform_limit does not have this
+    problem.
+  breaks:
+    concurrency:
+      TotalLimitKept: ["today", "today_kills"]
+  replays:
+    - formal/concurrency/concurrency_spec.rb: "enqueues two jobs over a total_limit of one when both are checked before either is inserted"
+
+# --- order ------------------------------------------------------------------
+
+- id: default-order-is-created-at
+  title: By default, jobs of the same priority are taken in the order in which they were created.
+  cause: code
+  issue: "#1941, item 12"
+  notes: >-
+    The promise is the earliest scheduled_at. #1923 already deprecates the
+    default, and scheduled_at is the only behaviour in v5. Remove this gap,
+    and the sort_by_created_at world, when that happens.
+  breaks:
+    order:
+      TakesFirst: ["sort_by_created_at"]
+  replays:
+    - formal/order/order_spec.rb: "takes the job that was created first, not the one that was scheduled first"
+
+# --- cron -------------------------------------------------------------------
+
+- id: cron-duplicate-after-cleanup
+  title: Cron can enqueue a second job for the same time after cleanup deletes the first.
+  cause: code
+  issue: "#1941, item 13"
+  notes: >-
+    Only when retention is set very short. With the default of 14 days it does
+    not happen in practice. The unique index only works while the first job's
+    row exists.
+  breaks:
+    cron:
+      OnePerTime: ["today_short_retention"]
+  replays:
+    - formal/cron/cron_spec.rb: "enqueues a second job for a cron time once cleanup has deleted the first"
+
+# --- cleanup ----------------------------------------------------------------
+
+- id: cleanup-deletes-jobs-of-unfinished-batch
+  title: Cleanup deletes jobs that belong to an unfinished batch.
+  cause: code
+  issue: "#1941, item 14"
+  notes: >-
+    Needs no fault. Cleanup chooses jobs by their own finished_at and does not
+    look at the batch.
+  breaks:
+    retention:
+      BatchJobsKept: ["today"]
+  replays:
+    - formal/retention/retention_spec.rb: "deletes a job of a batch that is still unfinished"
+
+- id: cleanup-deletes-retried-job
+  title: Cleanup can delete a job that was just retried.
+  cause: code
+  issue: "#1941, item 15"
+  notes: >-
+    Needs a retry from the dashboard at one moment. Cleanup collects the ids of
+    finished jobs, and then deletes by id without looking again.
+  breaks:
+    retention:
+      UnfinishedKept: ["today"]
+      KeptForRetention: ["today"]
+  replays:
+    - formal/retention/retention_spec.rb: "deletes a job that was retried after cleanup picked it"
+
+- id: cleanup-deletes-batch-with-job
+  title: Cleanup can delete a batch that still has a job.
+  cause: code
+  issue: "#1941, item 16"
+  notes: >-
+    Needs a job of a finished batch to be retried. Cleanup chooses batches by
+    their own finished_at and does not look at their jobs.
+  breaks:
+    retention:
+      BatchOutlivesJobs: ["today"]
+  replays:
+    - formal/retention/retention_spec.rb: "deletes a batch that still has a job"

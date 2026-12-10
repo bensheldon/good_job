@@ -1,0 +1,331 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# Checks the formal models of GoodJob in formal/. See formal/README.md.
+#
+#   bin/formal                   # everything that CI runs: translations, then check
+#   bin/formal check             # check every design against its ideal
+#   bin/formal check batch       # only the checks whose name matches
+#   bin/formal check --verbose   # print every check, not only the failures
+#   bin/formal check --tlc       # use TLC, the reference checker, in place of Manyan
+#   bin/formal translations      # fail if a PlusCal algorithm was edited and not translated
+#   bin/formal translate         # translate every PlusCal algorithm again
+#   bin/formal replay            # run the specs that replay each gap on the real code
+#
+# The tools are downloaded to tmp/formal/ the first time they are needed, and
+# their checksums are verified. Manyan checks the models. TLC's jar translates
+# PlusCal and detects a translation that is out of date; it needs Java.
+# Set TLC_BIN or TLA2TOOLS_JAR to use your own copies.
+#
+# formal/models.yml lists each model's promises, mutants and reachable states.
+# formal/gaps.yml lists the promises that today's design is known to break.
+#
+# A world is a .cfg file of constants. A world whose name starts with
+# "candidate" describes a design that is meant to keep every promise. Every
+# other world describes GoodJob as it is, or as a pull request would make it,
+# and there the ratchet applies:
+#
+#   a promise is broken and gaps.yml declares it      -> a known gap
+#   a promise is broken and gaps.yml does not         -> FAIL: a new gap
+#   gaps.yml declares a gap and the promise now holds -> FAIL: remove it from gaps.yml
+
+require "yaml"
+require "open3"
+require "tmpdir"
+require "fileutils"
+require "etc"
+
+require "digest"
+require "rbconfig"
+
+REPO = File.expand_path("..", __dir__)
+ROOT = File.join(REPO, "formal")
+TOOLS = File.join(REPO, "tmp", "formal")
+TIMEOUT = Integer(ENV.fetch("CHECK_TIMEOUT", "300"))
+
+MANYAN_VERSION = "0.23.0"
+MANYAN_SHA256 = {
+  "macos-arm64" => "83439846c5199cbb39602e0dfa5a6c96cf5df6ced0f621d41680c235dfa37fd9",
+  "macos-x86_64" => "7d3b20d96a8739b36c1ca42cf8d45b105dc66ad17efa38feb6bceabdf559a0c9",
+  "linux-arm64" => "ac6f1dc3faacfa79483e56fc5aae0f27127e260fb11fe2fe91772faee0a3353f",
+  "linux-x86_64" => "7f76c066a643a132ff356202e25cfc60f75359519cd7760107f5dd55c28663b1",
+}.freeze
+TLA2TOOLS_VERSION = "1.7.4"
+TLA2TOOLS_SHA256 = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
+
+Check = Struct.new(:kind, :model, :world, :promise, :mutant, :result, :detail, keyword_init: true) do
+  def name
+    "#{model}/#{world}#{" +#{mutant}" if mutant}: #{promise}"
+  end
+end
+
+# --- the tools ------------------------------------------------------------------
+
+def download(url, path, checksum)
+  FileUtils.mkdir_p(File.dirname(path))
+  puts "Downloading #{url}"
+  system("curl", "--fail", "--silent", "--show-error", "--location", "--output", path, url) || abort("Could not download #{url}")
+  actual = Digest::SHA256.file(path).hexdigest
+  return if actual == checksum
+
+  File.delete(path)
+  abort "#{url} has the checksum #{actual}, and #{checksum} was expected. Nothing was installed."
+end
+
+def manyan
+  return ENV["TLC_BIN"] if ENV["TLC_BIN"]
+
+  os = RbConfig::CONFIG["host_os"].include?('darwin') ? "macos" : "linux"
+  cpu = RbConfig::CONFIG["host_cpu"].match?(/arm64|aarch64/) ? "arm64" : "x86_64"
+  platform = "#{os}-#{cpu}"
+  name = "manyan-#{MANYAN_VERSION}-#{platform}"
+  binary = File.join(TOOLS, name, "manyan")
+  unless File.executable?(binary)
+    checksum = MANYAN_SHA256.fetch(platform) { abort "Manyan has no build for #{platform}. Set TLC_BIN, or use --tlc." }
+    archive = File.join(TOOLS, "#{name}.tar.gz")
+    download("https://github.com/soasme/manyan/releases/download/v#{MANYAN_VERSION}/#{name}.tar.gz", archive, checksum)
+    system("tar", "-xzf", archive, "-C", TOOLS) || abort("Could not unpack #{archive}")
+    File.delete(archive)
+  end
+  binary
+end
+
+def tla2tools
+  return ENV["TLA2TOOLS_JAR"] if ENV["TLA2TOOLS_JAR"]
+
+  system("java", "-version", out: File::NULL, err: File::NULL) || abort("This needs Java, for TLC's PlusCal translator.")
+  jar = File.join(TOOLS, "tla2tools-#{TLA2TOOLS_VERSION}.jar")
+  download("https://github.com/tlaplus/tlaplus/releases/download/v#{TLA2TOOLS_VERSION}/tla2tools.jar", jar, TLA2TOOLS_SHA256) unless File.exist?(jar)
+  jar
+end
+
+def pluscal_files
+  Dir[File.join(ROOT, "*", "*.tla")].select { |path| File.read(path).include?("--algorithm") }.sort
+end
+
+# bin/formal translate
+def translate
+  jar = tla2tools
+  pluscal_files.each do |path|
+    output, status = Open3.capture2e("java", "-cp", jar, "pcal.trans", "-nocfg", File.basename(path), chdir: File.dirname(path))
+    FileUtils.rm_f(path.sub(/\.tla\z/, ".old"))
+    abort "#{path}\n#{output}" unless status.success? && output.include?("Translation completed")
+    puts "translated  #{path.delete_prefix("#{REPO}/")}"
+  end
+end
+
+# bin/formal translations. TLC's parser compares each file with the checksums
+# that the translator wrote into it.
+def translations_current?
+  jar = tla2tools
+  stale = pluscal_files.select do |path|
+    abort "#{path} has no checksums. Run bin/formal translate." unless File.read(path).include?("BEGIN TRANSLATION (chksum")
+    output, = Open3.capture2e("java", "-cp", jar, "tla2sany.SANY", File.basename(path), chdir: File.dirname(path))
+    output.match?(/has changed since its last translation|\*\*\* Errors|Fatal errors/)
+  end
+  stale.each { |path| puts "FAIL    #{path.delete_prefix("#{REPO}/")}: it was edited and not translated. Run bin/formal translate." }
+  puts "#{pluscal_files.size} PlusCal algorithms are translated and current." if stale.empty?
+  stale.empty?
+end
+
+command = %w[check translations translate replay].include?(ARGV.first) ? ARGV.shift : "all"
+case command
+when "translate"
+  translate
+  exit
+when "translations"
+  exit(translations_current? ? 0 : 1)
+when "replay"
+  exec("bundle", "exec", "rspec", "formal", *ARGV, chdir: REPO)
+when "all"
+  translations_current? || exit(1)
+end
+
+# --- bin/formal check -------------------------------------------------------------
+
+MODELS = YAML.load_file(File.join(ROOT, "models.yml"))
+GAPS = YAML.load_file(File.join(ROOT, "gaps.yml"))
+verbose = ARGV.delete("--verbose")
+USE_TLC = !ARGV.delete("--tlc").nil?
+only = ARGV.first
+# TLC uses every core by itself, and two of them in one directory can get in each other's way.
+JOBS = Integer(ENV.fetch("CHECK_JOBS", USE_TLC ? "1" : "2"))
+CHECKER = USE_TLC ? ["java", "-Xmx8g", "-XX:+UseParallelGC", "-cp", tla2tools, "tlc2.TLC"] : [manyan]
+# Newer TLC writes a trace specification beside the model for each violation, unless it is told not to.
+# The release that this script downloads does not, and does not know the option.
+CHECKER_OPTIONS = USE_TLC && !ENV["TLA2TOOLS_JAR"] ? [] : ["-noGenerateSpecTE"]
+
+def checker_command(args)
+  [*CHECKER, *args]
+end
+
+# The names in a module that are temporal formulas. The checker is told about
+# those as PROPERTIES, and about the rest as INVARIANTS.
+def temporal_names(dir, modules)
+  modules.flat_map do |mod|
+    text = File.read(File.join(dir, "#{mod}.tla"))
+    text.scan(/^(\w+)\s*==(.*?)(?=^\w[\w(), ]*==|^\\\*|^=+$|\z)/m)
+        .select { |_, body| body.match?(/\[\]\[|<>|~>/) }
+        .map(&:first)
+  end
+end
+
+def worlds(model)
+  Dir[File.join(ROOT, model, "*.cfg")].map { |path| File.basename(path, ".cfg") }.sort
+end
+
+def candidate?(world)
+  world.start_with?("candidate")
+end
+
+# Runs the checker once. Returns :holds, :violated or :error, and the output.
+def run_check(check, temporal)
+  dir = File.join(ROOT, check.model)
+  mod = MODELS.fetch(check.model).fetch("module")
+  Dir.mktmpdir do |tmp|
+    spec = check.promise.start_with?("Eventually") ? "FairSpec" : "Spec"
+    constants = File.read(File.join(dir, "#{check.world}.cfg"))
+    constants = constants.sub('Mutant = "none"', %(Mutant = "#{check.mutant}")) if check.mutant
+    section = temporal.include?(check.promise) ? "PROPERTIES" : "INVARIANTS"
+    File.write(File.join(tmp, "run.cfg"), "SPECIFICATION #{spec}\n#{constants}#{section} #{check.promise}\n")
+
+    args = ["-workers", "auto", "-deadlock", *CHECKER_OPTIONS, "-metadir", File.join(tmp, "meta"),
+            "-config", File.join(tmp, "run.cfg"), "#{mod}.tla"]
+    output = +""
+    Open3.popen2e(*checker_command(args), chdir: dir, pgroup: true) do |stdin, out, thread|
+      stdin.close
+      reader = Thread.new { output << out.read }
+      # A model with an unbounded state space would take all the memory there is.
+      unless thread.join(TIMEOUT)
+        Process.kill("KILL", -thread.pid)
+        reader.join(5)
+        return [:error, "killed after #{TIMEOUT} seconds\n#{output[-2000..]}"]
+      end
+      reader.join
+    end
+
+    if output.match?(/is violated|was violated|were violated/)
+      [:violated, output]
+    elsif output.include?("No error has been found")
+      [:holds, output]
+    else
+      [:error, output]
+    end
+  end
+end
+
+# --- what gaps.yml declares ---------------------------------------------------
+
+CAUSES = %w[code model undecided accepted].freeze
+declared = Hash.new { |hash, key| hash[key] = [] } # [model, world, promise] => [gap ids]
+problems = []
+GAPS.each do |gap|
+  id = gap.fetch("id")
+  matched = false
+  gap.fetch("breaks").each do |model, promises|
+    promises.each do |promise, patterns|
+      problems << "gaps.yml: #{id} names #{promise}, which is not a promise of #{model}" unless MODELS.fetch(model).fetch("promises").include?(promise)
+      worlds(model).reject { |world| candidate?(world) }.each do |world|
+        next unless Array(patterns).any? { |pattern| File.fnmatch(pattern, world) }
+
+        declared[[model, world, promise]] << id
+        matched = true
+      end
+    end
+  end
+  problems << "gaps.yml: #{id} does not match any world" unless matched
+  problems << "gaps.yml: #{id} needs a cause of code, model, undecided or accepted" unless CAUSES.include?(gap["cause"])
+
+  Array(gap["replays"]).each do |replay|
+    file, example = replay.first
+    path = File.join(REPO, file)
+    problems << "gaps.yml: #{id} names a replay that does not exist: #{file}: #{example}" unless File.exist?(path) && File.read(path).include?(%(it "#{example}"))
+  end
+end
+
+replayed = GAPS.flat_map { |gap| Array(gap["replays"]).map { |replay| replay.first.last } }
+replayed += MODELS.values.flat_map { |config| Array(config["reach"]).filter_map { |reach| reach["replay"] } }
+Dir[File.join(ROOT, "*", "*_spec.rb")].each do |path|
+  File.read(path).scan(/^\s*it "(.*?)" do/).flatten.each do |example|
+    problems << "#{File.basename(path)}: no gap in gaps.yml names the example #{example.inspect}" unless replayed.include?(example)
+  end
+end
+
+# --- the checks -----------------------------------------------------------------
+
+checks = []
+MODELS.each do |model, config|
+  worlds(model).each do |world|
+    promises = config.fetch("promises")
+    promises += Array(config["candidate_also"]) if candidate?(world)
+    kind = candidate?(world) ? :candidate : :ratchet
+    promises.each { |promise| checks << Check.new(kind: kind, model: model, world: world, promise: promise) }
+  end
+  Array(config["mutants"]).each do |mutant|
+    checks << Check.new(kind: :mutant, model: model, world: mutant.fetch("world"), promise: mutant.fetch("breaks"), mutant: mutant.fetch("mutant"))
+  end
+  Array(config["reach"]).each do |reach|
+    checks << Check.new(kind: :reach, model: model, world: reach.fetch("world"), promise: reach.fetch("denial"))
+  end
+end
+checks.select! { |check| "#{check.kind} #{check.name}".include?(only) } if only
+
+temporal = MODELS.to_h { |model, config| [model, temporal_names(File.join(ROOT, model), [config.fetch("module"), config.fetch("ideal")])] }
+
+queue = Queue.new
+checks.each { |check| queue << check }
+Array.new(JOBS) do
+  Thread.new do
+    while (check = begin
+      queue.pop(true)
+    rescue ThreadError
+      nil
+    end)
+      check.result, check.detail = run_check(check, temporal.fetch(check.model))
+    end
+  end
+end.each(&:join)
+
+# --- the verdicts -----------------------------------------------------------------
+
+LABELS = { candidate: "holds", mutant: "mutant", reach: "reach" }.freeze
+failures = []
+known = []
+checks.each do |check|
+  ids = declared[[check.model, check.world, check.promise]]
+  verdict =
+    case [check.kind, check.result]
+    in [_, :error] then "the checker failed"
+    in [:candidate, :violated] then "the candidate design breaks this promise"
+    in [:mutant, :holds] then "this mutant should break the promise, and it does not"
+    in [:reach, :holds] then "the model cannot reach this state"
+    in [:ratchet, :violated] if ids.empty? then "a new gap: this promise is broken, and gaps.yml does not declare it"
+    in [:ratchet, :holds] if ids.any? then "this promise holds now: remove it from #{ids.join(', ')} in gaps.yml"
+    else nil
+    end
+
+  known << check if check.kind == :ratchet && check.result == :violated && ids.any?
+  if verdict
+    failures << check
+    puts "FAIL    #{check.name}\n        #{verdict}"
+    puts check.detail.lines.last(25).join.gsub(/^/, "        ") if check.result == :error
+  elsif verbose
+    label = LABELS.fetch(check.kind) { check.result == :violated ? "gap" : "holds" }
+    puts "#{label.ljust(7)} #{check.name}"
+  end
+end
+
+problems.each { |problem| puts "FAIL    #{problem}" } unless only
+
+puts
+puts "#{checks.size} checks: #{checks.count { |check| check.result == :holds && check.kind != :mutant && check.kind != :reach }} promises hold, " \
+     "#{known.size} are known gaps, #{checks.count { |check| check.kind == :mutant }} mutants, #{checks.count { |check| check.kind == :reach }} reachable states."
+unless only
+  puts "#{GAPS.size} gaps are declared in gaps.yml:"
+  GAPS.each do |gap|
+    broken = known.count { |check| declared[[check.model, check.world, check.promise]].include?(gap.fetch("id")) }
+    puts "  #{gap.fetch('id').ljust(42)} #{gap.fetch('cause').ljust(10)} #{broken} broken promises"
+  end
+end
+
+exit(failures.empty? && (only || problems.empty?) ? 0 : 1)

@@ -238,9 +238,9 @@ Trouble:
 end process;
 
 end algorithm; *)
-\* BEGIN TRANSLATION
-VARIABLES pc, job, late, enqueuedAt, discardedAt, jobsFinishedAt, finishedAt, 
-          exists, opens, reopening, cb, enq, due, missing, kills
+\* BEGIN TRANSLATION (chksum(pcal) = "ae5812c8" /\ chksum(tla) = "a8b05e69")
+VARIABLES job, late, enqueuedAt, discardedAt, jobsFinishedAt, finishedAt, 
+          exists, opens, reopening, cb, enq, due, missing, kills, pc
 
 (* define statement *)
 Counted == IF Design = "candidate" /\ Mutant # "count_late_jobs" THEN AllJobs \ late ELSE AllJobs
@@ -292,8 +292,8 @@ Finishes(jobsDone, callbacks, new) ==
   /\ Design = "pr1937" => new = {}
 
 
-vars == << pc, job, late, enqueuedAt, discardedAt, jobsFinishedAt, finishedAt, 
-           exists, opens, reopening, cb, enq, due, missing, kills >>
+vars == << job, late, enqueuedAt, discardedAt, jobsFinishedAt, finishedAt, 
+           exists, opens, reopening, cb, enq, due, missing, kills, pc >>
 
 ProcSet == (AllJobs) \cup (Events) \cup {"enqueuer"} \cup {Sweeper} \cup {"cleanup"} \cup {"trouble"}
 
@@ -500,7 +500,7 @@ Spec == /\ Init /\ [][Next]_vars
         /\ WF_vars(enqueuer)
         /\ WF_vars(sweeper)
 
-\* END TRANSLATION
+\* END TRANSLATION 
 
 FairSpec == Spec
 

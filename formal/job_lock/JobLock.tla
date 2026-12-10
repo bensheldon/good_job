@@ -244,10 +244,10 @@ Trouble:
 end process;
 
 end algorithm; *)
-\* BEGIN TRANSLATION
-VARIABLES pc, finished, performedAt, lockedBy, advJob, alive, rec, session, 
-          fresh, flt, halted, runNo, cur, recRunning, recInterrupted, 
-          recCompleted, done, crashes, faults, retries
+\* BEGIN TRANSLATION (chksum(pcal) = "c2073438" /\ chksum(tla) = "5a1dae7")
+VARIABLES finished, performedAt, lockedBy, advJob, alive, rec, session, fresh, 
+          flt, halted, runNo, cur, recRunning, recInterrupted, recCompleted, 
+          done, crashes, faults, retries, pc
 
 (* define statement *)
 Inactive(p)   == \/ rec[p] = "advisory" /\ ~session[p]
@@ -262,9 +262,9 @@ WritesExecution(r, wroteJob) ==
      /\ r \in recInterrupted
 
 
-vars == << pc, finished, performedAt, lockedBy, advJob, alive, rec, session, 
+vars == << finished, performedAt, lockedBy, advJob, alive, rec, session, 
            fresh, flt, halted, runNo, cur, recRunning, recInterrupted, 
-           recCompleted, done, crashes, faults, retries >>
+           recCompleted, done, crashes, faults, retries, pc >>
 
 ProcSet == (Procs) \cup ({<<"heartbeat", p>> : p \in Procs}) \cup ({<<"cleanup", q>> : q \in Procs}) \cup ({<<"expiry", p>> : p \in Procs}) \cup {<<"trouble">>}
 
@@ -531,7 +531,7 @@ Spec == /\ Init /\ [][Next]_vars
         /\ \A self \in {<<"cleanup", q>> : q \in Procs} : WF_vars(cleanup(self))
         /\ \A self \in {<<"expiry", p>> : p \in Procs} : WF_vars(expiry(self))
 
-\* END TRANSLATION
+\* END TRANSLATION 
 
 FairSpec == Spec
 

@@ -107,9 +107,9 @@ Unpause:
 end process;
 
 end algorithm; *)
-\* BEGIN TRANSLATION
-VARIABLES pc, now, priority, created, schedule, queue, paused, pauses, owner, 
-          finished, retries
+\* BEGIN TRANSLATION (chksum(pcal) = "2e6d2d22" /\ chksum(tla) = "26016328")
+VARIABLES now, priority, created, schedule, queue, paused, pauses, owner, 
+          finished, retries, pc
 
 (* define statement *)
 Candidate(w, j) ==
@@ -129,8 +129,8 @@ Ahead(j, k) ==
 
 VARIABLE mine
 
-vars == << pc, now, priority, created, schedule, queue, paused, pauses, owner, 
-           finished, retries, mine >>
+vars == << now, priority, created, schedule, queue, paused, pauses, owner, 
+           finished, retries, pc, mine >>
 
 ProcSet == (Workers) \cup {"clock"} \cup {"pauser"} \cup {"unpauser"}
 
@@ -215,7 +215,7 @@ Spec == /\ Init /\ [][Next]_vars
         /\ WF_vars(clock)
         /\ WF_vars(unpauser)
 
-\* END TRANSLATION
+\* END TRANSLATION 
 
 FairSpec == Spec
 

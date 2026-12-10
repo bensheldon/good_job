@@ -135,8 +135,8 @@ Toggle:
 end process;
 
 end algorithm; *)
-\* BEGIN TRANSLATION
-VARIABLES pc, now, row, enq, tried, next, catchup, enabled, toggles, restarts
+\* BEGIN TRANSLATION (chksum(pcal) = "1a72b72c" /\ chksum(tla) = "8f74a929")
+VARIABLES now, row, enq, tried, next, catchup, enabled, toggles, restarts, pc
 
 (* define statement *)
 LastSeen ==
@@ -148,8 +148,8 @@ TooLate(t, allowed) ==
   Design = "candidate" /\ Mutant # "fire_however_late" /\ now - t > allowed
 
 
-vars == << pc, now, row, enq, tried, next, catchup, enabled, toggles, 
-           restarts >>
+vars == << now, row, enq, tried, next, catchup, enabled, toggles, restarts, 
+           pc >>
 
 ProcSet == (Procs) \cup {"clock"} \cup {"worker"} \cup {"cleanup"} \cup {"dashboard"}
 
@@ -257,7 +257,7 @@ Next == clock \/ worker \/ cleanup \/ dashboard
 
 Spec == Init /\ [][Next]_vars
 
-\* END TRANSLATION
+\* END TRANSLATION 
 
 Ideal == INSTANCE CronIdeal WITH
   enqueued <- enq,

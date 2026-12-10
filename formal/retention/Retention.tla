@@ -132,9 +132,9 @@ DeleteBatch:
 end process;
 
 end algorithm; *)
-\* BEGIN TRANSLATION
-VARIABLES pc, exists, finished, old, execs, bExists, bFinished, bOld, picked, 
-          retries
+\* BEGIN TRANSLATION (chksum(pcal) = "e87000f1" /\ chksum(tla) = "c43a081e")
+VARIABLES exists, finished, old, execs, bExists, bFinished, bOld, picked, 
+          retries, pc
 
 (* define statement *)
 Deletable(j) ==
@@ -153,8 +153,8 @@ BatchDeletable ==
         /\ Design = "candidate" /\ Mutant # "batch_first" => \A j \in Jobs : ~exists[j]
 
 
-vars == << pc, exists, finished, old, execs, bExists, bFinished, bOld, picked, 
-           retries >>
+vars == << exists, finished, old, execs, bExists, bFinished, bOld, picked, 
+           retries, pc >>
 
 ProcSet == (Jobs) \cup {"batch"} \cup {"time"} \cup {"dashboard"} \cup {"cleanup"}
 
@@ -258,7 +258,7 @@ Next == batch \/ time \/ dashboard \/ cleanup
 
 Spec == Init /\ [][Next]_vars
 
-\* END TRANSLATION
+\* END TRANSLATION 
 
 \* --- the promises, in this design's terms ---
 
