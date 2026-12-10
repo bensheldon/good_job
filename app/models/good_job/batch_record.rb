@@ -119,36 +119,21 @@ module GoodJob
 
     private
 
-    # Callback jobs are inserted inside the batch's transaction, even when the job class
-    # has enqueue_after_transaction_commit. If the insert were deferred until after commit,
-    # the batch could be marked finished before its callback jobs exist.
-    # The job's Active Job enqueue callbacks still run.
+    # Inserts the callback job inside the batch's transaction, ignoring enqueue_after_transaction_commit,
+    # so the batch can't be marked finished before its callback jobs exist. Enqueue callbacks still run.
     def enqueue_callback_job(job_class, event)
       Batch.within_thread(batch_id: nil, batch_callback_id: id) do
-        active_job = job_class.new(to_batch, { event: event })
-        active_job.set(priority: callback_priority, queue: callback_queue_name)
-        enqueue_without_after_commit_deferral(active_job)
+        job = job_class.new(to_batch, { event: event }).set(priority: callback_priority, queue: callback_queue_name)
+        next job.enqueue unless Job.enqueue_after_commit?(job_class)
+
+        # Skip EnqueueAfterTransactionCommit#raw_enqueue, which defers the insert, by calling Active Job's own.
+        raw_enqueue = ActiveJob::Enqueuing.instance_method(:raw_enqueue)
+        if ActiveJob::Enqueuing.private_method_defined?(:_raw_enqueue) # Rails 8.1+: raw_enqueue runs the enqueue callbacks
+          raw_enqueue.bind_call(job)
+        else # Rails 7.2, 8.0: enqueue runs the callbacks around raw_enqueue
+          job.run_callbacks(:enqueue) { raw_enqueue.bind_call(job) }
+        end
       end
-    end
-
-    # Enqueue an Active Job, bypassing Active Job's enqueue_after_transaction_commit.
-    # Rails 7.2 and 8.0 run the enqueue callbacks around +raw_enqueue+;
-    # Rails 8.1+ runs them inside +raw_enqueue+ (around +_raw_enqueue+).
-    # In both, ActiveJob::EnqueueAfterTransactionCommit overrides +raw_enqueue+ to defer it,
-    # so calling ActiveJob::Enqueuing's own +raw_enqueue+ skips the deferral.
-    def enqueue_without_after_commit_deferral(active_job)
-      return active_job.enqueue unless defined?(ActiveJob::EnqueueAfterTransactionCommit) && active_job.class.include?(ActiveJob::EnqueueAfterTransactionCommit)
-
-      active_job.successfully_enqueued = false
-      active_job.enqueue_error = nil if active_job.respond_to?(:enqueue_error=)
-      raw_enqueue = ActiveJob::Enqueuing.instance_method(:raw_enqueue)
-      if ActiveJob::Enqueuing.private_method_defined?(:_raw_enqueue)
-        raw_enqueue.bind_call(active_job)
-      else
-        active_job.run_callbacks(:enqueue) { raw_enqueue.bind_call(active_job) }
-      end
-
-      active_job.successfully_enqueued? ? active_job : false
     end
 
     def advisory_lock_maybe(value, &block)
