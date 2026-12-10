@@ -160,15 +160,36 @@ retention:
     - { model: default, invariant: NeverBatchDeleted }
     - { model: default, invariant: NeverAllDeleted }
 
-scheduler:
-  module: Scheduler
+capsule:
+  module: Capsule
   properties:
     - TypeOK
     - VisibleIsReady
     - NoCrash
+    - ConnectionLimit
+    - CacheBounded
+    - NoTaskAfterShutdown
+    - StoppedIsIdle
+    - StatsAccurate
+    - IdleMeansNoTasks
+    - EventuallyStopped
+    - EventuallyPerformed
   mutants:
     - { model: default, mutant: register_first, violates: VisibleIsReady }
     - { model: default, mutant: register_first, violates: NoCrash }
+    - { model: default, mutant: house_outside, violates: ConnectionLimit }
+    - { model: default, mutant: cache_check_then_add, violates: CacheBounded }
+    - { model: default, mutant: run_queued, violates: NoTaskAfterShutdown }
+    - { model: default, mutant: no_wait, violates: StoppedIsIdle }
+    - { model: default, mutant: count_queued, violates: StatsAccurate }
+    - { model: default, mutant: idle_jobs_only, violates: IdleMeansNoTasks }
+    - { model: default, mutant: keep_queue, violates: EventuallyStopped }
+    - { model: default, mutant: no_poll, violates: EventuallyPerformed }
   reach:
-    - { model: default, invariant: NeverRead }
-    - { model: default, invariant: NeverAllVisible }
+    - { model: default, invariant: NeverPerformed }
+    - { model: default, invariant: NeverQueued }
+    - { model: default, invariant: NeverCached }
+    - { model: default, invariant: NeverFull }
+    - { model: default, invariant: NeverStopped }
+    - { model: default, invariant: NeverReadBusy }
+    - { model: restart, invariant: NeverRestarted }

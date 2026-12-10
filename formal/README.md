@@ -59,7 +59,7 @@ To survive a fault means two things. Every property below still holds. And after
 4. **An RSpec file for each area**, such as `batch/batch_spec.rb`. It says how the real code should behave in the situations that the specification covers.
 5. **[gaps.yml](gaps.yml)** lists the places where the real code does not behave that way yet.
 
-The areas are `job`, `batch`, `concurrency`, `order`, `cron`, `retention` and `scheduler`.
+The areas are `job`, `batch`, `concurrency`, `order`, `cron`, `retention` and `capsule`.
 
 ## Running
 
@@ -440,28 +440,58 @@ The specification expects three things that today's code does not do. Each is a 
 
 The specification does not cover these things: the separate retention period for discarded jobs, concurrency claims, process records, and cron rows, which the `cron` specification covers.
 
-## `scheduler`
+## `capsule`
 
-This specification describes a process that starts schedulers while other threads read every scheduler's stats. It has two schedulers and two reading threads.
+This specification describes one capsule in one live process. The capsule starts its schedulers, runs tasks on their thread pools, reports how much of its capacity is in use, and shuts down or restarts. It has no faults yet.
+
+A **task** is anything that runs on a scheduler's thread pool. A job task looks for a job and performs it if it finds one. A housekeeping task is `warm_cache` or `cleanup`. A thread that runs a task of either kind holds a database connection, so the database connections are what the capacity limits protect.
 
 ### Properties
 
-Stated in `scheduler/Scheduler.tla` as `VisibleIsReady` and `NoCrash`.
-
-- A scheduler that other threads can find is ready to be used.
-- No thread fails because it used a scheduler that was not ready.
+| Property | Name in `capsule/Capsule.tla` |
+|---|---|
+| A scheduler that other threads can find is ready to be used. | `VisibleIsReady` |
+| No thread fails because it used a scheduler that was not ready. | `NoCrash` |
+| The capsule's tasks hold at most one database connection for each thread of its schedulers, that is, the sum of their `max_threads`. Tasks of every kind count, and none runs outside the pools. | `ConnectionLimit` |
+| A scheduler keeps at most `max_cache` future tasks. | `CacheBounded` |
+| Once a scheduler is asked to shut down, none of its threads starts a task. A task that had started may still take a job. | `NoTaskAfterShutdown` |
+| A capsule that has shut down has no task, whether running, waiting or in the future. | `StoppedIsIdle` |
+| A scheduler's stats count every thread that has a task, of any kind, as active, and nothing else. A task that waits in the queue holds no connection, so it is not active. Active and available threads add up to `max_threads`, and neither is negative. | `StatsAccurate` |
+| `idle?` is true only when no thread has a task. | `IdleMeansNoTasks` |
+| A capsule that is asked to shut down finishes shutting down. | `EventuallyStopped` |
+| Every ready job is performed in the end, unless the capsule is shut down. | `EventuallyPerformed` |
 
 ### The specification
 
 | In the specification | Ruby |
 |---|---|
-| **`scheduler`**, one for each scheduler | `Scheduler#initialize`, and `create_executor` in it. `First` makes the thread pool, `@executor`. `Second` adds the scheduler to `Scheduler.instances`. |
-| **`reader`**, one for each reading thread | `Process.process_state`, which a job thread calls when it registers the process. `List` reads `Scheduler.instances`. `Read` calls `Scheduler#stats` on each, which calls a method on the thread pool. |
-| `ready`, `visible` | The scheduler has its `@executor`. The scheduler is in `Scheduler.instances`. |
+| **`lifecycle`** | The code that owns the capsule. `Start`, `Build`, `Build2` and `Run` are `Capsule#start`: each scheduler makes its thread pool (`create_executor`) and adds itself to `Scheduler.instances`, and then `warm_cache` runs a task on each pool. `Stop` and `Drain` are `Scheduler#shutdown` with the default `shutdown_timeout` of -1. `Stopped` may go back to `Start`, which is `Capsule#restart`. |
+| **`thread`**, `Max` for each scheduler | A thread of the scheduler's `ThreadPoolExecutor`. `Work` is `JobPerformer#next` for a job task. `Observe` is `task_observer`, or the observer of `warm_cache` or `cleanup`, which creates the next task. `TakeNext` takes a task from the queue or makes the thread ready. |
+| `Post` | `ThreadPoolExecutor#post`: a ready thread takes the task, or it waits in the queue (`max_queue` is `max_threads`), or it is discarded. |
+| **`caller`** | The `Notifier` on `NOTIFY`, after a job was enqueued: `Scheduler#create_thread`, which creates a task only if a thread is ready. Or `create_thread` for a job scheduled for later, which goes in the `TimerSet` if it has room. |
+| **`timer`** | The `TimerSet`: a future task is due and goes to the pool. |
+| **`poller`** | The `Poller`, which calls `create_thread` every `poll_interval`. |
+| **`reader`** | `Process.process_state`, which reads `Scheduler.instances` and calls `Scheduler#stats` on each, and then `Capsule#idle?`. |
+| `task`, `queue`, `cache` | What each pool thread runs. The pool's queue. The `TimerSet`. |
+| `seen` | The last `active_threads` and `available_threads` that a reader got, with the true number of busy threads at that moment. |
 
-The specification expects one thing that today's code does not do, and it is a gap in `gaps.yml`. A scheduler makes its thread pool before it adds itself to `Scheduler.instances`. Today it does these in the other order, and a thread that reads the stats in between fails with `NoMethodError`. That is a flaky failure of `spec/integration/lock_strategy_spec.rb` on JRuby.
+The two properties about stats are close to their definitions in the specification, so they hold almost by construction. They are there to pin down what the numbers mean. The mutants `count_queued` and `idle_jobs_only` show that a different meaning would violate them.
 
-The specification does not cover these things: a scheduler that restarts or shuts down while its stats are read, and the other classes that keep a list of their instances.
+The specification expects two things that today's code does not do. Each is a gap in `gaps.yml`.
+
+1. A scheduler makes its thread pool before it adds itself to `Scheduler.instances`. Today it does these in the other order, and a thread that reads the stats in between fails with `NoMethodError`. That is a flaky failure of `spec/integration/lock_strategy_spec.rb` on JRuby.
+2. When a scheduler shuts down, the tasks that wait in its queue are dropped. Today `Concurrent::ThreadPoolExecutor` still runs them after `shutdown`, so a capsule that is shutting down can start new job tasks and take new jobs.
+
+The specification does not cover these things:
+
+- faults, such as a process killed while it starts, or a connection lost while it shuts down
+- the `Notifier`, the `CronManager`, the `CapsuleTracker` and the shared executor. They hold database connections of their own, outside the schedulers' pools.
+- a `shutdown_timeout` other than -1, and threads that are killed
+- `create_thread` that is called with a queue name or a count, and `fanout`
+- two threads that call `start`, `shutdown` or `restart` at the same time
+- starting the capsule from `create_thread`
+- `lower_thread_priority`, and a pool's idle threads that exit after `idletime`
+- JRuby's `ready_worker_count`, which comes from Java's `getActiveCount` and is only approximate
 
 ## What could come next
 

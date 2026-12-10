@@ -158,7 +158,8 @@ end
 def temporal_names(path)
   File.read(path)
       .scan(/^(\w+)\s*==(.*?)(?=^\w[\w(), ]*==|^\\\*|^=+$|\z)/m)
-      .select { |_, body| body.match?(/\[\]\[|<>|~>/) }
+      # A tuple such as <<>> is not the operator <>, so remove tuple brackets first.
+      .select { |_, body| body.gsub(/<<|>>/, "").match?(/\[\]\[|<>|~>/) }
       .map(&:first)
 end
 

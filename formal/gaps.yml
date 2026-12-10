@@ -213,3 +213,14 @@
     are not ready, and stats calls a method on the missing pool. The error is
     NoMethodError, undefined method ready_worker_count for nil. It shows up in
     a process that starts a second scheduler while a job thread is registering.
+
+- id: queued-task-runs-after-shutdown
+  title: A scheduler that is shutting down still starts the tasks that wait in its queue.
+  cause: code
+  properties: [NoTaskAfterShutdown]
+  issue: "#1941"
+  notes: >-
+    Needs no fault. A task waits in the pool queue when every thread is busy.
+    Concurrent::ThreadPoolExecutor#shutdown stops new posts but still runs the
+    queued tasks, so a JobPerformer#next can take a new job while the capsule
+    shuts down. The specification drops them, like the TimerSet.
