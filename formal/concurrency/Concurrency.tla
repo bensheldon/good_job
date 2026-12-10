@@ -1,9 +1,9 @@
--------------------------- MODULE ConcurrencyDesign --------------------------
+----------------------------- MODULE Concurrency -----------------------------
 (* A design: jobs that share one concurrency label are enqueued against
    total_limit and performed against perform_limit, with the
    good_job_concurrency_claims table and the backoff behind it. Written in
-   PlusCal. README.md maps each step to its Ruby method. The promises are in
-   ConcurrencyPromises.tla. *)
+   PlusCal. README.md maps each step to its Ruby method. The promises are at the top of the
+   algorithm, in its define block. *)
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS
@@ -11,7 +11,7 @@ CONSTANTS
   MaxKills,   \* how many times a process may be killed between two of its steps
   Mutant
 
-(* --algorithm ConcurrencyDesign
+(* --algorithm Concurrency
 
 variables
   \* Where each job is:
@@ -34,6 +34,35 @@ variables
   kills = 0;
 
 define
+  \* ==========================================================================
+  \* THE PROMISES. IDEAL.md, "Concurrency controls".
+  \* These must hold in every order of the steps below, in every world.
+  \* ==========================================================================
+
+  \* No more than total_limit unfinished jobs carry the label.
+  TotalLimitKept == Cardinality({j \in Jobs : st[j] \in {"queued", "checking", "performing", "rejected", "interrupted"}}) <= TotalLimit
+
+  \* No more than perform_limit jobs with the label are performed at once.
+  PerformLimitKept == Cardinality({j \in Jobs : st[j] = "performing"}) <= PerformLimit
+
+  \* A job that was turned away is not lost: every job is finished in the end,
+  \* or was refused when it was enqueued.
+  EventuallyAllSettled == <>(\A j \in Jobs : st[j] \in {"finished", "refused"})
+
+  \* Every variable holds the kind of value that it should. This is not from
+  \* IDEAL.md. It is the customary first check of a TLA+ model, and it catches
+  \* mistakes in the model itself.
+  TypeOK ==
+    /\ st \in [Jobs -> {"new", "refused", "queued", "checking", "performing", "rejected", "interrupted", "finished"}]
+    /\ sched \in [Jobs -> {"now", "later"}]
+    /\ claim \in [Jobs -> {"none", "waiting", "granted", "pending", "promoted"}]
+    /\ hook \in [Jobs -> {"none", "release", "promotion"}]
+    /\ kills \in 0..MaxKills
+
+  \* ==========================================================================
+  \* Helpers for the steps below.
+  \* ==========================================================================
+
   Unfinished(j) == st[j] \in {"queued", "checking", "performing", "rejected", "interrupted"}
   \* The scope Job.running: performed_at set and not finished.
   Running(j) == st[j] \in {"checking", "performing", "rejected", "interrupted"}
@@ -170,10 +199,33 @@ Clean:
 end process;
 
 end algorithm; *)
-\* BEGIN TRANSLATION (chksum(pcal) = "55cb07e0" /\ chksum(tla) = "ae20e41b")
+\* BEGIN TRANSLATION (chksum(pcal) = "a7e63c72" /\ chksum(tla) = "d1676f84")
 VARIABLES st, sched, claim, hook, kills
 
 (* define statement *)
+TotalLimitKept == Cardinality({j \in Jobs : st[j] \in {"queued", "checking", "performing", "rejected", "interrupted"}}) <= TotalLimit
+
+
+PerformLimitKept == Cardinality({j \in Jobs : st[j] = "performing"}) <= PerformLimit
+
+
+
+EventuallyAllSettled == <>(\A j \in Jobs : st[j] \in {"finished", "refused"})
+
+
+
+
+TypeOK ==
+  /\ st \in [Jobs -> {"new", "refused", "queued", "checking", "performing", "rejected", "interrupted", "finished"}]
+  /\ sched \in [Jobs -> {"now", "later"}]
+  /\ claim \in [Jobs -> {"none", "waiting", "granted", "pending", "promoted"}]
+  /\ hook \in [Jobs -> {"none", "release", "promotion"}]
+  /\ kills \in 0..MaxKills
+
+
+
+
+
 Unfinished(j) == st[j] \in {"queued", "checking", "performing", "rejected", "interrupted"}
 
 Running(j) == st[j] \in {"checking", "performing", "rejected", "interrupted"}
@@ -284,15 +336,6 @@ Spec == /\ Init /\ [][Next]_vars
 \* END TRANSLATION 
 
 FairSpec == Spec
-
-Promises == INSTANCE ConcurrencyPromises WITH
-  unfinished <- {j \in Jobs : Unfinished(j)},
-  performing <- {j \in Jobs : st[j] = "performing"},
-  settled    <- {j \in Jobs : st[j] \in {"finished", "refused"}}
-
-TotalLimitKept       == Promises!TotalLimitKept
-PerformLimitKept     == Promises!PerformLimitKept
-EventuallyAllSettled == Promises!EventuallyAllSettled
 
 \* --- states that must be reachable, each stated as its denial ---
 

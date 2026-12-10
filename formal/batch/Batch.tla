@@ -1,10 +1,10 @@
------------------------------ MODULE BatchDesign -----------------------------
+-------------------------------- MODULE Batch --------------------------------
 (* A design: one batch whose jobs finish or are discarded in several
    threads. Each thread then makes its pass over the batch
    (BatchRecord#_continue_discard_or_finish), the callback jobs are enqueued
    and performed, and cleanup deletes a finished batch. Written in PlusCal.
-   README.md maps each step to its Ruby method. The promises are in
-   BatchPromises.tla. *)
+   README.md maps each step to its Ruby method. The promises are at the top of the
+   algorithm, in its define block. *)
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS
@@ -22,7 +22,7 @@ AllJobs == Jobs \cup LateJobs
 Tasks   == AllJobs \cup Events  \* each job, and each callback job, owes the batch one pass
 Sweeper == "sweeper"
 
-(* --algorithm BatchDesign
+(* --algorithm Batch
 
 variables
   \* each job: "absent" (not added yet), "queued", "succeeded" or "discarded"
@@ -42,6 +42,78 @@ variables
   kills = 0;
 
 define
+  \* ==========================================================================
+  \* THE PROMISES. IDEAL.md, "One batch".
+  \* These must hold in every order of the steps below, in every world.
+  \* ==========================================================================
+
+  \* A job that is added after the batch said its jobs had finished changes
+  \* nothing, so the promises are about the other jobs.
+  Members      == AllJobs \ late
+  JobsDone     == \A j \in Members : job[j] # "queued"
+  AnyDiscarded == \E j \in Members : job[j] = "discarded"
+  \* The callback jobs that are owed or enqueued, and have not completed.
+  Outstanding  == {e \in Events : cb[e] \in {"pending", "queued"}}
+
+  \* Each callback is enqueued at most once for each time the batch is opened.
+  CallbackOnce == \A e \in Events : enq[e] <= 1
+
+  \* A batch that is still being filled runs no callbacks.
+  NoCallbacksWhileFilling == opens = 0 => \A e \in Events : enq[e] = 0
+
+  \* The batch says its jobs have finished only when they all have. on_success
+  \* and on_finish are enqueued only once it says so, and it is finished only after.
+  JobsFinishedRecorded ==
+    /\ jobsFinishedAt => JobsDone
+    /\ enq["success"] > 0 \/ enq["finish"] > 0 => jobsFinishedAt
+    /\ finishedAt => jobsFinishedAt
+
+  \* The batch says its jobs have finished in the end, once they have.
+  EventuallyJobsFinished == <>jobsFinishedAt
+
+  \* on_success and on_finish wait for every job.
+  CallbacksAfterJobs == enq["success"] > 0 \/ enq["finish"] > 0 => JobsDone
+
+  \* on_success means that no job was discarded.
+  SuccessMeansNoneDiscarded == enq["success"] > 0 => ~AnyDiscarded
+
+  \* on_discard means that a job was discarded.
+  DiscardCallbackMeansDiscard == enq["discard"] > 0 => AnyDiscarded
+
+  \* A batch is finished only once its callback jobs have completed.
+  FinishedAfterCallbacks == finishedAt => Outstanding = {}
+
+  \* A callback job finds its batch.
+  CallbackFindsBatch == ~missing
+
+  \* The callbacks that are due are enqueued in the end.
+  EventuallyCallbacks ==
+    <>(/\ JobsDone
+       /\ OnFinish => enq["finish"] >= 1
+       /\ OnDiscard /\ AnyDiscarded => enq["discard"] >= 1
+       /\ OnSuccess /\ ~AnyDiscarded => enq["success"] >= 1)
+
+  \* A batch whose jobs all finish is finished in the end.
+  EventuallyFinished == <>finishedAt
+
+  \* Every variable holds the kind of value that it should. This is not from
+  \* IDEAL.md. It is the customary first check of a TLA+ model, and it catches
+  \* mistakes in the model itself.
+  TypeOK ==
+    /\ job \in [AllJobs -> {"absent", "queued", "succeeded", "discarded"}]
+    /\ late \subseteq LateJobs
+    /\ enqueuedAt \in BOOLEAN /\ discardedAt \in BOOLEAN
+    /\ jobsFinishedAt \in BOOLEAN /\ finishedAt \in BOOLEAN /\ exists \in BOOLEAN
+    /\ opens \in 0..MaxOpens /\ reopening \in BOOLEAN
+    /\ cb \in [Events -> {"none", "pending", "queued", "done"}]
+    /\ enq \in [Events -> Nat]
+    /\ due \in [Tasks -> BOOLEAN]
+    /\ missing \in BOOLEAN /\ kills \in 0..MaxKills
+
+  \* ==========================================================================
+  \* Helpers for the steps below.
+  \* ==========================================================================
+
   \* What one pass decides, given the columns as it finds them. A pass is one
   \* transaction under the batch's advisory lock.
 
@@ -227,11 +299,80 @@ Trouble:
 end process;
 
 end algorithm; *)
-\* BEGIN TRANSLATION (chksum(pcal) = "cf465d6" /\ chksum(tla) = "238312eb")
+\* BEGIN TRANSLATION (chksum(pcal) = "b97cd1c1" /\ chksum(tla) = "6a470501")
 VARIABLES job, late, enqueuedAt, discardedAt, jobsFinishedAt, finishedAt, 
           exists, opens, reopening, cb, enq, due, missing, kills, pc
 
 (* define statement *)
+Members      == AllJobs \ late
+JobsDone     == \A j \in Members : job[j] # "queued"
+AnyDiscarded == \E j \in Members : job[j] = "discarded"
+
+Outstanding  == {e \in Events : cb[e] \in {"pending", "queued"}}
+
+
+CallbackOnce == \A e \in Events : enq[e] <= 1
+
+
+NoCallbacksWhileFilling == opens = 0 => \A e \in Events : enq[e] = 0
+
+
+
+JobsFinishedRecorded ==
+  /\ jobsFinishedAt => JobsDone
+  /\ enq["success"] > 0 \/ enq["finish"] > 0 => jobsFinishedAt
+  /\ finishedAt => jobsFinishedAt
+
+
+EventuallyJobsFinished == <>jobsFinishedAt
+
+
+CallbacksAfterJobs == enq["success"] > 0 \/ enq["finish"] > 0 => JobsDone
+
+
+SuccessMeansNoneDiscarded == enq["success"] > 0 => ~AnyDiscarded
+
+
+DiscardCallbackMeansDiscard == enq["discard"] > 0 => AnyDiscarded
+
+
+FinishedAfterCallbacks == finishedAt => Outstanding = {}
+
+
+CallbackFindsBatch == ~missing
+
+
+EventuallyCallbacks ==
+  <>(/\ JobsDone
+     /\ OnFinish => enq["finish"] >= 1
+     /\ OnDiscard /\ AnyDiscarded => enq["discard"] >= 1
+     /\ OnSuccess /\ ~AnyDiscarded => enq["success"] >= 1)
+
+
+EventuallyFinished == <>finishedAt
+
+
+
+
+TypeOK ==
+  /\ job \in [AllJobs -> {"absent", "queued", "succeeded", "discarded"}]
+  /\ late \subseteq LateJobs
+  /\ enqueuedAt \in BOOLEAN /\ discardedAt \in BOOLEAN
+  /\ jobsFinishedAt \in BOOLEAN /\ finishedAt \in BOOLEAN /\ exists \in BOOLEAN
+  /\ opens \in 0..MaxOpens /\ reopening \in BOOLEAN
+  /\ cb \in [Events -> {"none", "pending", "queued", "done"}]
+  /\ enq \in [Events -> Nat]
+  /\ due \in [Tasks -> BOOLEAN]
+  /\ missing \in BOOLEAN /\ kills \in 0..MaxKills
+
+
+
+
+
+
+
+
+
 Counted == IF Mutant # "count_late_jobs" THEN AllJobs \ late ELSE AllJobs
 
 
@@ -486,28 +627,6 @@ Spec == /\ Init /\ [][Next]_vars
 \* END TRANSLATION 
 
 FairSpec == Spec
-
-\* --- the promises, in this design's terms ---
-
-Promises == INSTANCE BatchPromises WITH
-  outcome     <- job,
-  Jobs        <- AllJobs,
-  enqueued    <- enq,
-  outstanding <- {e \in Events : cb[e] \in {"pending", "queued"}},
-  jobsFinished <- jobsFinishedAt,
-  finished    <- finishedAt
-
-CallbackOnce                == Promises!CallbackOnce
-NoCallbacksWhileFilling     == Promises!NoCallbacksWhileFilling
-JobsFinishedRecorded        == Promises!JobsFinishedRecorded
-EventuallyJobsFinished      == Promises!EventuallyJobsFinished
-CallbacksAfterJobs          == Promises!CallbacksAfterJobs
-SuccessMeansNoneDiscarded   == Promises!SuccessMeansNoneDiscarded
-DiscardCallbackMeansDiscard == Promises!DiscardCallbackMeansDiscard
-FinishedAfterCallbacks      == Promises!FinishedAfterCallbacks
-CallbackFindsBatch          == Promises!CallbackFindsBatch
-EventuallyCallbacks         == Promises!EventuallyCallbacks
-EventuallyFinished          == Promises!EventuallyFinished
 
 \* --- states that must be reachable, each stated as its denial ---
 

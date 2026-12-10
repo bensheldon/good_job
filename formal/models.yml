@@ -1,21 +1,21 @@
 # What bin/formal checks in each model.
 #
-# Each model has two files. The Promises module says what must always be
-# true. The Design module describes how we expect GoodJob to work. The checker
-# tries every order of the design's steps, in every world, and every promise
-# must hold. A world is a .cfg file of constants in the model's directory: which
-# processes exist, and what can go wrong.
+# Each model is one file. The PlusCal algorithm at its top describes how we
+# expect GoodJob to work. The promises at its end say what must always be
+# true. The checker tries every order of the algorithm's steps, in every world,
+# and every promise must hold. A world is a .cfg file of constants in the
+# model's directory: which processes exist, and what can go wrong.
 #
 #   promises  every promise of the model. Each is checked in every world.
-#   also      properties that the design has and that are not promises.
+#   also      properties that are checked like promises and are not in IDEAL.md.
+#             TypeOK says that every variable holds the kind of value it should.
 #   mutants   a design that was broken on purpose must break a promise. This
 #             shows that the promise can fail.
 #   reach     the model must be able to reach a state. Each is written as its
 #             denial, which the checker must refute.
 
 job:
-  design: JobDesign
-  promises_module: JobPromises
+  module: Job
   promises:
     - OnePerformer
     - OwnerNamed
@@ -25,6 +25,7 @@ job:
     - CompletionsRecorded
     - EventuallyFinished
   also:
+    - TypeOK
     # A process that stops releases its job. This is a best effort: see IDEAL.md.
     - StoppedOwnsNothing
   mutants:
@@ -46,8 +47,9 @@ job:
     - { world: skiplocked_stops, denial: NeverStopped }
 
 batch:
-  design: BatchDesign
-  promises_module: BatchPromises
+  module: Batch
+  also:
+    - TypeOK
   promises:
     - CallbackOnce
     - NoCallbacksWhileFilling
@@ -83,8 +85,9 @@ batch:
     - { world: changing, denial: NeverLate }
 
 concurrency:
-  design: ConcurrencyDesign
-  promises_module: ConcurrencyPromises
+  module: Concurrency
+  also:
+    - TypeOK
   promises:
     - TotalLimitKept
     - PerformLimitKept
@@ -100,8 +103,9 @@ concurrency:
     - { world: kills, denial: NeverPending }
 
 order:
-  design: OrderDesign
-  promises_module: OrderPromises
+  module: Order
+  also:
+    - TypeOK
   promises:
     - NotBeforeScheduled
     - RightQueue
@@ -119,8 +123,9 @@ order:
     - { world: default, denial: NeverTwoOwned }
 
 cron:
-  design: CronDesign
-  promises_module: CronPromises
+  module: Cron
+  also:
+    - TypeOK
   promises:
     - OnePerTime
     - DisabledNotEnqueued
@@ -137,8 +142,9 @@ cron:
     - { world: short_retention, denial: NeverCaughtUp }
 
 retention:
-  design: RetentionDesign
-  promises_module: RetentionPromises
+  module: Retention
+  also:
+    - TypeOK
   promises:
     - UnfinishedKept
     - KeptForRetention

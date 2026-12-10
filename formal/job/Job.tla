@@ -1,8 +1,9 @@
------------------------------- MODULE JobDesign ------------------------------
+--------------------------------- MODULE Job ---------------------------------
 (* A design: how GoodJob workers claim, perform and release one job under each
    lock_strategy, written in PlusCal. A worker is a
    sequence of steps. Everything that happens to a worker from outside is a
-   separate process. The promises it is checked against are in JobPromises.tla. *)
+   separate process. The promises are at the top of the
+   algorithm, in its define block. *)
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS
@@ -14,7 +15,7 @@ CONSTANTS
 Procs    == AdvisoryProcs \cup SkipLockedProcs \cup HybridProcs
 RowProcs == SkipLockedProcs \cup HybridProcs
 
-(* --algorithm JobDesign
+(* --algorithm Job
 
 variables
   \* the job's row: good_jobs.finished_at, performed_at, locked_by_id
@@ -34,6 +35,66 @@ variables
   crashes = 0, faults = 0, retries = 0;
 
 define
+  \* ==========================================================================
+  \* THE PROMISES. IDEAL.md, "One job".
+  \* These must hold in every order of the steps below, in every world.
+  \* ==========================================================================
+
+  \* The variables that the promises about steps watch.
+  watched == <<finished, retries, lockedBy, alive, pc>>
+
+  \* The workers that are running the job's code.
+  Performing == {p \in Procs : alive[p] /\ pc[p] = "Perform"}
+  \* Of those, the ones that lost a connection or stalled since they claimed.
+  Faulted == {p \in Procs : flt[p]}
+  \* The runs that have an execution record.
+  Recorded == recRunning \cup recInterrupted \cup recCompleted
+
+  \* Without a fault, a job is performed by one worker at a time.
+  OnePerformer == Cardinality(Performing \ Faulted) <= 1
+
+  \* The database names the worker that is performing the job.
+  OwnerNamed == \A w \in Performing \ Faulted : lockedBy = w
+
+  \* Only the worker that the database names can finish the job or put it back.
+  Fenced == [][finished' # finished \/ retries' # retries
+                 => \E w \in Performing \ Performing' : lockedBy = w]_watched
+
+  \* A finished job stays finished, and nobody starts performing it.
+  FinishedIsFinal == [][finished => finished' /\ Performing' \subseteq Performing]_watched
+
+  \* Every run of the job's code has an execution record, and only runs have one.
+  RunsRecorded == Recorded = 1..runNo
+
+  \* An execution record says that its run completed exactly when it did,
+  \* whoever has the job by then.
+  CompletionsRecorded == recCompleted = done
+
+  \* A job is finished in the end, once faults stop and while a worker survives.
+  EventuallyFinished == <>finished
+
+  \* Not a promise, but something the design does where it can (see IDEAL.md):
+  \* a process that stopped has released its job.
+  StoppedOwnsNothing == \A p \in Procs : halted[p] => lockedBy # p
+
+  \* Every variable holds the kind of value that it should. This is not from
+  \* IDEAL.md. It is the customary first check of a TLA+ model, and it catches
+  \* mistakes in the model itself.
+  TypeOK ==
+    /\ finished \in BOOLEAN /\ performedAt \in BOOLEAN
+    /\ lockedBy \in Procs \cup {None} /\ advJob \in Procs \cup {None}
+    /\ alive \in [Procs -> BOOLEAN] /\ session \in [Procs -> BOOLEAN]
+    /\ fresh \in [Procs -> BOOLEAN] /\ flt \in [Procs -> BOOLEAN] /\ halted \in [Procs -> BOOLEAN]
+    /\ rec \in [Procs -> {"none", "advisory", "heartbeat"}]
+    /\ runNo \in Nat /\ cur \in [Procs -> 0..runNo]
+    /\ recRunning \subseteq 1..runNo /\ recInterrupted \subseteq 1..runNo
+    /\ recCompleted \subseteq 1..runNo /\ done \subseteq 1..runNo
+    /\ crashes \in 0..MaxCrashes /\ faults \in 0..MaxFaults /\ retries \in 0..MaxRetries
+
+  \* ==========================================================================
+  \* Helpers for the steps below.
+  \* ==========================================================================
+
   Inactive(p)   == \/ rec[p] = "advisory" /\ ~session[p]
                    \/ rec[p] = "heartbeat" /\ ~fresh[p]
   Healthy(p)    == rec[p] # "none" /\ ~Inactive(p)
@@ -247,12 +308,66 @@ Trouble:
 end process;
 
 end algorithm; *)
-\* BEGIN TRANSLATION (chksum(pcal) = "3c403eda" /\ chksum(tla) = "7042a303")
+\* BEGIN TRANSLATION (chksum(pcal) = "98f8c9c1" /\ chksum(tla) = "19084c1c")
 VARIABLES finished, performedAt, lockedBy, advJob, alive, rec, session, fresh, 
           flt, halted, runNo, cur, recRunning, recInterrupted, recCompleted, 
           done, crashes, faults, retries, pc
 
 (* define statement *)
+watched == <<finished, retries, lockedBy, alive, pc>>
+
+
+Performing == {p \in Procs : alive[p] /\ pc[p] = "Perform"}
+
+Faulted == {p \in Procs : flt[p]}
+
+Recorded == recRunning \cup recInterrupted \cup recCompleted
+
+
+OnePerformer == Cardinality(Performing \ Faulted) <= 1
+
+
+OwnerNamed == \A w \in Performing \ Faulted : lockedBy = w
+
+
+Fenced == [][finished' # finished \/ retries' # retries
+               => \E w \in Performing \ Performing' : lockedBy = w]_watched
+
+
+FinishedIsFinal == [][finished => finished' /\ Performing' \subseteq Performing]_watched
+
+
+RunsRecorded == Recorded = 1..runNo
+
+
+
+CompletionsRecorded == recCompleted = done
+
+
+EventuallyFinished == <>finished
+
+
+
+StoppedOwnsNothing == \A p \in Procs : halted[p] => lockedBy # p
+
+
+
+
+TypeOK ==
+  /\ finished \in BOOLEAN /\ performedAt \in BOOLEAN
+  /\ lockedBy \in Procs \cup {None} /\ advJob \in Procs \cup {None}
+  /\ alive \in [Procs -> BOOLEAN] /\ session \in [Procs -> BOOLEAN]
+  /\ fresh \in [Procs -> BOOLEAN] /\ flt \in [Procs -> BOOLEAN] /\ halted \in [Procs -> BOOLEAN]
+  /\ rec \in [Procs -> {"none", "advisory", "heartbeat"}]
+  /\ runNo \in Nat /\ cur \in [Procs -> 0..runNo]
+  /\ recRunning \subseteq 1..runNo /\ recInterrupted \subseteq 1..runNo
+  /\ recCompleted \subseteq 1..runNo /\ done \subseteq 1..runNo
+  /\ crashes \in 0..MaxCrashes /\ faults \in 0..MaxFaults /\ retries \in 0..MaxRetries
+
+
+
+
+
 Inactive(p)   == \/ rec[p] = "advisory" /\ ~session[p]
                  \/ rec[p] = "heartbeat" /\ ~fresh[p]
 Healthy(p)    == rec[p] # "none" /\ ~Inactive(p)
@@ -538,29 +653,6 @@ Spec == /\ Init /\ [][Next]_vars
 \* END TRANSLATION 
 
 FairSpec == Spec
-
-\* --- the promises, in this design's terms ---
-
-Promises == INSTANCE JobPromises WITH
-  requeues   <- retries,
-  owner      <- lockedBy,
-  performing <- {p \in Procs : alive[p] /\ pc[p] = "Perform"},
-  faulted    <- {p \in Procs : flt[p]},
-  started    <- 1..runNo,
-  completed  <- done,
-  recorded   <- recRunning \cup recInterrupted \cup recCompleted,
-  recordedCompleted <- recCompleted
-
-OnePerformer        == Promises!OnePerformer
-OwnerNamed          == Promises!OwnerNamed
-Fenced              == Promises!Fenced
-FinishedIsFinal     == Promises!FinishedIsFinal
-RunsRecorded        == Promises!RunsRecorded
-CompletionsRecorded == Promises!CompletionsRecorded
-EventuallyFinished  == Promises!EventuallyFinished
-
-\* Not a promise: a process that stopped has released its job.
-StoppedOwnsNothing == \A p \in Procs : halted[p] => lockedBy # p
 
 \* --- states that must be reachable, each stated as its denial ---
 

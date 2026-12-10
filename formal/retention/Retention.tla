@@ -1,9 +1,9 @@
---------------------------- MODULE RetentionDesign ---------------------------
+------------------------------ MODULE Retention ------------------------------
 (* A design: GoodJob.cleanup_preserved_jobs deleting the jobs of one batch,
    their executions and the batch, while jobs finish, time passes, and
    someone retries a finished job from the dashboard. Written in PlusCal.
-   README.md maps each step to its Ruby method. The promises are in
-   RetentionPromises.tla. *)
+   README.md maps each step to its Ruby method. The promises are at the top of the
+   algorithm, in its define block. *)
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS
@@ -11,7 +11,7 @@ CONSTANTS
   MaxRetries,  \* how many times a finished job may be retried by hand
   Mutant
 
-(* --algorithm RetentionDesign
+(* --algorithm Retention
 
 variables
   \* each job: its row exists, it is finished, its retention period has passed,
@@ -27,6 +27,47 @@ variables
   retries = 0;
 
 define
+  \* ==========================================================================
+  \* THE PROMISES. IDEAL.md, "Retention".
+  \* These must hold in every order of the steps below, in every world.
+  \* ==========================================================================
+
+  \* The variables that the promises about steps watch.
+  watched == <<exists, finished, old, bExists, bFinished>>
+
+  Deleted(j) == exists[j] /\ ~exists'[j]
+
+  \* An unfinished job is never deleted.
+  UnfinishedKept == [][\A j \in Jobs : Deleted(j) => finished[j]]_watched
+
+  \* A finished job is kept for its retention period.
+  KeptForRetention == [][\A j \in Jobs : Deleted(j) => old[j]]_watched
+
+  \* A job of a batch is not deleted while the batch is unfinished.
+  BatchJobsKept == [][\A j \in Jobs : Deleted(j) => bFinished]_watched
+
+  \* A batch is deleted only when it is finished.
+  UnfinishedBatchKept == [][bExists /\ ~bExists' => bFinished]_watched
+
+  \* What depends on a row goes first: a batch outlives its jobs, and a job
+  \* outlives its executions.
+  BatchOutlivesJobs == \A j \in Jobs : exists[j] => bExists
+  JobOutlivesExecutions == \A j \in Jobs : execs[j] => exists[j]
+
+  \* Every variable holds the kind of value that it should. This is not from
+  \* IDEAL.md. It is the customary first check of a TLA+ model, and it catches
+  \* mistakes in the model itself.
+  TypeOK ==
+    /\ exists \in [Jobs -> BOOLEAN] /\ finished \in [Jobs -> BOOLEAN]
+    /\ old \in [Jobs -> BOOLEAN] /\ execs \in [Jobs -> BOOLEAN]
+    /\ bExists \in BOOLEAN /\ bFinished \in BOOLEAN /\ bOld \in BOOLEAN
+    /\ picked \subseteq Jobs
+    /\ retries \in 0..MaxRetries
+
+  \* ==========================================================================
+  \* Helpers for the steps below.
+  \* ==========================================================================
+
   \* May cleanup delete this job? It must be finished and old enough, and its
   \* batch must be finished.
   Deletable(j) ==
@@ -127,11 +168,48 @@ DeleteBatch:
 end process;
 
 end algorithm; *)
-\* BEGIN TRANSLATION (chksum(pcal) = "dc137bdb" /\ chksum(tla) = "267c456f")
+\* BEGIN TRANSLATION (chksum(pcal) = "b48090f9" /\ chksum(tla) = "bd631e8f")
 VARIABLES exists, finished, old, execs, bExists, bFinished, bOld, picked, 
           retries, pc
 
 (* define statement *)
+watched == <<exists, finished, old, bExists, bFinished>>
+
+Deleted(j) == exists[j] /\ ~exists'[j]
+
+
+UnfinishedKept == [][\A j \in Jobs : Deleted(j) => finished[j]]_watched
+
+
+KeptForRetention == [][\A j \in Jobs : Deleted(j) => old[j]]_watched
+
+
+BatchJobsKept == [][\A j \in Jobs : Deleted(j) => bFinished]_watched
+
+
+UnfinishedBatchKept == [][bExists /\ ~bExists' => bFinished]_watched
+
+
+
+BatchOutlivesJobs == \A j \in Jobs : exists[j] => bExists
+JobOutlivesExecutions == \A j \in Jobs : execs[j] => exists[j]
+
+
+
+
+TypeOK ==
+  /\ exists \in [Jobs -> BOOLEAN] /\ finished \in [Jobs -> BOOLEAN]
+  /\ old \in [Jobs -> BOOLEAN] /\ execs \in [Jobs -> BOOLEAN]
+  /\ bExists \in BOOLEAN /\ bFinished \in BOOLEAN /\ bOld \in BOOLEAN
+  /\ picked \subseteq Jobs
+  /\ retries \in 0..MaxRetries
+
+
+
+
+
+
+
 Deletable(j) ==
   /\ exists[j]
   /\ \/ Mutant = "delete_unfinished"
@@ -246,19 +324,6 @@ Next == batch \/ time \/ dashboard \/ cleanup
 Spec == Init /\ [][Next]_vars
 
 \* END TRANSLATION 
-
-\* --- the promises, in this design's terms ---
-
-Promises == INSTANCE RetentionPromises WITH
-  jobExists <- exists, jobFinished <- finished, jobOld <- old, execExists <- execs,
-  batchExists <- bExists, batchFinished <- bFinished
-
-UnfinishedKept        == Promises!UnfinishedKept
-KeptForRetention      == Promises!KeptForRetention
-BatchJobsKept         == Promises!BatchJobsKept
-UnfinishedBatchKept   == Promises!UnfinishedBatchKept
-BatchOutlivesJobs     == Promises!BatchOutlivesJobs
-JobOutlivesExecutions == Promises!JobOutlivesExecutions
 
 \* --- states that must be reachable, each stated as its denial ---
 

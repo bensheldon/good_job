@@ -1,8 +1,9 @@
------------------------------ MODULE CronDesign -----------------------------
+-------------------------------- MODULE Cron --------------------------------
 (* A design: several processes enqueue the jobs of one cron entry, each from
    its own timer. A process can restart and catch up on the times it missed,
    and cleanup deletes finished jobs. Written in PlusCal. README.md maps each
-   step to its Ruby method. The promises are in CronPromises.tla. *)
+   step to its Ruby method. The promises are at the top of the
+   algorithm, in its define block. *)
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS
@@ -17,7 +18,7 @@ CONSTANTS
 
 Times == 1..MaxNow
 
-(* --algorithm CronDesign
+(* --algorithm Cron
 
 variables
   now = 0,
@@ -29,6 +30,39 @@ variables
   enabled = TRUE, toggles = 0, restarts = 0;
 
 define
+  \* ==========================================================================
+  \* THE PROMISES. IDEAL.md, "Cron".
+  \* These must hold in every order of the steps below, in every world.
+  \* ==========================================================================
+
+  \* The variables that the promises about steps watch.
+  watched == <<enq, enabled>>
+
+  \* One job per entry and time, however many processes have cron enabled.
+  OnePerTime == \A t \in Times : enq[t] <= 1
+
+  \* A disabled entry is not enqueued, by any process.
+  DisabledNotEnqueued == [][\A t \in Times : enq'[t] > enq[t] => enabled]_watched
+
+  \* Every time of an enabled entry gets its job, if a cron process tried it.
+  EveryTimeGetsItsJob == \A t \in Times : tried[t] => enq[t] >= 1
+
+  \* Every variable holds the kind of value that it should. This is not from
+  \* IDEAL.md. It is the customary first check of a TLA+ model, and it catches
+  \* mistakes in the model itself.
+  TypeOK ==
+    /\ now \in 0..MaxNow
+    /\ row \in [Times -> {"none", "queued", "finished"}]
+    /\ enq \in [Times -> Nat]
+    /\ tried \in [Times -> BOOLEAN]
+    /\ next \in [Procs -> 1..(MaxNow + 1)]
+    /\ catchup \in [Procs -> SUBSET Times]
+    /\ enabled \in BOOLEAN /\ toggles \in 0..2 /\ restarts \in 0..MaxRestarts
+
+  \* ==========================================================================
+  \* Helpers for the steps below.
+  \* ==========================================================================
+
   \* The newest time that has a job, as a restarting process sees it.
   LastSeen ==
     LET seen == {t \in Times : t <= now /\ row[t] # "none"}
@@ -132,10 +166,38 @@ Toggle:
 end process;
 
 end algorithm; *)
-\* BEGIN TRANSLATION (chksum(pcal) = "481c9891" /\ chksum(tla) = "730b83c3")
+\* BEGIN TRANSLATION (chksum(pcal) = "34f929dd" /\ chksum(tla) = "3fcf12f7")
 VARIABLES now, row, enq, tried, next, catchup, enabled, toggles, restarts, pc
 
 (* define statement *)
+watched == <<enq, enabled>>
+
+
+OnePerTime == \A t \in Times : enq[t] <= 1
+
+
+DisabledNotEnqueued == [][\A t \in Times : enq'[t] > enq[t] => enabled]_watched
+
+
+EveryTimeGetsItsJob == \A t \in Times : tried[t] => enq[t] >= 1
+
+
+
+
+TypeOK ==
+  /\ now \in 0..MaxNow
+  /\ row \in [Times -> {"none", "queued", "finished"}]
+  /\ enq \in [Times -> Nat]
+  /\ tried \in [Times -> BOOLEAN]
+  /\ next \in [Procs -> 1..(MaxNow + 1)]
+  /\ catchup \in [Procs -> SUBSET Times]
+  /\ enabled \in BOOLEAN /\ toggles \in 0..2 /\ restarts \in 0..MaxRestarts
+
+
+
+
+
+
 LastSeen ==
   LET seen == {t \in Times : t <= now /\ row[t] # "none"}
   IN IF seen = {} THEN 0 ELSE CHOOSE t \in seen : \A u \in seen : u <= t
@@ -255,14 +317,6 @@ Next == clock \/ worker \/ cleanup \/ dashboard
 Spec == Init /\ [][Next]_vars
 
 \* END TRANSLATION 
-
-Promises == INSTANCE CronPromises WITH
-  enqueued <- enq,
-  covered  <- tried
-
-OnePerTime          == Promises!OnePerTime
-DisabledNotEnqueued == Promises!DisabledNotEnqueued
-EveryTimeGetsItsJob == Promises!EveryTimeGetsItsJob
 
 \* --- states that must be reachable, each stated as its denial ---
 

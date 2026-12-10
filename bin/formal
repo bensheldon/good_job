@@ -152,15 +152,13 @@ def checker_command(args)
   [*CHECKER, *args]
 end
 
-# The names in a module that are temporal formulas. The checker is told about
+# The names in a model that are temporal formulas. The checker is told about
 # those as PROPERTIES, and about the rest as INVARIANTS.
-def temporal_names(dir, modules)
-  modules.flat_map do |mod|
-    text = File.read(File.join(dir, "#{mod}.tla"))
-    text.scan(/^(\w+)\s*==(.*?)(?=^\w[\w(), ]*==|^\\\*|^=+$|\z)/m)
-        .select { |_, body| body.match?(/\[\]\[|<>|~>/) }
-        .map(&:first)
-  end
+def temporal_names(path)
+  File.read(path)
+      .scan(/^(\w+)\s*==(.*?)(?=^\w[\w(), ]*==|^\\\*|^=+$|\z)/m)
+      .select { |_, body| body.match?(/\[\]\[|<>|~>/) }
+      .map(&:first)
 end
 
 def worlds(model)
@@ -170,7 +168,7 @@ end
 # Runs the checker once. Returns :holds, :violated or :error, and the output.
 def run_check(check, temporal)
   dir = File.join(ROOT, check.model)
-  mod = MODELS.fetch(check.model).fetch("design")
+  mod = MODELS.fetch(check.model).fetch("module")
   Dir.mktmpdir do |tmp|
     spec = check.promise.start_with?("Eventually") ? "FairSpec" : "Spec"
     constants = File.read(File.join(dir, "#{check.world}.cfg"))
@@ -238,7 +236,7 @@ MODELS.each do |model, config|
 end
 checks.select! { |check| "#{check.kind} #{check.name}".include?(only) } if only
 
-temporal = MODELS.to_h { |model, config| [model, temporal_names(File.join(ROOT, model), [config.fetch("design"), config.fetch("promises_module")])] }
+temporal = MODELS.to_h { |model, config| [model, temporal_names(File.join(ROOT, model, "#{config.fetch('module')}.tla"))] }
 
 queue = Queue.new
 checks.each { |check| queue << check }

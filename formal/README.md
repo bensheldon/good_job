@@ -7,10 +7,13 @@ It describes the GoodJob that we want. Where GoodJob does not work that way yet,
 ## What is here
 
 1. **[IDEAL.md](IDEAL.md)** states in sentences what GoodJob promises. It is the reference.
-2. **A `Promises` module for each area**, such as `batch/BatchPromises.tla`. It states the promises of IDEAL.md formally, in [TLA+](https://lamport.azurewebsites.net/tla/tla.html). It contains nothing about how GoodJob is built. It contains only things that an observer can see: which worker is performing a job, which worker the database records as its owner, which execution records exist.
-3. **A `Design` module for each area**, such as `batch/BatchDesign.tla`. It describes the steps that we expect GoodJob to take, in PlusCal, which reads like pseudocode. A model checker tries every order in which those steps can happen, and checks that every promise holds in each one.
-4. **A spec for each area**, such as `batch/batch_spec.rb`. It says how the real code should behave in the situations that the design covers.
-5. **[gaps.yml](gaps.yml)** lists the places where the real code does not behave that way yet.
+2. **A model for each area**, such as `batch/Batch.tla`. It has two parts.
+   - **The promises** come first. They state the promises of IDEAL.md formally, in [TLA+](https://lamport.azurewebsites.net/tla/tla.html).
+   - **The design** follows. It describes the steps that we expect GoodJob to take, in PlusCal, which reads like pseudocode.
+
+   A model checker tries every order in which the steps can happen, and checks that every promise holds in each one.
+3. **A spec for each area**, such as `batch/batch_spec.rb`. It says how the real code should behave in the situations that the model covers.
+4. **[gaps.yml](gaps.yml)** lists the places where the real code does not behave that way yet.
 
 The areas are `job`, `batch`, `concurrency`, `order`, `cron` and `retention`.
 
@@ -37,7 +40,7 @@ bin/formal replay           # run the specs on the real code
 The workflow `.github/workflows/formal.yml` runs on every pull request. It has three steps.
 
 1. **Every PlusCal algorithm is translated.** `bin/formal translations` fails if someone edited an algorithm and did not translate it again.
-2. **Every design keeps every promise.** `bin/formal check` runs each promise in each world. A world is a `.cfg` file of constants. It sets which processes exist and what can go wrong.
+2. **Every model keeps its promises.** `bin/formal check` runs each promise in each world. A world is a `.cfg` file of constants. It sets which processes exist and what can go wrong.
 3. **The real code behaves as the specs say, apart from the known gaps.** `bin/formal replay` runs the specs.
 
 ## The ratchet
@@ -78,9 +81,15 @@ To close a gap:
 
 One limit is worth knowing. The models check the design, and the specs check the code. Nothing proves that the two match, apart from the examples. A change to the Ruby that no example covers can break a promise without CI noticing.
 
-## Reading and editing a design
+## Reading and editing a model
 
-Each design is a PlusCal algorithm in a comment near the top of its file. That is the part to read.
+Each model is a PlusCal algorithm in a comment near the top of its file. That is the part to read. It has three sections, in this order.
+
+1. **`variables`** lists what the model keeps track of, such as the columns of a job's row.
+2. **`define`** starts with the promises, under the heading `THE PROMISES`. Each has a sentence above it that says what it means. A promise should only mention what an observer of GoodJob could see, and never how a step happens to work.
+3. **The processes** are the design.
+
+To read a process:
 
 - **A `process` is something that acts.** Examples are a worker thread, the cleanup, and the clock.
 - **A label, such as `Perform:`, starts one step.** A step is atomic. It stands for one statement or one transaction, and other processes can only act between steps.
@@ -94,7 +103,9 @@ After you change an algorithm, translate it again with `bin/formal translate`. T
 
 ## How to trust the models
 
-A model that passes proves little by itself. [models.yml](models.yml) lists two more kinds of check that give it meaning.
+A model that passes proves little by itself. [models.yml](models.yml) lists three more kinds of check that give it meaning.
+
+- **`TypeOK` shows that the model is well formed.** It says that every variable holds the kind of value that it should, such as true or false, or one of a few named states. It is the customary first check of a TLA+ model, and it catches mistakes in the model itself.
 
 - **Mutants show that each promise can fail.** A mutant is a one-line change that breaks the design on purpose, switched on by the `Mutant` constant. Each one must break its promise. If no mutant can break a promise, then that promise checks nothing.
 - **Reachable states show that the model does something.** They show that jobs finish, retry, are released, and run twice, and that batches finish, are deleted, and run each callback. Each is written as its denial, such as `NeverFinished`, which the checker must refute.

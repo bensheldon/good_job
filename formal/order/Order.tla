@@ -1,8 +1,8 @@
------------------------------ MODULE OrderDesign -----------------------------
+-------------------------------- MODULE Order --------------------------------
 (* A design: workers dequeue jobs in the order of the dequeue query, while
    time passes, jobs retry, and a queue is paused. Written in PlusCal.
-   README.md maps each step to its Ruby method. The promises are in
-   OrderPromises.tla. *)
+   README.md maps each step to its Ruby method. The promises are at the top of the
+   algorithm, in its define block. *)
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS
@@ -15,7 +15,7 @@ Workers == {"w_all", "w_a"}
 Queues  == {"a", "b"}
 Works(w, q) == w = "w_all" \/ q = "a"
 
-(* --algorithm OrderDesign
+(* --algorithm Order
 
 variables
   now = 0,
@@ -28,6 +28,58 @@ variables
   retries = 0;
 
 define
+  \* ==========================================================================
+  \* THE PROMISES. IDEAL.md, "Order".
+  \* These must hold in every order of the steps below, in every world.
+  \* ==========================================================================
+
+  \* The variables that the promises about steps watch.
+  watched == <<now, priority, schedule, queue, paused, owner, finished>>
+
+  \* The jobs that worker w could take right now.
+  Takeable(w, j) ==
+    /\ ~finished[j] /\ owner[j] = None
+    /\ schedule[j] <= now
+    /\ Works(w, queue[j]) /\ queue[j] \notin paused
+
+  GoesBefore(j, k) == \/ priority[j] < priority[k]
+                      \/ priority[j] = priority[k] /\ schedule[j] < schedule[k]
+
+  Takes(w, j) == owner[j] = None /\ owner'[j] = w
+
+  \* A job is not performed before its scheduled_at.
+  NotBeforeScheduled == [][\A j \in Jobs, w \in Workers : Takes(w, j) => schedule[j] <= now]_watched
+
+  \* A worker takes a job only from a queue that it is assigned to, and not from
+  \* a paused queue.
+  RightQueue == [][\A j \in Jobs, w \in Workers :
+                     Takes(w, j) => Works(w, queue[j]) /\ queue[j] \notin paused]_watched
+
+  \* A worker takes the job that goes first among those it could take: the
+  \* smallest priority, and then the earliest scheduled_at.
+  TakesFirst == [][\A j \in Jobs, w \in Workers :
+                     Takes(w, j) => ~\E k \in Jobs : Takeable(w, k) /\ GoesBefore(k, j)]_watched
+
+  \* Every job is finished in the end, as long as time passes and nothing stays paused.
+  EventuallyAllFinished == <>(\A j \in Jobs : finished[j])
+
+  \* Every variable holds the kind of value that it should. This is not from
+  \* IDEAL.md. It is the customary first check of a TLA+ model, and it catches
+  \* mistakes in the model itself.
+  TypeOK ==
+    /\ now \in 0..MaxNow
+    /\ priority \in [Jobs -> 0..1]
+    /\ schedule \in [Jobs -> 0..(MaxNow + 1)]
+    /\ queue \in [Jobs -> Queues]
+    /\ paused \subseteq Queues /\ pauses \in 0..1
+    /\ owner \in [Jobs -> Workers \cup {None}]
+    /\ finished \in [Jobs -> BOOLEAN]
+    /\ retries \in 0..MaxRetries
+
+  \* ==========================================================================
+  \* Helpers for the steps below.
+  \* ==========================================================================
+
   \* The WHERE of the dequeue query: unfinished, not claimed, only_scheduled,
   \* the worker's queues, exclude_paused.
   Candidate(w, j) ==
@@ -104,11 +156,59 @@ Unpause:
 end process;
 
 end algorithm; *)
-\* BEGIN TRANSLATION (chksum(pcal) = "f65731cb" /\ chksum(tla) = "b9a11092")
+\* BEGIN TRANSLATION (chksum(pcal) = "ce7d46cf" /\ chksum(tla) = "7eba81f1")
 VARIABLES now, priority, schedule, queue, paused, pauses, owner, finished, 
           retries, pc
 
 (* define statement *)
+watched == <<now, priority, schedule, queue, paused, owner, finished>>
+
+
+Takeable(w, j) ==
+  /\ ~finished[j] /\ owner[j] = None
+  /\ schedule[j] <= now
+  /\ Works(w, queue[j]) /\ queue[j] \notin paused
+
+GoesBefore(j, k) == \/ priority[j] < priority[k]
+                    \/ priority[j] = priority[k] /\ schedule[j] < schedule[k]
+
+Takes(w, j) == owner[j] = None /\ owner'[j] = w
+
+
+NotBeforeScheduled == [][\A j \in Jobs, w \in Workers : Takes(w, j) => schedule[j] <= now]_watched
+
+
+
+RightQueue == [][\A j \in Jobs, w \in Workers :
+                   Takes(w, j) => Works(w, queue[j]) /\ queue[j] \notin paused]_watched
+
+
+
+TakesFirst == [][\A j \in Jobs, w \in Workers :
+                   Takes(w, j) => ~\E k \in Jobs : Takeable(w, k) /\ GoesBefore(k, j)]_watched
+
+
+EventuallyAllFinished == <>(\A j \in Jobs : finished[j])
+
+
+
+
+TypeOK ==
+  /\ now \in 0..MaxNow
+  /\ priority \in [Jobs -> 0..1]
+  /\ schedule \in [Jobs -> 0..(MaxNow + 1)]
+  /\ queue \in [Jobs -> Queues]
+  /\ paused \subseteq Queues /\ pauses \in 0..1
+  /\ owner \in [Jobs -> Workers \cup {None}]
+  /\ finished \in [Jobs -> BOOLEAN]
+  /\ retries \in 0..MaxRetries
+
+
+
+
+
+
+
 Candidate(w, j) ==
   /\ ~finished[j] /\ owner[j] = None
   /\ schedule[j] <= now \/ Mutant = "ignore_schedule"
@@ -213,13 +313,6 @@ Spec == /\ Init /\ [][Next]_vars
 \* END TRANSLATION 
 
 FairSpec == Spec
-
-Promises == INSTANCE OrderPromises WITH Workers <- Workers, Works <- Works
-
-NotBeforeScheduled    == Promises!NotBeforeScheduled
-RightQueue            == Promises!RightQueue
-TakesFirst            == Promises!TakesFirst
-EventuallyAllFinished == Promises!EventuallyAllFinished
 
 \* --- states that must be reachable, each stated as its denial ---
 

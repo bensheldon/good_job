@@ -2,7 +2,7 @@
 
 This page is the reference for how GoodJob should behave. It does not describe how GoodJob behaves today.
 
-TLA+ modules state the same promises formally. Each is named `*Promises.tla`, and none of them contains anything about how GoodJob is built.
+The models in this directory state the same promises formally. Each model starts with its promises, under the heading `THE PROMISES`.
 
 Sometimes today's code breaks a promise on this page. That is a gap in the code, and [gaps.yml](gaps.yml) lists it. It is not a reason to change this page.
 
@@ -38,7 +38,7 @@ To survive a fault means two things. Every promise below still holds. And after 
 
 ## One job
 
-| Promise | In `JobPromises.tla` |
+| Promise | In `job/Job.tla` |
 |---|---|
 | Without a fault, only one worker performs a job at a time. A killed process does not count as a fault here, because a dead worker performs nothing. | `OnePerformer` |
 | The database records which worker is performing the job. | `OwnerNamed` |
@@ -52,7 +52,7 @@ To survive a fault means two things. Every promise below still holds. And after 
 
 A batch is "opened" each time `enqueue` or `retry` is called on it. The section on batches that change explains this.
 
-| Promise | In `BatchPromises.tla` |
+| Promise | In `batch/Batch.tla` |
 |---|---|
 | GoodJob enqueues each callback at most once for each time the batch is opened. | `CallbackOnce` |
 | A batch that is still being filled runs no callbacks. | `NoCallbacksWhileFilling` |
@@ -72,7 +72,7 @@ These promises were decided on 2026-12-08. Each section says where its promises 
 
 ### Order
 
-Stated formally in `order/OrderPromises.tla` as `NotBeforeScheduled`, `RightQueue`, `TakesFirst` and `EventuallyAllFinished`. Ordered queues and the poll interval are not modelled.
+Stated formally in `order/Order.tla` as `NotBeforeScheduled`, `RightQueue`, `TakesFirst` and `EventuallyAllFinished`. Ordered queues and the poll interval are not modelled.
 
 - A worker does not perform a job before the job's `scheduled_at`. This holds to within 5 seconds.
 - A worker performs a job only if the worker is assigned to the job's queue. It does not perform the job while the job's queue or job class is paused.
@@ -83,7 +83,7 @@ Stated formally in `order/OrderPromises.tla` as `NotBeforeScheduled`, `RightQueu
 
 ### Concurrency controls
 
-Stated formally in `concurrency/ConcurrencyPromises.tla` as `TotalLimitKept`, `PerformLimitKept` and `EventuallyAllSettled`. `enqueue_limit` and throttles are not modelled.
+Stated formally in `concurrency/Concurrency.tla` as `TotalLimitKept`, `PerformLimitKept` and `EventuallyAllSettled`. `enqueue_limit` and throttles are not modelled.
 
 - No more than `perform_limit` jobs with the same label are owned at once.
 - A job that is waiting on a limit is not performed.
@@ -97,7 +97,7 @@ Stated formally in `concurrency/ConcurrencyPromises.tla` as `TotalLimitKept`, `P
 
 ### Cron
 
-Stated formally in `cron/CronPromises.tla` as `OnePerTime`, `DisabledNotEnqueued` and `EveryTimeGetsItsJob`.
+Stated formally in `cron/Cron.tla` as `OnePerTime`, `DisabledNotEnqueued` and `EveryTimeGetsItsJob`.
 
 - Each cron entry gets one job for each of its times, however many processes have cron enabled.
 - Each process uses its own clock to decide that a cron time has come. A job can therefore be enqueued up to 5 seconds early or late.
@@ -117,7 +117,7 @@ The job model covers a process that is asked to stop while its job is still runn
 
 ### Batches that change
 
-Stated formally in `batch/BatchPromises.tla`, with the promises in the table above. `Batch#retry` and jobs that retry are not modelled.
+Stated formally in `batch/Batch.tla`, with the promises in the table above. `Batch#retry` and jobs that retry are not modelled.
 
 These promises follow the README. Calling `enqueue` on a batch again runs its callbacks again. Calling `add` adds jobs without doing so.
 
@@ -142,7 +142,7 @@ Jobs and callbacks:
 
 ### Retention
 
-Stated formally in `retention/RetentionPromises.tla` as `UnfinishedKept`, `KeptForRetention`, `BatchJobsKept`, `UnfinishedBatchKept`, `BatchOutlivesJobs` and `JobOutlivesExecutions`. The rules for concurrency claims and process records are not modelled.
+Stated formally in `retention/Retention.tla` as `UnfinishedKept`, `KeptForRetention`, `BatchJobsKept`, `UnfinishedBatchKept`, `BatchOutlivesJobs` and `JobOutlivesExecutions`. The rules for concurrency claims and process records are not modelled.
 
 When GoodJob may delete a job:
 
