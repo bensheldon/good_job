@@ -66,6 +66,32 @@ RSpec.describe 'Batches' do
       expect(GoodJob::Job.find(active_job.job_id)).to have_attributes(batch_id: review_batch.id, finished_at: be_present)
     end
 
+    [true, false].each do |preserve|
+      it "finishes the original batch when the retention callback moves its last job to another batch and returns #{preserve}" do
+        review_batch = GoodJob::Batch.new
+        review_batch.save
+        GoodJob.preserve_job_records = lambda do |job, _error, _event|
+          review_batch.add(job)
+          preserve
+        end
+        batch = GoodJob::Batch.enqueue(on_success: "BatchCallbackJob") { TestJob.perform_later }
+
+        # Perform only the batched job, leaving its on_success callback pending.
+        GoodJob.perform_inline(limit: 1)
+
+        batch.reload
+        expect(batch).to be_jobs_finished
+        expect(GoodJob::Job.where(batch_id: batch.id)).to be_empty
+        expect(GoodJob::Job.where(batch_callback_id: batch.id, job_class: 'BatchCallbackJob', finished_at: nil).count).to eq 1
+
+        GoodJob.perform_inline
+
+        batch.reload
+        expect(batch).to be_finished
+        expect(batch.finished_at).to be_present
+      end
+    end
+
     it 'supports perform_all_later', skip: !ActiveJob.respond_to?(:perform_all_later) do
       batch = GoodJob::Batch.enqueue do
         ActiveJob.perform_all_later([TestJob.new, TestJob.new])

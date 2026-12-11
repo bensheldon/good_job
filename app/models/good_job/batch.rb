@@ -287,9 +287,16 @@ module GoodJob
         job_ids = persisted_jobs.map(&:provider_job_id)
 
         if CurrentThread.job && job_ids.include?(CurrentThread.job.id)
+          previous_batch_id = CurrentThread.job.batch_id
           CurrentThread.job.batch_id = id
           CurrentThread.job.save!
           other_job_ids = job_ids - [CurrentThread.job.id]
+
+          # Moving the current job may have removed the last unfinished job from
+          # its previous batch (e.g. a retention callback moving the finishing
+          # job). Re-evaluate that batch so it can finish and fire its callbacks.
+          previous_batch = BatchRecord.find_by(id: previous_batch_id) if previous_batch_id && previous_batch_id != id
+          previous_batch&._continue_discard_or_finish
         else
           other_job_ids = job_ids
         end
