@@ -67,3 +67,4 @@ module ::LimitedJob; end
 module ::AdapterDefaultJob; end
 module ::DeferredJob; end
 module ::ImmediateJob; end
+module ::MovingJob; end
