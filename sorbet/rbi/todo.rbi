@@ -64,3 +64,4 @@ module ::ENTERED; end
 module ::HOLD; end
 module ::HoldingJob; end
 module ::LimitedJob; end
+module ::MovingJob; end
