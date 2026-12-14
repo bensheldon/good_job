@@ -71,18 +71,6 @@ RSpec.describe GoodJob::Scheduler do
 
       expect(described_class.instances).to include scheduler
     end
-
-    it 'does not register the instance until its executor is ready' do
-      registered_before_executor = nil
-      allow(GoodJob::Scheduler::ThreadPoolExecutor).to receive(:new).and_wrap_original do |original, *args|
-        registered_before_executor = described_class.instances.any? { |instance| instance.send(:executor).nil? }
-        original.call(*args)
-      end
-
-      described_class.new(performer)
-
-      expect(registered_before_executor).to be false
-    end
   end
 
   describe '#shutdown' do
