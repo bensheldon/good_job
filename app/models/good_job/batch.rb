@@ -285,23 +285,21 @@ module GoodJob
 
       if persisted_jobs.any?
         job_ids = persisted_jobs.map(&:provider_job_id)
+        # Moving jobs out of a batch may remove its last unfinished jobs, so those
+        # batches are re-evaluated below to let them finish and run their callbacks.
+        previous_batch_ids = GoodJob::Job.where(id: job_ids).where.not(batch_id: nil).where.not(batch_id: id).distinct.pluck(:batch_id)
 
         if CurrentThread.job && job_ids.include?(CurrentThread.job.id)
-          previous_batch_id = CurrentThread.job.batch_id
           CurrentThread.job.batch_id = id
           CurrentThread.job.save!
           other_job_ids = job_ids - [CurrentThread.job.id]
-
-          # Moving the current job may have removed the last unfinished job from
-          # its previous batch (e.g. a retention callback moving the finishing
-          # job). Re-evaluate that batch so it can finish and fire its callbacks.
-          previous_batch = BatchRecord.find_by(id: previous_batch_id) if previous_batch_id && previous_batch_id != id
-          previous_batch&._continue_discard_or_finish
         else
           other_job_ids = job_ids
         end
 
         GoodJob::Job.where(id: other_job_ids).update_all(batch_id: id) if other_job_ids.any? # rubocop:disable Rails/SkipsModelValidations
+
+        BatchRecord.where(id: previous_batch_ids).find_each(&:_continue_discard_or_finish) if previous_batch_ids.any?
       end
 
       buffer.active_jobs
