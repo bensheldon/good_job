@@ -1,0 +1,226 @@
+# The places where GoodJob does not yet work the way its specifications say.
+#
+# The TLA+ specifications in this directory describe how we expect GoodJob to
+# work. The RSpec files beside them say the same thing about the real code. An
+# example that is tagged with a gap from this file is known to fail today:
+#
+#   it "cannot finish the job", gap: "completion-not-fenced" do
+#
+# This file is a ratchet. CI runs `bin/formal replay`, and:
+#
+#   - If an example fails and no gap here covers it, CI fails. Fix what broke
+#     it, or declare a new gap here and tag the example with it.
+#   - If an example passes while its gap is still here, CI fails. Remove the
+#     gap. The example is an ordinary example from then on.
+#
+# So this list can only get shorter without someone saying so.
+#
+# Each gap has:
+#
+#   id        a short name, used in the tag
+#   title     one sentence that says what goes wrong
+#   cause     where we think the problem is:
+#               code       GoodJob should change
+#               spec       the specification is wrong, and GoodJob is fine
+#               undecided  we do not know yet which of those two it is
+#               accepted   a known limit that we do not plan to remove
+#   properties  the properties of the specification that the code violates
+#   issue     where it is discussed
+#   notes     anything a reader needs before they work on it
+
+# --- jobs -------------------------------------------------------------------
+
+- id: completion-not-fenced
+  title: A worker can finish a job that it no longer owns.
+  cause: code
+  properties: [Fenced, FinishedIsFinal, OwnerNamed, OnePerformer]
+  issue: "#1941, item 1"
+  notes: >-
+    Needs a fault first: a lost connection, a database restart, or a process
+    that stalls. The save at the end of Job#perform matches on the job's id
+    only. #1927 reports the first step of this.
+
+- id: advisory-start-without-lock
+  title: Under the advisory strategy, a worker starts a job without checking that it still holds the lock.
+  cause: code
+  properties: [OwnerNamed]
+  issue: "#1941, item 2"
+  notes: >-
+    Needs a fault first. The worker writes its own id to locked_by_id, over
+    the id of the worker that owns the job.
+
+- id: completed-run-recorded-as-interrupted
+  title: A run that completed can be recorded as interrupted.
+  cause: code
+  properties: [CompletionsRecorded]
+  issue: "#1941, item 3"
+  notes: >-
+    Needs a fault first. A second worker marks the first run's execution as
+    interrupted. The first run then completes, and its record keeps the
+    InterruptedError.
+
+- id: claim-outlives-process-record
+  title: A job can stay locked for ever when its process record is deleted.
+  cause: code
+  properties: [EventuallyFinished]
+  issue: "#1941, item 4"
+  notes: >-
+    Needs a fault and then a kill. Cleanup only looks at process records, so
+    nothing releases a job that names a process without one. #1889 lists
+    follow-ups that cover part of this.
+
+- id: shutdown-leaves-job-owned
+  title: After a shutdown timeout, an interrupted job waits up to five minutes before it can run again.
+  cause: code
+  properties: [StoppedOwnsNothing]
+  issue: "#1941, item 5"
+  notes: >-
+    Only when shutdown_timeout is set and a job outlasts it. The killed
+    thread's cleanup runs in a transaction, and Active Record rolls back a
+    transaction in a thread that is being killed. A release at shutdown is a
+    best effort and not a property: it cannot work when the database is
+    unreachable or the process is killed from outside.
+
+# --- batches ----------------------------------------------------------------
+
+- id: batch-learns-of-discard-from-one-pass
+  title: A batch only finds out about a discarded job from that job's own check.
+  cause: code
+  properties: [SuccessMeansNoneDiscarded, FinishedAfterCallbacks, CallbackFindsBatch, EventuallyCallbacks]
+  issue: "#1941, item 6"
+  notes: >-
+    Needs no fault, only two jobs that finish at about the same time. It can
+    enqueue on_success for a batch with a discarded job, enqueue on_discard on
+    a batch that is already finished, or never enqueue on_discard. #1937 does
+    not change this.
+
+- id: batch-finishes-before-deferred-callback
+  title: A batch can finish before its callback job is inserted.
+  cause: code
+  properties: [FinishedAfterCallbacks, CallbackFindsBatch]
+  issue: "#1941, item 7"
+  notes: >-
+    Only when the callback job's class enqueues after the transaction commits,
+    which Rails 8.2 turns on for new apps. #1937 fixes the common case and
+    leaves the case of two jobs that finish at the same moment. The fix is to
+    insert callback jobs in the same transaction that marks the batch's jobs
+    finished, still running the job's enqueue callbacks, instead of deferring
+    the insert until after commit.
+
+- id: batch-pass-lost-with-its-process
+  title: A batch never finishes if a process is killed between saving a job and checking the batch.
+  cause: code
+  properties: [EventuallyJobsFinished, EventuallyFinished, EventuallyCallbacks]
+  issue: "#1941, item 8"
+  notes: >-
+    Needs a kill at one moment. Only the worker that finished a job checks the
+    batch for it, and it does so once.
+
+- id: on-discard-before-batch-is-enqueued
+  title: on_discard runs for a batch that has not been enqueued yet.
+  cause: code
+  properties: [NoCallbacksWhileFilling]
+  issue: "#1941, item 9"
+  notes: >-
+    Needs no fault. on_finish and on_success wait until the batch is enqueued,
+    and on_discard does not.
+
+- id: late-job-triggers-on-discard
+  title: A job that is added to a finished batch can still trigger on_discard.
+  cause: code
+  properties: [DiscardCallbackMeansDiscard]
+  issue: "#1941, item 10"
+  notes: >-
+    Needs no fault. The README says that `add` adds a job without running the
+    batch's callbacks again.
+
+# --- concurrency controls ---------------------------------------------------
+
+- id: enqueue-limit-race
+  title: Two jobs that are enqueued at the same moment can both pass total_limit or enqueue_limit.
+  cause: code
+  properties: [TotalLimitKept]
+  issue: "#1941, item 11"
+  notes: >-
+    Needs no fault. The check counts jobs while it holds a lock, and releases
+    the lock before the job is inserted. perform_limit does not have this
+    problem.
+
+# --- order ------------------------------------------------------------------
+
+- id: default-order-is-created-at
+  title: By default, jobs of the same priority are taken in the order in which they were created.
+  cause: code
+  properties: [TakesFirst]
+  issue: "#1941, item 12"
+  notes: >-
+    The property is the earliest scheduled_at. #1923 already deprecates the
+    default, and scheduled_at is the only behaviour in v5. Remove this gap
+    when that happens.
+
+# --- cron -------------------------------------------------------------------
+
+- id: cron-duplicate-after-cleanup
+  title: Cron can enqueue a second job for the same time after cleanup deletes the first.
+  cause: code
+  properties: [OnePerTime]
+  issue: "#1941, item 13"
+  notes: >-
+    Only when retention is set very short. With the default of 14 days it does
+    not happen in practice. The unique index only works while the first job's
+    row exists.
+
+# --- cleanup ----------------------------------------------------------------
+
+- id: cleanup-deletes-jobs-of-unfinished-batch
+  title: Cleanup deletes jobs that belong to an unfinished batch.
+  cause: code
+  properties: [BatchJobsKept]
+  issue: "#1941, item 14"
+  notes: >-
+    Needs no fault. Cleanup chooses jobs by their own finished_at and does not
+    look at the batch.
+
+- id: cleanup-deletes-retried-job
+  title: Cleanup can delete a job that was just retried.
+  cause: code
+  properties: [UnfinishedKept, KeptForRetention]
+  issue: "#1941, item 15"
+  notes: >-
+    Needs a retry from the dashboard at one moment. Cleanup collects the ids of
+    finished jobs, and then deletes by id without looking again.
+
+- id: cleanup-deletes-batch-with-job
+  title: Cleanup can delete a batch that still has a job.
+  cause: code
+  properties: [BatchOutlivesJobs]
+  issue: "#1941, item 16"
+  notes: >-
+    Needs a job of a finished batch to be retried. Cleanup chooses batches by
+    their own finished_at and does not look at their jobs.
+
+# --- schedulers -------------------------------------------------------------
+
+- id: scheduler-visible-before-ready
+  title: A scheduler can be found by other threads before it has its thread pool.
+  cause: code
+  properties: [VisibleIsReady, NoCrash]
+  issue: "A flaky spec: lock_strategy_spec.rb, mixed-mode coexistence, on JRuby"
+  notes: >-
+    Needs no fault, only two things at the same moment. Scheduler#create_executor
+    adds the scheduler to Scheduler.instances and then makes its thread pool.
+    Process.process_state calls stats on every instance, including ones that
+    are not ready, and stats calls a method on the missing pool. The error is
+    NoMethodError, undefined method ready_worker_count for nil. It shows up in
+    a process that starts a second scheduler while a job thread is registering.
+
+- id: queued-task-runs-after-shutdown
+  title: A scheduler that is shutting down still starts the tasks that wait in its queue.
+  cause: code
+  properties: [NoTaskAfterShutdown]
+  issue: "#1941"
+  notes: >-
+    Needs no fault. A task waits in the pool queue when every thread is busy.
+    Concurrent::ThreadPoolExecutor#shutdown stops new posts but still runs the
+    queued tasks, so a JobPerformer#next can take a new job while the capsule
+    shuts down. The specification drops them, like the TimerSet.
