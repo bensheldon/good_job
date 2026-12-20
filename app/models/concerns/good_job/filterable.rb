@@ -13,6 +13,25 @@ module GoodJob
     # are covered by their own truncated term.
     MAX_SEARCH_COLUMN_CHARS = 262_144
 
+    # The string values of the non-argument params, which is what to_tsvector(jsonb) indexes.
+    # Used to truncate oversized params without also indexing their keys and numbers, which
+    # would change what matches and add lexemes. jsonb_path_query() would be shorter but needs
+    # Postgres 12.
+    NON_ARGUMENT_PARAMS_STRING_VALUES = <<~SQL.squish
+      (
+        WITH RECURSIVE nodes(value) AS (
+          SELECT serialized_params - 'arguments'
+          UNION ALL
+          SELECT child.value FROM nodes, LATERAL (
+            SELECT value FROM jsonb_each(CASE WHEN jsonb_typeof(nodes.value) = 'object' THEN nodes.value END)
+            UNION ALL
+            SELECT value FROM jsonb_array_elements(CASE WHEN jsonb_typeof(nodes.value) = 'array' THEN nodes.value END)
+          ) child
+        )
+        SELECT string_agg(jsonb_build_array(value)->>0, ' ') FROM nodes WHERE jsonb_typeof(value) = 'string'
+      )
+    SQL
+
     included do
       # Get records in display order with optional keyset pagination.
       # @!method display_all(ordered_by: ["created_at", "desc"], after_at: nil, after_id: nil)
@@ -77,7 +96,10 @@ module GoodJob
           (
             to_tsvector('english', id::text) ||
             to_tsvector('english', COALESCE(active_job_id::text, '')) ||
-            to_tsvector('english', serialized_params - 'arguments') ||
+            CASE WHEN char_length((serialized_params - 'arguments')::text) <= #{MAX_SEARCH_COLUMN_CHARS}
+              THEN to_tsvector('english', serialized_params - 'arguments')
+              ELSE to_tsvector('english', COALESCE(LEFT(#{NON_ARGUMENT_PARAMS_STRING_VALUES}, #{MAX_SEARCH_COLUMN_CHARS}), ''))
+            END ||
             to_tsvector('english', COALESCE(LEFT(serialized_params->>'arguments', #{MAX_SEARCH_COLUMN_CHARS}), '')) ||
             to_tsvector('english', COALESCE(LEFT(error, #{MAX_SEARCH_COLUMN_CHARS}), '')) ||
             to_tsvector('english', COALESCE(LEFT(array_to_string(labels, ' '), #{MAX_SEARCH_COLUMN_CHARS}), ''))
