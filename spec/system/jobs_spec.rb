@@ -278,6 +278,8 @@ describe 'Jobs', :js, :without_executor do
       end.to change { GoodJob::Job.discarded.count }.from(0).to(2)
 
       click_link "Jobs"
+      # Wait for the unlimited page to replace the limit=1 page, or the checkboxes are checked on the old one
+      expect(page).to have_field("job_ids[]", count: 2)
 
       expect do
         check "toggle_job_ids"
