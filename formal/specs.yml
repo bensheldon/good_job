@@ -76,12 +76,8 @@ batch:
     - { model: deferred_kills, mutant: no_discard_callback, violates: EventuallyCallbacks }
     - { model: deferred_kills, mutant: never_finish, violates: EventuallyFinished }
     - { model: restage, mutant: keep_enqueued_at, violates: NoCallbacksWhileFilling }
-    - { model: restage, mutant: stale_enqueue, violates: DiscardCallbackMeansDiscard }
-    - { model: restage, mutant: stale_enqueue, violates: EventuallyCallbacks }
     - { model: restage, mutant: stale_retry, violates: JobsFinishedRecorded }
     - { model: restage, mutant: retry_after_commit, violates: NoCallbacksWhileFilling }
-    - { model: restage, mutant: read_all_jobs, violates: DiscardCallbackMeansDiscard }
-    - { model: restage, mutant: read_all_jobs, violates: EventuallyCallbacks }
     - { model: changing, mutant: reset_clears_filling_discard, violates: SuccessMeansNoneDiscarded }
     - { model: dashboard, mutant: dashboard_skips_batch, violates: EventuallyJobsFinished }
     - { model: dashboard, mutant: dashboard_skips_batch, violates: SuccessMeansNoneDiscarded }
@@ -89,6 +85,10 @@ batch:
     - { model: enqueue_all, mutant: enqueue_all_no_pass, violates: EventuallyFinished }
     - { model: moved, mutant: pass_old_batch, violates: EventuallyFinished }
     - { model: retry_job, mutant: retry_job_no_reopen, violates: JobsFinishedRecorded }
+    - { model: retry_job, mutant: retry_job_no_reopen, violates: EventuallyCallbacks }
+    - { model: retry_job, mutant: retry_job_clears_always, violates: SuccessMeansNoneDiscarded }
+    - { model: retry_job, mutant: retry_job_keeps_mark, violates: EventuallyCallbacks }
+    - { model: restage, mutant: clear_on_reopen, violates: SuccessMeansNoneDiscarded }
   reach:
     - { model: deferred_kills, invariant: NeverFinished }
     - { model: deferred_kills, invariant: NeverDeleted }
@@ -104,6 +104,7 @@ batch:
     - { model: dashboard, invariant: NeverFinished }
     - { model: moved, invariant: NeverFinished }
     - { model: retry_job, invariant: NeverJobRetried }
+    - { model: retry_job, invariant: NeverBothRetried }
 
 concurrency:
   module: Concurrency

@@ -93,9 +93,8 @@
     enqueue on_success for a batch with a discarded job, enqueue on_discard on
     a batch that is already finished, or never enqueue on_discard. #1937 does
     not change this. The specification records the discard on the batch in the
-    transaction that saves the discarded job. Reading all of the batch's jobs
-    instead would count a discard from before the batch was enqueued again
-    (the mutant read_all_jobs), and could not see jobs that were not preserved.
+    transaction that saves the discarded job, so that finishing a job needs no
+    extra query.
 
 - id: batch-finishes-before-deferred-callback
   title: A batch can finish before its callback job is inserted.
@@ -159,14 +158,18 @@
     an instance from before the discard holds nil already. The jobs are
     retried, and the batch stays discarded and finished. #1957 fixes it.
 
-- id: stale-batch-enqueue
-  title: Batch#enqueue on an instance that was not reloaded keeps discarded_at.
+- id: reenqueue-clears-discard
+  title: Enqueuing a batch again clears discarded_at while one of its jobs is still discarded.
   cause: code
-  properties: [DiscardCallbackMeansDiscard, EventuallyCallbacks]
-  issue: "#1941, comment of 2026-12-22"
+  properties: [SuccessMeansNoneDiscarded]
+  issue: "#1941"
   notes: >-
-    The same cause as stale-batch-retry. The enqueue writes the other columns
-    whatever the instance holds, and not discarded_at. #1957 fixes it.
+    Needs no fault. The maintainer decided that on_success never runs while a
+    job of the batch is discarded, also after the batch is enqueued again. The
+    reset of Batch#enqueue clears discarded_at whatever the jobs are, so the
+    next stage runs on_success. The fix is to set discarded_at in that reset
+    from whether a job of the batch is discarded, in the same transaction and
+    under the batch's lock. #1957 does not change this.
 
 - id: first-enqueue-forgets-discard
   title: The first enqueue of a batch forgets a job that was discarded while the batch was filled.
@@ -241,13 +244,16 @@
 - id: retry-job-does-not-reopen-batch
   title: Retrying one discarded job of a batch with Job#retry_job does not open the batch again.
   cause: code
-  properties: [JobsFinishedRecorded]
+  properties: [JobsFinishedRecorded, EventuallyCallbacks]
   issue: "Found in the review of #1953; not on #1941"
   notes: >-
     Needs no fault. Retrying one discarded job of a batch whose jobs had
     finished leaves the batch discarded and finished while the job runs again,
     so its callbacks never run again. Job#retry_job should open the batch
-    again, as Batch#retry does.
+    again, as Batch#retry does, and clear discarded_at in the same transaction
+    if no other job of the batch is discarded. That includes a batch whose
+    jobs have not finished, such as when a second discarded job is retried
+    before the first retried job finishes.
 
 # --- concurrency controls ---------------------------------------------------
 

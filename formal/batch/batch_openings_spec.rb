@@ -87,15 +87,6 @@ RSpec.describe "A batch that changes after it is created" do # rubocop:disable R
     expect(events(batch)).to include("success")
   end
 
-  # DiscardCallbackMeansDiscard, EventuallyCallbacks. Batch#enqueue on an instance that was not reloaded.
-  it "is reset by an enqueue on an instance that was not reloaded", gap: "stale-batch-enqueue" do
-    batch = GoodJob::Batch.enqueue(**callbacks) { FailJob.perform_later }
-    GoodJob.perform_inline
-    batch.enqueue { OkJob.perform_later }
-
-    expect(batch.reload.discarded_at).to be_nil
-  end
-
   # SuccessMeansNoneDiscarded. A job is discarded while the batch is filled with add.
   it "keeps a discard from before its first enqueue", gap: "first-enqueue-forgets-discard" do
     batch = GoodJob::Batch.new(**callbacks)
@@ -107,16 +98,27 @@ RSpec.describe "A batch that changes after it is created" do # rubocop:disable R
     expect(events(batch)).to contain_exactly("discard", "finish")
   end
 
-  # SuccessMeansNoneDiscarded, DiscardCallbackMeansDiscard, EventuallyCallbacks. A discard in an
-  # earlier opening does not count after the batch is enqueued again. Today's code does this.
-  it "does not count a discard from before an enqueue again" do
+  # SuccessMeansNoneDiscarded, DiscardCallbackMeansDiscard. A job discarded in an earlier stage stays
+  # discarded after the batch is enqueued again: on_success does not run, and on_discard does not run again.
+  it "runs no on_success while a job from an earlier stage stays discarded", gap: "reenqueue-clears-discard" do
     batch = GoodJob::Batch.enqueue(**callbacks) { FailJob.perform_later }
     GoodJob.perform_inline
     batch.reload
     batch.enqueue { OkJob.perform_later }
     GoodJob.perform_inline
 
-    expect(events(batch)).to contain_exactly("discard", "finish", "success", "finish")
+    expect(events(batch)).to contain_exactly("discard", "finish", "finish")
+    expect(batch.reload).to be_discarded
+  end
+
+  # SuccessMeansNoneDiscarded. Two jobs are discarded, and only one is retried with Job#retry_job.
+  it "runs no on_success while another job stays discarded after one is retried" do
+    batch = GoodJob::Batch.enqueue(**callbacks) { 2.times { FailOnceJob.perform_later } }
+    GoodJob.perform_inline
+    GoodJob::Job.where(batch_id: batch.id).first.retry_job
+    GoodJob.perform_inline
+
+    expect(events(batch)).not_to include("success")
   end
 
   describe "when a job is discarded from the dashboard" do
