@@ -295,6 +295,251 @@ describe GoodJob::Batch do
     ensure
       GoodJob::CurrentThread.job = nil
     end
+
+    describe 'moving existing jobs' do
+      before do
+        stub_const 'ENTERED', Concurrent::Event.new
+        stub_const 'HOLD', Concurrent::Event.new
+        stub_const 'HoldingJob', (Class.new(ActiveJob::Base) do
+          def perform
+            ENTERED.set
+            HOLD.wait(10)
+          end
+        end)
+      end
+
+      def batch_id_of(active_job)
+        GoodJob::Job.find(active_job.job_id).batch_id
+      end
+
+      def perform_one(lock_strategy, &block)
+        Rails.application.executor.wrap do
+          GoodJob::Job.perform_with_lock(lock_id: SecureRandom.uuid, lock_strategy: lock_strategy, &block)
+        end
+      end
+
+      # Runs the block while another thread is performing the next job.
+      def while_performing(lock_strategy)
+        worker = Thread.new { perform_one(lock_strategy) }
+        expect(ENTERED.wait(10)).to be true
+        yield
+      ensure
+        HOLD.set
+        worker.join
+      end
+
+      [:advisory, :skiplocked, :hybrid].each do |lock_strategy|
+        context "with the #{lock_strategy} lock strategy" do
+          it 'refuses a job that another worker is performing, and moves and enqueues nothing' do
+            running_job = HoldingJob.perform_later
+            queued_job = TestJob.set(wait: 1.hour).perform_later
+            new_job = TestJob.new
+
+            while_performing(lock_strategy) do
+              expect { batch.add([queued_job, running_job, new_job]) { TestJob.perform_later } }
+                .to raise_error(described_class::JobRunningError, /HoldingJob \(#{running_job.job_id}\)/)
+            end
+
+            expect(batch_id_of(running_job)).to be_nil
+            expect(batch_id_of(queued_job)).to be_nil
+            expect(new_job.provider_job_id).to be_nil
+            expect(GoodJob::Job.count).to eq 2
+          end
+
+          it 'refuses a job that a worker has claimed but not started' do
+            job = TestJob.perform_later
+            claimed = Concurrent::Event.new
+            release = Concurrent::Event.new
+            worker = Thread.new do
+              perform_one(lock_strategy) do
+                claimed.set
+                release.wait(10)
+              end
+            end
+            expect(claimed.wait(10)).to be true
+
+            expect { batch.add(job) }.to raise_error(described_class::JobRunningError)
+            release.set
+            worker.join
+
+            batch.add(job) # it has finished
+            expect(batch_id_of(job)).to eq batch.id
+          ensure
+            release.set
+            worker.join
+          end
+
+          it 'does not let a worker start a job between the check and the update' do
+            job = TestJob.perform_later
+            batch.save
+            settled = Concurrent::Event.new
+            release = Concurrent::Event.new
+            claims = Concurrent::Array.new
+            mover = Thread.current
+            worker = nil
+            # As soon as the mover has read the job, another worker tries to claim it.
+            claim_after_check = lambda do |*_args, payload|
+              next if worker || Thread.current != mover || payload[:sql].exclude?('"good_jobs"')
+
+              worker = Thread.new do
+                perform_one(lock_strategy) do |claimed_job|
+                  claims << claimed_job&.id
+                  settled.set
+                  release.wait(10) if claimed_job
+                end
+              ensure
+                settled.set
+              end
+              settled.wait(10)
+            end
+
+            ActiveSupport::Notifications.subscribed(claim_after_check, 'sql.active_record') { batch.enqueue([job]) }
+            release.set
+            worker.join
+            expect(claims).to eq [nil]
+
+            perform_one(lock_strategy)
+            expect(batch.reload).to be_finished
+          ensure
+            release.set
+            worker&.join
+          end
+
+          it 'releases the jobs when the error is rescued inside a transaction' do
+            running_job = HoldingJob.perform_later
+            queued_job = TestJob.perform_later
+
+            while_performing(lock_strategy) do
+              GoodJob::Job.transaction do
+                expect { batch.add([queued_job, running_job]) }.to raise_error(described_class::JobRunningError)
+
+                expect(Thread.new { perform_one(lock_strategy) }.value).to be_succeeded
+              end
+            end
+          end
+
+          it 'accepts a running job that is already in the batch' do
+            batch.enqueue { HoldingJob.perform_later }
+            job = batch.active_jobs.first
+
+            while_performing(lock_strategy) do
+              expect { batch.add(job) }.not_to raise_error
+            end
+            expect(batch.reload).to be_finished
+          end
+
+          it 'accepts the job that is performing on this thread, but not from a thread that it starts' do
+            other_batch = described_class.new
+            errors = []
+            stub_const 'MovingJob', (Class.new(ActiveJob::Base) do
+              define_method(:perform) do
+                Thread.new do
+                  Rails.application.executor.wrap { other_batch.add(self) }
+                rescue StandardError => e
+                  errors << e
+                end.join
+                other_batch.enqueue(self)
+              end
+            end)
+            batch.enqueue { MovingJob.perform_later }
+            perform_one(lock_strategy)
+
+            expect(errors).to contain_exactly(an_instance_of(described_class::JobRunningError))
+            expect(batch.reload).to be_finished
+            expect(other_batch.reload).to be_finished
+          end
+
+          it 'refuses a job that this thread has claimed to perform inline later' do
+            allow(GoodJob.configuration).to receive(:lock_strategy).and_return(lock_strategy)
+            other_job = TestJob.new
+            target = batch
+            errors = []
+            stub_const 'MovingJob', (Class.new(ActiveJob::Base) do
+              define_method(:perform) do
+                target.add(other_job)
+              rescue StandardError => e
+                errors << e
+              end
+            end)
+            moving_job = MovingJob.new
+            GoodJob::Adapter.new(execution_mode: :inline).enqueue_all([moving_job, other_job])
+
+            expect(errors).to contain_exactly(an_instance_of(described_class::JobRunningError))
+            expect(batch_id_of(other_job)).to be_nil
+          end
+
+          it 'enqueues and performs new jobs inline' do
+            allow(GoodJob.configuration).to receive(:lock_strategy).and_return(lock_strategy)
+            ActiveJob::Base.queue_adapter = GoodJob::Adapter.new(execution_mode: :inline)
+            batch.add { TestJob.perform_later }
+            batch.enqueue([TestJob.new]) { TestJob.perform_later }
+
+            expect(GoodJob::Job.finished.where(batch_id: batch.id).count).to eq 3
+            expect(batch.reload).to be_finished
+          end
+
+          it 'enqueues and performs new jobs async' do
+            allow(GoodJob.configuration).to receive(:lock_strategy).and_return(lock_strategy)
+            capsule = GoodJob::Capsule.new(configuration: GoodJob::Configuration.new({ max_threads: 2, queue_string: '*', poll_interval: -1 }))
+            ActiveJob::Base.queue_adapter = GoodJob::Adapter.new(execution_mode: :async_all, _capsule: capsule)
+            batch.add { TestJob.perform_later }
+            batch.enqueue([TestJob.new]) { TestJob.perform_later }
+
+            wait_until(max: 10) { expect(batch.reload).to be_finished }
+            expect(GoodJob::Job.finished.where(batch_id: batch.id).count).to eq 3
+          end
+        end
+      end
+
+      it 'moves queued, scheduled, finished and discarded jobs' do
+        finished_job = TestJob.perform_later
+        discarded_job = DiscardOnceJob.perform_later
+        GoodJob.perform_inline
+        jobs = [finished_job, discarded_job, TestJob.perform_later, TestJob.set(wait: 1.hour).perform_later]
+
+        batch.add(jobs)
+
+        expect(jobs.map { |job| batch_id_of(job) }).to all eq(batch.id)
+      end
+
+      it 'refuses a job whose worker died until cleanup releases it' do
+        job = TestJob.perform_later
+        process = GoodJob::Process.create!(id: SecureRandom.uuid, updated_at: 1.day.ago)
+        GoodJob::Job.where(id: job.job_id).update_all(locked_by_id: process.id, locked_at: 1.day.ago, performed_at: 1.day.ago) # rubocop:disable Rails/SkipsModelValidations
+
+        expect { batch.add(job) }.to raise_error(described_class::JobRunningError)
+
+        GoodJob::Process.cleanup
+        batch.add(job)
+        expect(batch_id_of(job)).to eq batch.id
+      end
+
+      it 'leaves a finished batch finished when it refuses to enqueue a running job into it' do
+        batch.enqueue
+        expect(batch.reload).to be_finished
+        job = HoldingJob.perform_later
+
+        while_performing(:advisory) do
+          expect { batch.enqueue([job], color: 'red') }.to raise_error(described_class::JobRunningError)
+        end
+
+        expect(batch).to be_finished
+        expect(described_class.find(batch.id)).to be_finished
+        batch.save
+        expect(described_class.find(batch.id)).to be_finished
+      end
+
+      it 'locks and moves any number of jobs with two queries' do
+        jobs = Array.new(3) { TestJob.perform_later }
+        batch.save
+        queries = []
+        record_query = ->(*_args, payload) { queries << payload[:sql] unless payload[:name] == 'SCHEMA' }
+        ActiveSupport::Notifications.subscribed(record_query, 'sql.active_record') { batch.add(jobs) }
+
+        expect(queries.size).to eq(4), queries.join("\n")
+        expect(queries).to match [/\ABEGIN/, /pg_try_advisory_xact_lock/, /\AUPDATE/, /\ACOMMIT/]
+      end
+    end
   end
 
   describe '#enqueue' do

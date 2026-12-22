@@ -140,6 +140,9 @@ module GoodJob
       sig { params(locked_by_id: T.untyped, locked_at: T.untyped, lock_type: T.untyped, block: T.untyped).returns(T.untyped) }
       def with_skip_locked_claim(locked_by_id:, locked_at:, lock_type:, &block); end
 
+      sig { returns(T::Array[GoodJob::Job]) }
+      def lock_from_workers; end
+
       sig { params(locked_by_id: T.untyped, locked_at: T.untyped, lock_type: T.untyped, block: T.untyped).returns(T.untyped) }
       def with_hybrid_lock_claim(locked_by_id:, locked_at:, lock_type:, &block); end
     end

@@ -138,6 +138,29 @@
         89
       ],
       "note": "Claim query refactored into with_row_lock_claim. Table names are Rails-quoted; candidate SQL is Rails-generated; the optional advisory predicate uses only the configured hash and an escaped table name. All varying claim values are bound. No untrusted SQL input."
+    },
+    {
+      "warning_type": "SQL Injection",
+      "warning_code": 0,
+      "fingerprint": "cac77cd25ebb08ef2191b074583d76eb6fca91958f1bead7ad2e4bb1f6135d73",
+      "check_name": "SQL",
+      "message": "Possible SQL injection",
+      "file": "app/models/good_job/job/lockable.rb",
+      "line": 88,
+      "link": "https://brakemanscanner.org/docs/warning_types/sql_injection/",
+      "code": "unscoped.find_by_sql(\"WITH rows AS #{(\"MATERIALIZED \" or \"\")}(#{select(:id, :job_class, :batch_id, :locked_by_id).order(:id).lock(\"FOR NO KEY UPDATE\").to_sql})\\nSELECT rows.*, locked_by_id IS NULL AND pg_try_advisory_xact_lock(#{advisory_lock_bigint_sql(\"#{_quoted_table_name_string} || '-' || id::text\")}) AS locked_from_workers\\nFROM rows\\n\".squish)",
+      "render_path": null,
+      "location": {
+        "type": "method",
+        "class": "GoodJob::Job",
+        "method": "lock_from_workers"
+      },
+      "user_input": "advisory_lock_bigint_sql(\"#{_quoted_table_name_string} || '-' || id::text\")",
+      "confidence": "Weak",
+      "cwe_id": [
+        89
+      ],
+      "note": "Interpolates SQL that Active Record generated and quoted, and the escaped table name; not user input."
     }
   ],
   "brakeman_version": "8.0.4"

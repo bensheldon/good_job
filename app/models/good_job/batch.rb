@@ -6,6 +6,11 @@ module GoodJob
   class Batch
     include GlobalID::Identification
 
+    # Raised by {#add} and {#enqueue} when a job can't be moved into the batch because another worker
+    # is running it, or has claimed it and is about to. The message names the jobs.
+    # A job whose worker died also counts as running until GoodJob releases its lock.
+    JobRunningError = Class.new(StandardError)
+
     thread_cattr_accessor :current_batch_id
     thread_cattr_accessor :current_batch_callback_id
 
@@ -225,12 +230,15 @@ module GoodJob
     end
 
     # @return [Array<ActiveJob::Base>] Active jobs added to the batch
+    # @raise [JobRunningError] if another worker is running one of the jobs; see {#add}
     def enqueue(active_jobs = [], **properties, &block)
       assign_properties(properties)
       if record.new_record?
         record.save!
       else
-        record.transaction do
+        existing_jobs, active_jobs = partition_existing_jobs(active_jobs)
+        original_timestamps = record.attributes.slice("enqueued_at", "discarded_at", "jobs_finished_at", "finished_at")
+        previous_batch_ids = record.transaction(requires_new: true) do
           record.with_advisory_lock(function: "pg_advisory_xact_lock") do
             record.enqueued_at_will_change!
             record.jobs_finished_at_will_change! if GoodJob::BatchRecord.jobs_finished_at_migrated?
@@ -240,7 +248,14 @@ module GoodJob
             update_attributes[:jobs_finished_at] = nil if GoodJob::BatchRecord.jobs_finished_at_migrated?
             record.update!(**update_attributes)
           end
+
+          # In this transaction so that refusing to move a job also undoes the reset
+          move_jobs(existing_jobs)
+        rescue JobRunningError
+          record.assign_attributes(original_timestamps)
+          raise
         end
+        continue_batches(previous_batch_ids)
       end
 
       active_jobs = add(active_jobs, &block)
@@ -266,40 +281,31 @@ module GoodJob
     # Already-enqueued jobs (those with a +provider_job_id+, e.g. the currently
     # executing job passed as +self+ from within +perform+) are added by updating
     # their +batch_id+ directly rather than re-enqueueing them.
+    #
+    # A job that another worker is running can't be moved into the batch, because that worker
+    # would not tell this batch that the job finished. If any of the jobs is running, no job is
+    # moved or enqueued. A job can add itself from within +perform+, and a running job that is
+    # already in this batch is left as it is.
     # @param active_jobs [Array<ActiveJob::Base>, ActiveJob::Base, nil]
     # @param block [Proc] Enqueue jobs within the block to add them to the batch
     # @return [Array<ActiveJob::Base>] Active jobs added to the batch
+    # @raise [JobRunningError] if another worker is running one of the jobs
     def add(active_jobs = nil, &block)
       record.save if record.new_record?
 
-      active_jobs_array = Array(active_jobs).compact
-      persisted_jobs, unpersisted_jobs = active_jobs_array.partition { |job| job.provider_job_id.present? }
+      existing_jobs, new_jobs = partition_existing_jobs(active_jobs)
 
       buffer = Bulk::Buffer.new
-      buffer.add(unpersisted_jobs)
+      buffer.add(new_jobs)
       buffer.capture(&block) if block
+
+      if existing_jobs.any?
+        previous_batch_ids = Job.transaction(requires_new: true) { move_jobs(existing_jobs) }
+        continue_batches(previous_batch_ids)
+      end
 
       self.class.within_thread(batch_id: id) do
         buffer.enqueue
-      end
-
-      if persisted_jobs.any?
-        job_ids = persisted_jobs.map(&:provider_job_id)
-        # Moving jobs out of a batch may remove its last unfinished jobs, so those
-        # batches are re-evaluated below to let them finish and run their callbacks.
-        previous_batch_ids = GoodJob::Job.where(id: job_ids).where.not(batch_id: nil).where.not(batch_id: id).distinct.pluck(:batch_id)
-
-        if CurrentThread.job && job_ids.include?(CurrentThread.job.id)
-          CurrentThread.job.batch_id = id
-          CurrentThread.job.save!
-          other_job_ids = job_ids - [CurrentThread.job.id]
-        else
-          other_job_ids = job_ids
-        end
-
-        GoodJob::Job.where(id: other_job_ids).update_all(batch_id: id) if other_job_ids.any? # rubocop:disable Rails/SkipsModelValidations
-
-        BatchRecord.where(id: previous_batch_ids).find_each(&:_continue_discard_or_finish) if previous_batch_ids.any?
       end
 
       buffer.active_jobs
@@ -472,6 +478,43 @@ module GoodJob
     private
 
     attr_accessor :record
+
+    def partition_existing_jobs(active_jobs)
+      Array(active_jobs).compact.partition { |active_job| active_job.provider_job_id.present? }
+    end
+
+    # Moves already-enqueued jobs into this batch. Call this in a transaction: workers can't start
+    # the jobs until it ends, and then they load the new +batch_id+.
+    # @return [Array<String>] IDs of the batches that the jobs were moved out of
+    def move_jobs(active_jobs)
+      job_ids = active_jobs.map(&:provider_job_id)
+      return [] if job_ids.empty?
+
+      current_job = CurrentThread.job if job_ids.include?(CurrentThread.job&.id)
+      other_batch = Job.where(batch_id: nil).or(Job.where.not(batch_id: id))
+      jobs = Job.where(id: job_ids).merge(other_batch).lock_from_workers
+      other_jobs = jobs.reject { |job| job.id == current_job&.id }
+
+      running_jobs = other_jobs.reject { |job| job[:locked_from_workers] }
+      if running_jobs.any?
+        names = running_jobs.map { |job| "#{job.job_class} (#{job.id})" }.join(", ")
+        raise JobRunningError, "Cannot move jobs into batch #{id} while another worker is running them: #{names}"
+      end
+
+      Job.where(id: other_jobs.map(&:id)).update_all(batch_id: id) if other_jobs.any? # rubocop:disable Rails/SkipsModelValidations
+      if current_job
+        current_job.batch_id = id
+        current_job.save!
+      end
+
+      jobs.filter_map(&:batch_id).uniq
+    end
+
+    # Moving jobs out of a batch may remove its last unfinished jobs, so those batches
+    # are re-evaluated to let them finish and run their callbacks.
+    def continue_batches(batch_ids)
+      BatchRecord.where(id: batch_ids).find_each(&:_continue_discard_or_finish) if batch_ids.any?
+    end
   end
 end
 

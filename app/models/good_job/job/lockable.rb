@@ -67,6 +67,34 @@ module GoodJob
           with_row_lock_claim(locked_by_id: locked_by_id, locked_at: locked_at, lock_type: lock_type, advisory: true, &block)
         end
 
+        # Locks jobs so that no worker can claim them, under any lock strategy, until the current
+        # transaction ends. A job that a worker has already claimed is returned with a false
+        # +locked_from_workers+. Row locks stop :skiplocked and :hybrid workers, and advisory locks
+        # stop :advisory workers.
+        #
+        # @return [Array<GoodJob::Job>] The jobs, with only some of their columns
+        def lock_from_workers
+          rows_sql = select(:id, :job_class, :batch_id, :locked_by_id).order(:id).lock("FOR NO KEY UPDATE").to_sql
+          materialized = supports_cte_materialization_specifiers? ? "MATERIALIZED " : ""
+          advisory_key = advisory_lock_bigint_sql("#{_quoted_table_name_string} || '-' || id::text")
+
+          sql = <<~SQL.squish
+            WITH rows AS #{materialized}(#{rows_sql})
+            SELECT rows.*, locked_by_id IS NULL AND pg_try_advisory_xact_lock(#{advisory_key}) AS locked_from_workers
+            FROM rows
+          SQL
+
+          # The query cache must not answer a query that takes locks.
+          jobs = uncached { unscoped.find_by_sql(sql) }
+
+          # A session can take its own advisory lock again, so look for jobs this thread has claimed to perform inline.
+          lock_counts = AdvisoryLockable.advisory_lock_counts
+          jobs.each do |job|
+            session_count, = lock_counts.counts_for(lease_connection, job.lockable_key)
+            job[:locked_from_workers] = false if session_count.positive?
+          end
+        end
+
         private
 
         def with_row_lock_claim(locked_by_id:, locked_at:, lock_type:, advisory: false, &block)
