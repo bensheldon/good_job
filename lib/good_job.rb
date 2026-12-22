@@ -306,27 +306,26 @@ module GoodJob
   # If you are preserving job records this way, use this method regularly to
   # destroy old records and preserve space in your database.
   # @param older_than [nil,Numeric,ActiveSupport::Duration,false] Succeeded jobs finished longer ago than this will be destroyed; +false+ keeps them (default: per +cleanup_succeeded_jobs_after+ config option)
-  # @param include_discarded [Boolean, nil] +false+ keeps every discarded job; +true+ destroys discarded jobs even when they are configured to be kept forever (default: +nil+, per config)
-  # @param discarded_older_than [nil,Numeric,ActiveSupport::Duration] Discarded jobs finished longer ago than this will be destroyed (default: per +cleanup_discarded_jobs_after+ config option, or +older_than+ when that is not set)
+  # @param include_discarded [Boolean] Whether or not to destroy discarded jobs. +true+ destroys them even when they are configured to be kept forever (default: +false+ when +cleanup_discarded_jobs_after+ is configured to keep them, otherwise +true+)
+  # @param discarded_older_than [nil,Numeric,ActiveSupport::Duration,false] Discarded jobs finished longer ago than this will be destroyed; +false+ keeps them. Has no effect when +include_discarded+ is +false+ (default: per +cleanup_discarded_jobs_after+ config option, or +older_than+ when that is not set)
   # @return [Integer] Number of job execution records and batches that were destroyed.
-  def self.cleanup_preserved_jobs(older_than: nil, in_batches_of: 1_000, include_discarded: nil, discarded_older_than: nil)
-    succeeded_age = older_than.nil? ? GoodJob.configuration.cleanup_succeeded_jobs_after : older_than
-    discarded_age = if include_discarded == false
-                      false
-                    elsif discarded_older_than
-                      discarded_older_than
-                    else
-                      configured_age = GoodJob.configuration.cleanup_discarded_jobs_after(default: succeeded_age)
-                      configured_age == false && include_discarded ? succeeded_age : configured_age
-                    end
+  def self.cleanup_preserved_jobs(older_than: nil, in_batches_of: 1_000, include_discarded: GoodJob.configuration.cleanup_discarded_jobs?, discarded_older_than: nil)
+    older_than = GoodJob.configuration.cleanup_succeeded_jobs_after if older_than.nil?
+    discarded_older_than = GoodJob.configuration.cleanup_discarded_jobs_before_seconds_ago if discarded_older_than.nil?
 
     now = Time.current
-    timestamp = succeeded_age ? now - succeeded_age : nil
-    discarded_timestamp = discarded_age ? now - discarded_age : nil
+    timestamp = older_than ? now - older_than : nil
+    discarded_timestamp = if !include_discarded || discarded_older_than == false
+                            nil
+                          elsif discarded_older_than
+                            now - discarded_older_than
+                          else
+                            timestamp
+                          end
 
-    instrument_payload = { older_than: succeeded_age, timestamp: timestamp }
-    if discarded_age && discarded_age != succeeded_age
-      instrument_payload[:discarded_older_than] = discarded_age
+    instrument_payload = { older_than: older_than, timestamp: timestamp }
+    if include_discarded && discarded_older_than
+      instrument_payload[:discarded_older_than] = discarded_older_than
       instrument_payload[:discarded_timestamp] = discarded_timestamp
     end
 

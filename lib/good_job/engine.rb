@@ -50,6 +50,7 @@ module GoodJob
         GoodJob.retry_on_unhandled_error = rails_config[:retry_on_unhandled_error] if rails_config.key?(:retry_on_unhandled_error)
 
         GoodJob.configuration.warn_dequeue_query_sort_default
+        GoodJob.configuration.warn_deprecated_cleanup_options
       end
     end
 

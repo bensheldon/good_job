@@ -260,6 +260,8 @@ RSpec.describe GoodJob::CLI do
     let!(:old_unfinished_job) { GoodJob::Job.create!(active_job_id: SecureRandom.uuid, scheduled_at: 2.days.ago, finished_at: nil) }
     let!(:old_finished_job) { GoodJob::Job.create!(active_job_id: SecureRandom.uuid, finished_at: 36.hours.ago) }
 
+    before { allow(GoodJob.deprecator).to receive(:warn) }
+
     it 'destroys finished jobs' do
       cli = described_class.new([], { before_seconds_ago: 24.hours.to_i }, {})
 
@@ -279,6 +281,20 @@ RSpec.describe GoodJob::CLI do
       expect { recent_job.reload }.not_to raise_error
       expect { old_finished_job.reload }.to raise_error ActiveRecord::RecordNotFound
       expect { old_discarded_job.reload }.not_to raise_error
+      expect(GoodJob.deprecator).not_to have_received(:warn)
+    end
+
+    it 'warns about the deprecated flags, which still override the new rails config' do
+      allow(Rails.application.config).to receive(:good_job).and_return({ cleanup_succeeded_jobs_after: false, cleanup_discarded_jobs_after: false })
+      old_discarded_job = GoodJob::Job.create!(active_job_id: SecureRandom.uuid, finished_at: 36.hours.ago, error: "Error")
+      cli = described_class.new([], { before_seconds_ago: 24.hours.to_i, discarded_before_seconds_ago: 24.hours.to_i }, {})
+
+      cli.cleanup_preserved_jobs
+
+      expect { old_finished_job.reload }.to raise_error ActiveRecord::RecordNotFound
+      expect { old_discarded_job.reload }.to raise_error ActiveRecord::RecordNotFound
+      expect(GoodJob.deprecator).to have_received(:warn).with(/`--before-seconds-ago` option is deprecated.*`--succeeded-after`/)
+      expect(GoodJob.deprecator).to have_received(:warn).with(/`--discarded-before-seconds-ago` option is deprecated.*`--discarded-after`/)
     end
 
     it 'keeps discarded jobs for their own retention period' do

@@ -212,6 +212,12 @@ module GoodJob
       set_up_application!
       GoodJob.configuration.options.merge!(options.symbolize_keys)
 
+      { before_seconds_ago: :succeeded_after, discarded_before_seconds_ago: :discarded_after }.each do |deprecated, replacement|
+        next if options[deprecated].nil?
+
+        GoodJob.deprecator.warn("The `--#{deprecated.to_s.dasherize}` option is deprecated and will be removed in the next major version. Use `--#{replacement.to_s.dasherize}` instead.")
+      end
+
       GoodJob.cleanup_preserved_jobs
     end
 

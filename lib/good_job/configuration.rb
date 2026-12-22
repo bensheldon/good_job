@@ -352,18 +352,18 @@ module GoodJob
     #
     # Set with +config.good_job.cleanup_succeeded_jobs_after+ (+nil+ or +false+ keeps forever),
     # +GOOD_JOB_CLEANUP_SUCCEEDED_JOBS_AFTER+ (+false+ keeps forever), or the CLI's +--succeeded-after+.
-    # When unset, falls back to the legacy +cleanup_preserved_jobs_before_seconds_ago+ settings, then 14 days.
+    # When unset, falls back to the deprecated +cleanup_preserved_jobs_before_seconds_ago+ settings, then 14 days.
     # @return [Integer, false]
     def cleanup_succeeded_jobs_after
-      new_value = lookup_cleanup_retention(:succeeded_after, :cleanup_succeeded_jobs_after, 'GOOD_JOB_CLEANUP_SUCCEEDED_JOBS_AFTER')
-      return new_value unless new_value.nil?
+      configured = configured_succeeded_retention
+      return configured unless configured.nil?
 
-      legacy_value = options[:before_seconds_ago] ||
-                     rails_config[:cleanup_preserved_jobs_before_seconds_ago] ||
-                     env['GOOD_JOB_CLEANUP_PRESERVED_JOBS_BEFORE_SECONDS_AGO']
-      return legacy_value.to_i if legacy_value.present?
-
-      DEFAULT_CLEANUP_PRESERVED_JOBS_BEFORE_SECONDS_AGO
+      (
+        options[:before_seconds_ago] ||
+          rails_config[:cleanup_preserved_jobs_before_seconds_ago] ||
+          env['GOOD_JOB_CLEANUP_PRESERVED_JOBS_BEFORE_SECONDS_AGO'] ||
+          DEFAULT_CLEANUP_PRESERVED_JOBS_BEFORE_SECONDS_AGO
+      ).to_i
     end
 
     # Number of seconds after finishing that a discarded job record is kept before
@@ -371,29 +371,26 @@ module GoodJob
     #
     # Set with +config.good_job.cleanup_discarded_jobs_after+ (+nil+ or +false+ keeps forever),
     # +GOOD_JOB_CLEANUP_DISCARDED_JOBS_AFTER+ (+false+ keeps forever), or the CLI's +--discarded-after+.
-    # When unset, falls back to the legacy +cleanup_discarded_jobs+ and
-    # +cleanup_discarded_jobs_before_seconds_ago+ settings, then to +default+.
-    # @param default [Integer, ActiveSupport::Duration, false, nil] value when nothing is configured
-    #   (default: {#cleanup_succeeded_jobs_after})
-    # @return [Integer, false, nil]
-    def cleanup_discarded_jobs_after(default: cleanup_succeeded_jobs_after)
-      new_value = lookup_cleanup_retention(:discarded_after, :cleanup_discarded_jobs_after, 'GOOD_JOB_CLEANUP_DISCARDED_JOBS_AFTER')
-      return new_value unless new_value.nil?
-      return false unless legacy_cleanup_discarded_jobs?
+    # When unset, falls back to the deprecated +cleanup_discarded_jobs+ and
+    # +cleanup_discarded_jobs_before_seconds_ago+ settings, then to {#cleanup_succeeded_jobs_after}.
+    # @return [Integer, false]
+    def cleanup_discarded_jobs_after
+      return false unless cleanup_discarded_jobs?
 
-      legacy_value = options[:discarded_before_seconds_ago] ||
-                     rails_config[:cleanup_discarded_jobs_before_seconds_ago] ||
-                     env['GOOD_JOB_CLEANUP_DISCARDED_JOBS_BEFORE_SECONDS_AGO']
-      return legacy_value.to_i if legacy_value.present?
-
-      default
+      cleanup_discarded_jobs_before_seconds_ago || cleanup_succeeded_jobs_after
     end
 
-    # Whether to automatically destroy discarded jobs that have been preserved.
+    # Whether discarded jobs may be destroyed. +false+ only when discarded jobs
+    # are themselves configured to be kept forever.
     # @deprecated Use {#cleanup_discarded_jobs_after}; +false+ means discarded jobs are kept forever.
     # @return [Boolean]
     def cleanup_discarded_jobs?
-      cleanup_discarded_jobs_after != false
+      configured = configured_discarded_retention
+      return configured != false unless configured.nil?
+      return rails_config[:cleanup_discarded_jobs] unless rails_config[:cleanup_discarded_jobs].nil?
+      return ActiveModel::Type::Boolean.new.cast(env['GOOD_JOB_CLEANUP_DISCARDED_JOBS']) unless env['GOOD_JOB_CLEANUP_DISCARDED_JOBS'].nil?
+
+      true
     end
 
     # Number of seconds to preserve succeeded jobs before automatic destruction.
@@ -404,11 +401,18 @@ module GoodJob
     end
 
     # Number of seconds to preserve discarded jobs before automatic destruction,
-    # or +nil+ when it is not configured separately from succeeded jobs.
+    # or +nil+ when no duration is configured separately from succeeded jobs.
     # @deprecated Use {#cleanup_discarded_jobs_after}.
     # @return [Integer, nil]
     def cleanup_discarded_jobs_before_seconds_ago
-      cleanup_discarded_jobs_after(default: nil) || nil
+      configured = configured_discarded_retention
+      return configured || nil unless configured.nil?
+
+      (
+        options[:discarded_before_seconds_ago] ||
+          rails_config[:cleanup_discarded_jobs_before_seconds_ago] ||
+          env['GOOD_JOB_CLEANUP_DISCARDED_JOBS_BEFORE_SECONDS_AGO']
+      )&.to_i
     end
 
     # Number of jobs a {Scheduler} will execute before automatically cleaning up preserved jobs.
@@ -587,6 +591,30 @@ module GoodJob
       MSG
     end
 
+    # Emits a deprecation warning for each cleanup setting that has been replaced by
+    # +cleanup_succeeded_jobs_after+ or +cleanup_discarded_jobs_after+ and is still
+    # set in the Rails config or environment.
+    # @return [void]
+    def warn_deprecated_cleanup_options
+      {
+        cleanup_preserved_jobs_before_seconds_ago: "`cleanup_succeeded_jobs_after`",
+        cleanup_discarded_jobs_before_seconds_ago: "`cleanup_discarded_jobs_after`",
+        cleanup_discarded_jobs: "`cleanup_discarded_jobs_after` (`false` keeps discarded jobs forever)",
+      }.each do |name, replacement|
+        env_var = "GOOD_JOB_#{name.to_s.upcase}"
+        sources = []
+        sources << "`config.good_job.#{name}`" unless rails_config[name].nil?
+        sources << "the `#{env_var}` environment variable" unless env[env_var].nil?
+
+        sources.each do |source|
+          GoodJob.deprecator.warn(<<~MSG.squish)
+            Configuring GoodJob with #{source} is deprecated and will be removed in the next major version.
+            Use #{replacement} instead.
+          MSG
+        end
+      end
+    end
+
     # Resolves lazily memoized values so the configuration can be frozen.
     # @return [self]
     def prepare_for_sharing
@@ -598,27 +626,47 @@ module GoodJob
 
     private
 
-    # Looks up a retention setting from CLI options, then Rails config, then env.
-    # @return [Integer, false, nil] seconds, +false+ to keep forever, or +nil+ when unset
-    def lookup_cleanup_retention(option_key, rails_key, env_key)
-      return cast_cleanup_retention(options[option_key]) unless options[option_key].nil?
-      return cast_cleanup_retention(rails_config[rails_key]) if rails_config.key?(rails_key)
-      return cast_cleanup_retention(env[env_key]) if env[env_key].present?
-
-      nil
+    # @return [Integer, false, nil] see {#configured_retention}
+    def configured_succeeded_retention
+      configured_retention(
+        options_key: :succeeded_after,
+        deprecated_options_key: :before_seconds_ago,
+        rails_config_key: :cleanup_succeeded_jobs_after,
+        env_var: 'GOOD_JOB_CLEANUP_SUCCEEDED_JOBS_AFTER'
+      )
     end
 
-    def cast_cleanup_retention(value)
-      return false if value.nil? || value == false || value.to_s.strip.downcase.in?(%w[false never])
-
-      value.to_i
+    # @return [Integer, false, nil] see {#configured_retention}
+    def configured_discarded_retention
+      configured_retention(
+        options_key: :discarded_after,
+        deprecated_options_key: :discarded_before_seconds_ago,
+        rails_config_key: :cleanup_discarded_jobs_after,
+        env_var: 'GOOD_JOB_CLEANUP_DISCARDED_JOBS_AFTER'
+      )
     end
 
-    def legacy_cleanup_discarded_jobs?
-      return rails_config[:cleanup_discarded_jobs] unless rails_config[:cleanup_discarded_jobs].nil?
-      return ActiveModel::Type::Boolean.new.cast(env['GOOD_JOB_CLEANUP_DISCARDED_JOBS']) unless env['GOOD_JOB_CLEANUP_DISCARDED_JOBS'].nil?
+    # Reads a retention period from the current (not deprecated) settings: options,
+    # then Rails config, then environment variable. A deprecated option given
+    # explicitly, such as a CLI flag, still overrides the Rails config and environment.
+    # @return [Integer, false, nil] seconds, +false+ to keep forever, or +nil+ when none are set
+    def configured_retention(options_key:, deprecated_options_key:, rails_config_key:, env_var:)
+      return cast_retention(options[options_key]) unless options[options_key].nil?
+      return unless rails_config.key?(rails_config_key) || env[env_var].present?
+      return options[deprecated_options_key].to_i if options[deprecated_options_key]
 
-      true
+      cast_retention(rails_config.key?(rails_config_key) ? rails_config[rails_config_key] : env[env_var])
+    end
+
+    # @return [Integer, false]
+    # @raise [ArgumentError] when a string is not a number, because +to_i+ would turn it
+    #   into +0+ and destroy every finished job.
+    def cast_retention(value)
+      return false if value.nil? || value == false
+      return value.to_i unless value.is_a?(String)
+      return false if value.strip.downcase.in?(%w[false never])
+
+      Float(value).to_i
     end
 
     # Reads a configuration value from one or more deprecated sources, emitting a

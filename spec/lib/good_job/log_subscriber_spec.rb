@@ -39,6 +39,24 @@ RSpec.describe GoodJob::LogSubscriber do
     end
   end
 
+  describe "#cleanup_preserved_jobs" do
+    let(:logs) { StringIO.new }
+
+    before { described_class.loggers << Logger.new(logs) }
+
+    it 'logs the timestamp that records finished before' do
+      event = ActiveSupport::Notifications::Event.new("", nil, nil, "id", { timestamp: "2026-01-01", destroyed_records_count: 2 })
+      subscriber.cleanup_preserved_jobs(event)
+      expect(logs.string).to include("destroyed 2 preserved job execution records finished before 2026-01-01.")
+    end
+
+    it 'omits the timestamp when succeeded jobs are kept forever' do
+      event = ActiveSupport::Notifications::Event.new("", nil, nil, "id", { timestamp: nil, destroyed_records_count: 2 })
+      subscriber.cleanup_preserved_jobs(event)
+      expect(logs.string).to include("destroyed 2 preserved job execution records.")
+    end
+  end
+
   describe "#enqueue_concurrency_limit_exceeded" do
     let(:logs) { StringIO.new }
     let(:job_class) { Class.new(ActiveJob::Base) { define_singleton_method(:name) { "MyJob" } } }
