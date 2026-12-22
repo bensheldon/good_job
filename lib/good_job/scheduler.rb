@@ -46,7 +46,7 @@ module GoodJob # :nodoc:
 
     # Create a new Scheduler.
     # @param performer The performer that executes tasks.
-    # @param max_threads Maximum number of threads in the pool.
+    # @param max_threads maximum number of threads to use to execute jobs
     # @param max_cache maximum number of scheduled jobs to cache in memory
     # @param warm_cache_on_initialize whether to warm the cache immediately, or manually by calling +warm_cache+
     # @param cleanup_interval_seconds number of seconds between cleaning up job records
@@ -276,11 +276,11 @@ module GoodJob # :nodoc:
     # Create the thread pool and timer set.
     #: -> void
     def create_executor
-      register_instance
       instrument("scheduler_create_pool", { performer_name: performer.name, max_threads: @executor_options[:max_threads] }) do
         @timer_set = TimerSet.new
         @executor = ThreadPoolExecutor.new(@executor_options)
       end
+      register_instance
     end
 
     # Schedule a task that runs the performer's next job.

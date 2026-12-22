@@ -49,21 +49,40 @@ RSpec.describe 'Batches' do
       expect(GoodJob::Job.exists?(standalone.job_id)).to be false
     end
 
-    it 'does not finish the job early when the retention callback adds it to a batch' do
-      review_batch = GoodJob::Batch.new
-      review_batch.save
-      finished_at_in_callback = :not_called
-      GoodJob.preserve_job_records = lambda do |job, _error, _event|
-        review_batch.add(job)
-        finished_at_in_callback = GoodJob::Job.where(id: job.provider_job_id).pick(:finished_at)
-        true
-      end
-      active_job = TestJob.perform_later
+    it 'finishes the original batch when its last job moves itself to another batch while performing' do
+      other_batch = GoodJob::Batch.new
+      other_batch.save
+      stub_const 'MovingJob', (Class.new(ActiveJob::Base) do
+        def perform(other_batch)
+          other_batch.add(self)
+        end
+      end)
+      batch = GoodJob::Batch.enqueue(on_success: "BatchCallbackJob", on_finish: "BatchCallbackJob") { MovingJob.perform_later(other_batch) }
+
+      # Perform only the batched job, leaving the callback jobs pending.
+      GoodJob.perform_inline(limit: 1)
+
+      expect(GoodJob::Job.where(batch_id: batch.id)).to be_empty
+      expect(GoodJob::Job.where(batch_id: other_batch.id).count).to eq 1
+      expect(batch.reload).to be_jobs_finished
+      expect(GoodJob::Job.where(batch_callback_id: batch.id, job_class: 'BatchCallbackJob', finished_at: nil).count).to eq 2
 
       GoodJob.perform_inline
 
-      expect(finished_at_in_callback).to be_nil
-      expect(GoodJob::Job.find(active_job.job_id)).to have_attributes(batch_id: review_batch.id, finished_at: be_present)
+      expect(batch.reload).to be_finished
+    end
+
+    it 'finishes the original batch when its last unfinished job is moved to another batch by another job' do
+      other_batch = GoodJob::Batch.new
+      other_batch.save
+      batch = GoodJob::Batch.new(on_success: "BatchCallbackJob")
+      scheduled_job = nil
+      batch.enqueue { scheduled_job = TestJob.set(wait: 1.hour).perform_later }
+
+      other_batch.add(scheduled_job)
+
+      expect(batch.reload).to be_jobs_finished
+      expect(GoodJob::Job.where(batch_callback_id: batch.id, job_class: 'BatchCallbackJob').count).to eq 1
     end
 
     it 'supports perform_all_later', skip: !ActiveJob.respond_to?(:perform_all_later) do
