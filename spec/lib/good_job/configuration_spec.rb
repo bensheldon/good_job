@@ -227,8 +227,44 @@ RSpec.describe GoodJob::Configuration do
     end
   end
 
+  describe 'deprecated cleanup environment variables' do
+    ['', '  '].each do |blank|
+      it "treats #{blank.inspect} as unset" do
+        configuration = described_class.new({}, env: {
+                                              'GOOD_JOB_CLEANUP_PRESERVED_JOBS_BEFORE_SECONDS_AGO' => blank,
+                                              'GOOD_JOB_CLEANUP_DISCARDED_JOBS_BEFORE_SECONDS_AGO' => blank,
+                                              'GOOD_JOB_CLEANUP_DISCARDED_JOBS' => blank,
+                                            })
+
+        expect(configuration).to have_attributes(
+          cleanup_succeeded_jobs_after: 14.days.to_i,
+          cleanup_discarded_jobs_after: 14.days.to_i,
+          cleanup_discarded_jobs_before_seconds_ago: nil,
+          cleanup_discarded_jobs?: true
+        )
+      end
+    end
+
+    it 'treats 0 as zero seconds' do
+      configuration = described_class.new({}, env: {
+                                            'GOOD_JOB_CLEANUP_PRESERVED_JOBS_BEFORE_SECONDS_AGO' => '0',
+                                            'GOOD_JOB_CLEANUP_DISCARDED_JOBS_BEFORE_SECONDS_AGO' => '0',
+                                          })
+      expect(configuration).to have_attributes(cleanup_succeeded_jobs_after: 0, cleanup_discarded_jobs_after: 0)
+    end
+  end
+
   describe '#warn_deprecated_cleanup_options' do
     before { allow(GoodJob.deprecator).to receive(:warn) }
+
+    it 'does not warn for blank environment variables' do
+      described_class.new({}, env: {
+                            'GOOD_JOB_CLEANUP_PRESERVED_JOBS_BEFORE_SECONDS_AGO' => '',
+                            'GOOD_JOB_CLEANUP_DISCARDED_JOBS_BEFORE_SECONDS_AGO' => '  ',
+                            'GOOD_JOB_CLEANUP_DISCARDED_JOBS' => '',
+                          }).warn_deprecated_cleanup_options
+      expect(GoodJob.deprecator).not_to have_received(:warn)
+    end
 
     it 'warns for each deprecated rails config and environment variable' do
       allow(Rails.application.config).to receive(:good_job).and_return({ cleanup_discarded_jobs: false, cleanup_preserved_jobs_before_seconds_ago: 5.days })
