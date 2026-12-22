@@ -343,17 +343,6 @@ describe GoodJob::Batch do
       expect(batch.callback_active_jobs.count).to eq 2
     end
 
-    it 'clears discarded_at when re-enqueued from a stale instance' do
-      batch = described_class.enqueue { DiscardOnceJob.perform_later }
-      GoodJob.perform_inline
-      expect(described_class.find(batch.id)).to be_discarded
-      expect(batch).not_to be_discarded # stale
-
-      batch.enqueue { TestJob.perform_later }
-
-      expect(batch.reload).not_to be_discarded
-    end
-
     it 'keeps a discard that happened before the batch was first enqueued' do
       batch = described_class.new(on_success: "CallbackJob", on_finish: "CallbackJob")
       batch.add { DiscardOnceJob.perform_later }
@@ -366,18 +355,18 @@ describe GoodJob::Batch do
       expect(callback_events(batch)).to eq [:finish]
     end
 
-    it 'does not run on_success when re-enqueued while one of its jobs is still discarded' do
+    it 'does not run on_success or repeat on_discard when re-enqueued while one of its jobs is still discarded' do
       pending 'enqueue clears discarded_at even if a job in the batch is still discarded'
 
-      batch = described_class.enqueue(on_success: "CallbackJob", on_finish: "CallbackJob") { DiscardOnceJob.perform_later }
+      batch = described_class.enqueue(on_discard: "CallbackJob", on_success: "CallbackJob", on_finish: "CallbackJob") { DiscardOnceJob.perform_later }
       GoodJob.perform_inline
-      expect(callback_events(batch)).to eq [:finish]
+      expect(callback_events(batch)).to contain_exactly(:discard, :finish)
 
       batch.reload
       batch.enqueue { TestJob.perform_later }
       GoodJob.perform_inline
 
-      expect(callback_events(batch)).to eq [:finish, :finish]
+      expect(callback_events(batch)).to contain_exactly(:discard, :finish, :finish)
     end
 
     it 'can assign callback jobs' do

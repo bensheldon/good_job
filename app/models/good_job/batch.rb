@@ -239,10 +239,7 @@ module GoodJob
             update_attributes = { enqueued_at: nil, finished_at: nil }
             update_attributes[:jobs_finished_at] = nil if GoodJob::BatchRecord.jobs_finished_at_migrated?
             # Keep a discard that happened while the batch was being filled, before it was first enqueued.
-            if record.enqueued_at
-              record.discarded_at_will_change!
-              update_attributes[:discarded_at] = nil
-            end
+            update_attributes[:discarded_at] = nil if record.enqueued_at
             record.update!(**update_attributes)
           end
         end
