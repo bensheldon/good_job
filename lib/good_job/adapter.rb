@@ -225,11 +225,12 @@ module GoodJob
     # is paused. This is intended to be called from within the context of a
     # performing job. Jobs can call this while performing via
     # `queue_adapter.stopping?` to support job continuations/iterations.
+    # Each call may query the database to check whether the job was force discarded.
     # @param active_job [ActiveJob::Base, nil]
     # @return [Symbol, false]
     def stopping?(active_job = nil)
       return :stopping if GoodJob.current_thread_shutting_down?
-      return :force_discarded if CurrentThread.job&.finished_at
+      return :force_discarded if current_job_force_discarded?
       return GoodJob::Setting.paused?(active_job: active_job) if GoodJob.configuration.enable_pauses && active_job
 
       false
@@ -295,6 +296,18 @@ module GoodJob
     end
 
     private
+
+    # Whether the job being performed on this thread was force discarded, e.g. from the Dashboard.
+    # A job isn't finished until it stops performing, so if its record is finished it was discarded elsewhere.
+    # Doesn't reload the job or assign +finished_at+ to it, because retrying the job would
+    # then save +finished_at: nil+ and undo the discard.
+    def current_job_force_discarded?
+      job = CurrentThread.job
+      return false unless job
+      return true if job.finished_at
+
+      GoodJob::Job.uncached { GoodJob::Job.where(id: job.id).pick(:finished_at) }.present?
+    end
 
     # The capsule is resolved on each use (rather than stored) so the adapter
     # remains Ractor-shareable. Only call from the main Ractor.

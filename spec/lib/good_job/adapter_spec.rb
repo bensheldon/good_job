@@ -364,6 +364,117 @@ RSpec.describe GoodJob::Adapter do
       end
     end
 
+    it 'does not query the database when no GoodJob job is performing' do
+      queries = []
+      ActiveSupport::Notifications.subscribed(->(*_args, payload) { queries << payload[:sql] }, 'sql.active_record') do
+        expect(adapter.stopping?).to be false
+      end
+
+      expect(queries).to be_empty
+    end
+
+    context 'when a performing job is force discarded through another connection' do
+      let(:started) { Concurrent::Event.new }
+      let(:discarded) { Concurrent::Event.new }
+      let(:results) { Concurrent::Array.new }
+
+      # Performs the next job in another thread, and force discards it while it is performing.
+      def force_discard_while_performing(active_job, lock_strategy: :advisory)
+        performing = rails_promise do
+          GoodJob::Job.perform_with_lock(lock_id: SecureRandom.uuid, lock_strategy: lock_strategy)
+        end
+        expect(started.wait(10)).to be true
+
+        GoodJob::Job.find(active_job.job_id).force_discard_job("Discarded in test")
+        discarded.set
+        performing.value!
+      ensure
+        discarded.set
+        performing&.wait(10)
+      end
+
+      GoodJob::Configuration::LOCK_STRATEGIES.each do |lock_strategy|
+        it "returns :force_discarded with the #{lock_strategy} lock strategy" do
+          stub_const('TestJob', Class.new(ActiveJob::Base)).class_exec(adapter, started, discarded, results) do |job_adapter, started, discarded, results|
+            self.queue_adapter = job_adapter
+
+            define_method(:perform) do
+              results << queue_adapter.stopping?
+              started.set
+              discarded.wait(10)
+              results << queue_adapter.stopping?
+            end
+          end
+          allow(GoodJob.configuration).to receive(:lock_strategy).and_return(lock_strategy)
+
+          force_discard_while_performing(TestJob.perform_later, lock_strategy: lock_strategy)
+
+          expect(results).to eq [false, :force_discarded]
+        end
+      end
+
+      it 'uses one query that bypasses the query cache, including in an open transaction' do
+        queries = Concurrent::Array.new
+        stub_const('TestJob', Class.new(ActiveJob::Base)).class_exec(adapter, started, discarded, results, queries) do |job_adapter, started, discarded, results, queries|
+          self.queue_adapter = job_adapter
+
+          define_method(:perform) do
+            GoodJob::Job.cache do
+              GoodJob::Job.transaction do
+                results << queue_adapter.stopping?
+                started.set
+                discarded.wait(10)
+
+                thread = Thread.current
+                subscriber = ->(*_args, payload) { queries << payload if Thread.current == thread && payload[:name] != 'SCHEMA' }
+                ActiveSupport::Notifications.subscribed(subscriber, 'sql.active_record') do
+                  results << queue_adapter.stopping?
+                end
+              end
+            end
+          end
+        end
+
+        force_discard_while_performing(TestJob.perform_later)
+
+        expect(results).to eq [false, :force_discarded]
+        expect(queries.size).to eq 1
+        expect(queries.first[:cached]).to be_blank
+      end
+
+      it 'interrupts a continuable job at its next checkpoint without resuming it' do
+        skip "ActiveJob::Continuable is not available in this Rails version" unless defined?(ActiveJob::Continuable)
+
+        stub_const('TestJob', Class.new(ActiveJob::Base)).class_exec(adapter, started, discarded, results) do |job_adapter, started, discarded, results|
+          include ActiveJob::Continuable
+
+          self.queue_adapter = job_adapter
+          self.resume_options = { wait: 0 }
+
+          define_method(:perform) do
+            step :process do |step|
+              results << :started
+              started.set
+              discarded.wait(10)
+              step.checkpoint!
+              results << :completed
+            end
+          end
+        end
+        active_job = TestJob.perform_later
+
+        force_discard_while_performing(active_job)
+        GoodJob.perform_inline
+
+        expect(results).to eq [:started]
+        expect(GoodJob::Job.find(active_job.job_id)).to have_attributes(
+          status: :discarded,
+          error: "GoodJob::Job::DiscardJobError: Discarded in test",
+          error_event: "discarded"
+        )
+      end
+    end
+
     context 'with pauses enabled' do
       before do
         allow(GoodJob.configuration).to receive(:enable_pauses).and_return(true)
