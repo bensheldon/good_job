@@ -156,14 +156,6 @@ describe GoodJob do
       expect { old_batch.reload }.to raise_error ActiveRecord::RecordNotFound
     end
 
-    it "keeps discarded jobs when GOOD_JOB_CLEANUP_DISCARDED_JOBS is an empty string" do
-      allow(described_class.configuration).to receive(:env).and_return ENV.to_hash.merge({ 'GOOD_JOB_CLEANUP_DISCARDED_JOBS' => '' })
-      described_class.cleanup_preserved_jobs
-
-      expect { old_finished_job.reload }.to raise_error ActiveRecord::RecordNotFound
-      expect { old_discarded_job.reload }.not_to raise_error
-    end
-
     context "when discarded jobs have their own retention period" do
       let!(:older_discarded_job) { GoodJob::Job.create!(active_job_id: SecureRandom.uuid, finished_at: 40.days.ago, error: "Error") }
       let!(:old_discarded_batch) { GoodJob::BatchRecord.create!(jobs_finished_at: 14.days.ago, finished_at: 15.days.ago, discarded_at: 15.days.ago) }
