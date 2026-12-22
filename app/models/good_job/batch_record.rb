@@ -125,16 +125,8 @@ module GoodJob
       Batch.within_thread(batch_id: nil, batch_callback_id: id) do
         next job_class.set(priority: callback_priority, queue: callback_queue_name).perform_later(to_batch, { event: event }) unless Job.enqueue_after_commit?(job_class)
 
-        # Rails 7.2+ only from here, where ActiveJob::Base#set exists and returns the job
-        job = job_class.new(to_batch, { event: event }).set(priority: callback_priority, queue: callback_queue_name)
-
-        # Skip EnqueueAfterTransactionCommit#raw_enqueue, which defers the insert, by calling Active Job's own.
-        raw_enqueue = ActiveJob::Enqueuing.instance_method(:raw_enqueue)
-        if ActiveJob::Enqueuing.private_method_defined?(:_raw_enqueue) # Rails 8.1+: raw_enqueue runs the enqueue callbacks
-          raw_enqueue.bind_call(job)
-        else # Rails 7.2, 8.0: enqueue runs the callbacks around raw_enqueue
-          job.run_callbacks(:enqueue) { raw_enqueue.bind_call(job) }
-        end
+        # Rails 7.2+ from here, where ActiveJob::Base#set exists and returns the job
+        Job.direct_enqueue(job_class.new(to_batch, { event: event }).set(priority: callback_priority, queue: callback_queue_name))
       end
     end
 
