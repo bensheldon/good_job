@@ -257,7 +257,7 @@ Opening a batch:
 - A discard from an earlier stage still counts. A batch that discarded a job in one stage, and is then enqueued again with jobs that succeed, runs `on_finish` and not `on_success`. It does not run `on_discard` again for that job.
 - Calling `Job#retry_job` on one discarded job of a batch whose jobs have finished opens the batch too, in the same way. The batch stays discarded while another of its jobs is discarded.
 - Calling `Batch#retry` on a discarded batch also opens it. The batch is no longer discarded. When its jobs have finished, the callbacks that are due run again. That includes `on_discard`, if a job is discarded again.
-- `enqueue` and `retry` reset the batch however old the caller's instance of it is. Neither one needs the caller to reload the batch first.
+- `retry` resets the batch however old the caller's instance of it is, and so does `enqueue`, which decides `discarded_at` from the batch's jobs and not from the instance. Neither one needs the caller to reload the batch first.
 - A batch that is still being filled runs no callbacks, whatever its jobs have done. A job that is discarded while the batch is filled still counts, and `on_discard` runs when the batch is enqueued. After that, a batch with no jobs runs `on_finish` and `on_success`.
 - `Batch.enqueue_all` behaves like `Batch#enqueue`. It runs no callbacks until it has added every job, and it checks the batch when it is done, even if concurrency limits refused every job.
 
@@ -319,7 +319,7 @@ The specification expects these things that today's code does not do. Each is a 
 5. A job that was added after the batch's jobs had finished changes nothing.
 6. The reset of `Batch#enqueue` clears `enqueued_at`. #1953 does this.
 7. `Batch#retry` writes every column of its reset, whatever the instance holds. #1957 does this.
-8. The reset of `Batch#enqueue` sets `discarded_at` from whether a job of the batch is discarded, with one query under the batch's lock. #1957 does this for the first enqueue only, which keeps a discard from while the batch was filled.
+8. The reset of `Batch#enqueue` sets `discarded_at` from whether a job of the batch is discarded, with one query under the batch's lock. #1957 keeps a discard from while the batch was filled, on the first enqueue only.
 9. `Job#discard_job` records the discard on the batch and makes a pass, like a worker.
 10. `Batch.enqueue_all` sets `enqueued_at` after it has added every job, and then makes a pass.
 11. A worker makes its pass on the batch that the job is in when it finishes.
@@ -334,6 +334,7 @@ The specification does not cover these things:
 - batches in a database that lacks the `jobs_finished_at` column
 - inline execution. The RSpec files use it, but the specification does not distinguish it.
 - more than one batch. A moved job's other batch is outside the specification.
+- job records that are not preserved. The specification keeps every job. When `preserve_job_records` deletes a discarded job, the query for other discarded jobs cannot see it. So `Job#retry_job` on another job, or `Batch#enqueue`, would clear `discarded_at`, and `on_success` could run although a job was discarded. This is a limit of the intended fix. It would not arise in `Batch#enqueue` if its reset only ever set `discarded_at` and left clearing it to the retries.
 
 ## `concurrency`
 
