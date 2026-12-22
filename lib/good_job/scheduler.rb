@@ -1,6 +1,7 @@
 # typed: true
 # frozen_string_literal: true
 
+require "concurrent/atomic/atomic_boolean"
 require "concurrent/executor/thread_pool_executor"
 require "concurrent/executor/timer_set"
 require "concurrent/future"
@@ -85,7 +86,7 @@ module GoodJob # :nodoc:
     end
 
     # Shut down the scheduler.
-    # This stops all threads in the thread pool.
+    # This stops all threads in the thread pool. Tasks that are waiting for a thread are dropped.
     # Use {#shutdown?} to determine whether threads have stopped.
     # @param timeout [Numeric, nil] Seconds to wait for actively executing jobs to finish
     #   * +nil+, the scheduler will trigger a shutdown but not wait for it to complete.
@@ -314,9 +315,30 @@ module GoodJob # :nodoc:
       @max_cache - cache_count
     end
 
-    # Custom sub-class of +Concurrent::ThreadPoolExecutor+ to add additional worker status.
+    # Custom sub-class of +Concurrent::ThreadPoolExecutor+ to add additional worker status
+    # and to drop queued tasks on shutdown.
     # @private
     class ThreadPoolExecutor < ::Concurrent::ThreadPoolExecutor
+      def initialize(...)
+        @drop_tasks = Concurrent::AtomicBoolean.new(false)
+        super
+      end
+
+      # Concurrent Ruby still runs tasks that were queued before a shutdown, so check again when the task starts.
+      # This reads a flag instead of calling +running?+ because on JRuby +kill+ holds the executor's
+      # lock while it waits for threads to finish, and +running?+ needs that lock.
+      # @return [Boolean]
+      def post
+        super { yield unless @drop_tasks.true? }
+      end
+
+      # Stop accepting tasks and drop the ones that have not started.
+      # @return [Boolean, nil]
+      def shutdown
+        @drop_tasks.make_true
+        super
+      end
+
       # Number of inactive threads available to execute tasks.
       # https://github.com/ruby-concurrency/concurrent-ruby/issues/684#issuecomment-427594437
       # @return [Integer]
