@@ -236,8 +236,8 @@ Usage:
   good_job cleanup_preserved_jobs
 
 Options:
-  [--succeeded-after=SECONDS]  # Destroy succeeded records finished more than this many seconds ago (env var: GOOD_JOB_CLEANUP_SUCCEEDED_JOBS_AFTER, default: 1209600 (14 days))
-  [--discarded-after=SECONDS]  # Destroy discarded records finished more than this many seconds ago (env var: GOOD_JOB_CLEANUP_DISCARDED_JOBS_AFTER, default: same as --succeeded-after)
+  [--cleanup-succeeded-jobs-after=SECONDS]  # Destroy succeeded records finished more than this many seconds ago (env var: GOOD_JOB_CLEANUP_SUCCEEDED_JOBS_AFTER, default: 1209600 (14 days))
+  [--cleanup-discarded-jobs-after=SECONDS]  # Destroy discarded records finished more than this many seconds ago (env var: GOOD_JOB_CLEANUP_DISCARDED_JOBS_AFTER, default: same as --cleanup-succeeded-jobs-after)
 
 Manually destroys preserved job records.
 
@@ -322,7 +322,7 @@ Available configuration options are:
     - `cleanup_preserved_jobs_before_seconds_ago` (`GOOD_JOB_CLEANUP_PRESERVED_JOBS_BEFORE_SECONDS_AGO`) is replaced by `cleanup_succeeded_jobs_after`.
     - `cleanup_discarded_jobs_before_seconds_ago` (`GOOD_JOB_CLEANUP_DISCARDED_JOBS_BEFORE_SECONDS_AGO`) is replaced by `cleanup_discarded_jobs_after`.
     - `cleanup_discarded_jobs = false` (`GOOD_JOB_CLEANUP_DISCARDED_JOBS=false`) is replaced by `cleanup_discarded_jobs_after = false`. `cleanup_discarded_jobs = true` is the default and can be removed.
-    - The `good_job cleanup_preserved_jobs` flags `--before-seconds-ago` and `--discarded-before-seconds-ago` are replaced by `--succeeded-after` and `--discarded-after`.
+    - The `good_job cleanup_preserved_jobs` flags `--before-seconds-ago` and `--discarded-before-seconds-ago` are replaced by `--cleanup-succeeded-jobs-after` and `--cleanup-discarded-jobs-after`.
 - `cleanup_interval_jobs` (integer) Number of jobs a Scheduler will execute before cleaning up preserved jobs. Defaults to `1000`. Disable with `false`. Can also be set with  the environment variable `GOOD_JOB_CLEANUP_INTERVAL_JOBS` and disabled with `0`).
 - `cleanup_interval_seconds` (integer) Number of seconds a Scheduler will wait before cleaning up preserved jobs. Defaults to `600` (10 minutes). Disable with `false`. Can also be set with  the environment variable `GOOD_JOB_CLEANUP_INTERVAL_SECONDS` and disabled with `0`).
 - `logger` ([Rails Logger](https://api.rubyonrails.org/classes/ActiveSupport/Logger.html)) lets you set a custom logger for GoodJob. It should be an instance of a Rails `Logger` (Default: `Rails.logger`).
@@ -1629,7 +1629,7 @@ It is also possible to manually trigger a cleanup of preserved job records:
 - For example, using the `good_job` command-line utility:
 
     ```bash
-    bundle exec good_job cleanup_preserved_jobs --succeeded-after=86400
+    bundle exec good_job cleanup_preserved_jobs --cleanup-succeeded-jobs-after=86400
     ```
 
 ### Write tests

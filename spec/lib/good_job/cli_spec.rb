@@ -272,9 +272,9 @@ RSpec.describe GoodJob::CLI do
       expect { old_finished_job.reload }.to raise_error ActiveRecord::RecordNotFound
     end
 
-    it 'accepts --succeeded-after and --discarded-after' do
+    it 'accepts --cleanup-succeeded-jobs-after and --cleanup-discarded-jobs-after' do
       old_discarded_job = GoodJob::Job.create!(active_job_id: SecureRandom.uuid, finished_at: 36.hours.ago, error: "Error")
-      cli = described_class.new([], { succeeded_after: 24.hours.to_i, discarded_after: 3.days.to_i }, {})
+      cli = described_class.new([], { cleanup_succeeded_jobs_after: 24.hours.to_i, cleanup_discarded_jobs_after: 3.days.to_i }, {})
 
       cli.cleanup_preserved_jobs
 
@@ -282,6 +282,27 @@ RSpec.describe GoodJob::CLI do
       expect { old_finished_job.reload }.to raise_error ActiveRecord::RecordNotFound
       expect { old_discarded_job.reload }.not_to raise_error
       expect(GoodJob.deprecator).not_to have_received(:warn)
+    end
+
+    it 'parses the new and deprecated flags from the command line' do
+      allow(GoodJob).to receive(:cleanup_preserved_jobs)
+
+      described_class.start(%w[cleanup_preserved_jobs --cleanup-succeeded-jobs-after=100 --cleanup-discarded-jobs-after=200])
+      expect(GoodJob.configuration).to have_attributes(cleanup_succeeded_jobs_after: 100, cleanup_discarded_jobs_after: 200)
+
+      GoodJob.configuration.options.clear
+      described_class.start(%w[cleanup_preserved_jobs --before-seconds-ago=300 --discarded-before-seconds-ago=400])
+      expect(GoodJob.configuration).to have_attributes(cleanup_succeeded_jobs_after: 300, cleanup_discarded_jobs_after: 400)
+    end
+
+    it 'shows only the new flags in help' do
+      expect { described_class.start(%w[help cleanup_preserved_jobs]) }.to output(
+        satisfy do |help|
+          help.include?('--cleanup-succeeded-jobs-after=SECONDS') &&
+            help.include?('--cleanup-discarded-jobs-after=SECONDS') &&
+            help.exclude?('before-seconds-ago')
+        end
+      ).to_stdout
     end
 
     it 'warns about the deprecated flags, which still override the new rails config' do
@@ -293,8 +314,8 @@ RSpec.describe GoodJob::CLI do
 
       expect { old_finished_job.reload }.to raise_error ActiveRecord::RecordNotFound
       expect { old_discarded_job.reload }.to raise_error ActiveRecord::RecordNotFound
-      expect(GoodJob.deprecator).to have_received(:warn).with(/`--before-seconds-ago` option is deprecated.*`--succeeded-after`/)
-      expect(GoodJob.deprecator).to have_received(:warn).with(/`--discarded-before-seconds-ago` option is deprecated.*`--discarded-after`/)
+      expect(GoodJob.deprecator).to have_received(:warn).with(/`--before-seconds-ago` option is deprecated.*`--cleanup-succeeded-jobs-after`/)
+      expect(GoodJob.deprecator).to have_received(:warn).with(/`--discarded-before-seconds-ago` option is deprecated.*`--cleanup-discarded-jobs-after`/)
     end
 
     it 'keeps discarded jobs for their own retention period' do

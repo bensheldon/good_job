@@ -351,7 +351,7 @@ module GoodJob
     # {GoodJob.cleanup_preserved_jobs} destroys it. +false+ keeps succeeded jobs forever.
     #
     # Set with +config.good_job.cleanup_succeeded_jobs_after+ (+nil+ or +false+ keeps forever),
-    # +GOOD_JOB_CLEANUP_SUCCEEDED_JOBS_AFTER+ (+false+ keeps forever), or the CLI's +--succeeded-after+.
+    # +GOOD_JOB_CLEANUP_SUCCEEDED_JOBS_AFTER+ (+false+ keeps forever), or the CLI's +--cleanup-succeeded-jobs-after+.
     # When unset, falls back to the deprecated +cleanup_preserved_jobs_before_seconds_ago+ settings, then 14 days.
     # @return [Integer, false]
     def cleanup_succeeded_jobs_after
@@ -370,7 +370,7 @@ module GoodJob
     # {GoodJob.cleanup_preserved_jobs} destroys it. +false+ keeps discarded jobs forever.
     #
     # Set with +config.good_job.cleanup_discarded_jobs_after+ (+nil+ or +false+ keeps forever),
-    # +GOOD_JOB_CLEANUP_DISCARDED_JOBS_AFTER+ (+false+ keeps forever), or the CLI's +--discarded-after+.
+    # +GOOD_JOB_CLEANUP_DISCARDED_JOBS_AFTER+ (+false+ keeps forever), or the CLI's +--cleanup-discarded-jobs-after+.
     # When unset, falls back to the deprecated +cleanup_discarded_jobs+ and
     # +cleanup_discarded_jobs_before_seconds_ago+ settings, then to {#cleanup_succeeded_jobs_after}.
     # @return [Integer, false]
@@ -629,7 +629,7 @@ module GoodJob
     # @return [Integer, false, nil] see {#configured_retention}
     def configured_succeeded_retention
       configured_retention(
-        options_key: :succeeded_after,
+        options_key: :cleanup_succeeded_jobs_after,
         deprecated_options_key: :before_seconds_ago,
         rails_config_key: :cleanup_succeeded_jobs_after,
         env_var: 'GOOD_JOB_CLEANUP_SUCCEEDED_JOBS_AFTER'
@@ -639,7 +639,7 @@ module GoodJob
     # @return [Integer, false, nil] see {#configured_retention}
     def configured_discarded_retention
       configured_retention(
-        options_key: :discarded_after,
+        options_key: :cleanup_discarded_jobs_after,
         deprecated_options_key: :discarded_before_seconds_ago,
         rails_config_key: :cleanup_discarded_jobs_after,
         env_var: 'GOOD_JOB_CLEANUP_DISCARDED_JOBS_AFTER'

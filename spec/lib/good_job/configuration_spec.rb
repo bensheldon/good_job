@@ -145,7 +145,7 @@ RSpec.describe GoodJob::Configuration do
 
     it 'uses the CLI option over the rails config and environment variable' do
       allow(Rails.application.config).to receive(:good_job).and_return({ cleanup_succeeded_jobs_after: 7.days })
-      configuration = described_class.new({ succeeded_after: 60 }, env: { 'GOOD_JOB_CLEANUP_SUCCEEDED_JOBS_AFTER' => '3600' })
+      configuration = described_class.new({ cleanup_succeeded_jobs_after: 60 }, env: { 'GOOD_JOB_CLEANUP_SUCCEEDED_JOBS_AFTER' => '3600' })
       expect(configuration.cleanup_succeeded_jobs_after).to eq 60
     end
 
@@ -192,7 +192,7 @@ RSpec.describe GoodJob::Configuration do
 
     it 'uses the environment variable and CLI option' do
       expect(described_class.new({}, env: { 'GOOD_JOB_CLEANUP_DISCARDED_JOBS_AFTER' => 'never' }).cleanup_discarded_jobs_after).to be false
-      expect(described_class.new({ discarded_after: 60 }, env: { 'GOOD_JOB_CLEANUP_DISCARDED_JOBS_AFTER' => 'false' }).cleanup_discarded_jobs_after).to eq 60
+      expect(described_class.new({ cleanup_discarded_jobs_after: 60 }, env: { 'GOOD_JOB_CLEANUP_DISCARDED_JOBS_AFTER' => 'false' }).cleanup_discarded_jobs_after).to eq 60
     end
 
     it 'maps the legacy settings' do
@@ -218,7 +218,7 @@ RSpec.describe GoodJob::Configuration do
     it 'lets a deprecated option override the new rails config, but not a new option' do
       allow(Rails.application.config).to receive(:good_job).and_return({ cleanup_discarded_jobs_after: false })
       expect(described_class.new({ discarded_before_seconds_ago: 100 }).cleanup_discarded_jobs_after).to eq 100
-      expect(described_class.new({ discarded_before_seconds_ago: 100, discarded_after: 60 }).cleanup_discarded_jobs_after).to eq 60
+      expect(described_class.new({ discarded_before_seconds_ago: 100, cleanup_discarded_jobs_after: 60 }).cleanup_discarded_jobs_after).to eq 60
     end
 
     it 'keeps discarded jobs when cleanup_discarded_jobs is false, even with a deprecated option' do
