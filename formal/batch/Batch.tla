@@ -106,6 +106,10 @@ define
   \* job that stays discarded does not run on_discard again.
   DiscardCallbackMeansDiscard == enq["discard"] > 0 => openDiscard
 
+  \* on_discard runs each time the batch goes from having no discarded job to
+  \* having one, and not for a discard while another job stays discarded.
+  DiscardOnFirst == enq["discard"] > 0 => discardDue
+
   \* A batch is finished only once its callback jobs have completed.
   FinishedAfterCallbacks == finishedAt => Outstanding = {}
 
@@ -170,7 +174,9 @@ define
         counts    == t \notin late \/ Mutant = "count_late_jobs"
         marks     == /\ isDiscard /\ counts /\ ~st.discardedAt
                      /\ Mutant # "discard_in_pass"
-        callNow   == /\ marks /\ OnDiscard /\ Mutant # "no_discard_callback"
+        again     == Mutant = "discard_while_marked" /\ isDiscard /\ counts /\ st.discardedAt
+        callNow   == /\ marks \/ again
+                     /\ OnDiscard /\ Mutant # "no_discard_callback"
                      /\ st.enqueuedAt \/ Mutant = "callbacks_while_filling"
         saved     == [st EXCEPT !.job = [st.job EXCEPT ![t] = outcome],
                                 !.discardedAt = st.discardedAt \/ marks]
@@ -212,14 +218,14 @@ define
 
   \* Batch#enqueue: the first transaction. On a batch that was enqueued
   \* before, it clears enqueued_at, jobs_finished_at and finished_at. On any
-  \* batch, it sets discarded_at if a job of the batch is discarded, and
-  \* clears it if none is. That includes a job that was added after the
-  \* batch's jobs had finished, which is part of the batch from now on.
+  \* batch, it sets discarded_at if a job of the batch is discarded, and never
+  \* clears it: only a retry does. That includes a job that was added after
+  \* the batch's jobs had finished, which is part of the batch from now on.
   EnqueueReset(st) ==
     LET clear == \/ Mutant = "clear_on_reopen" /\ st.enqueuedAt
                  \/ Mutant = "reset_clears_filling_discard" /\ ~st.enqueuedAt
     IN [st EXCEPT !.enqueuedAt = st.enqueuedAt /\ Mutant = "keep_enqueued_at",
-                  !.discardedAt = OthersDiscarded(st, "none") /\ ~clear,
+                  !.discardedAt = (st.discardedAt \/ OthersDiscarded(st, "none")) /\ ~clear,
                   !.jobsFinishedAt = FALSE, !.finishedAt = FALSE,
                   !.enq = IF st.enqueuedAt THEN [e \in Events |-> 0] ELSE st.enq]
 
@@ -493,7 +499,7 @@ Trouble:
 end process;
 
 end algorithm; *)
-\* BEGIN TRANSLATION (chksum(pcal) = "c07901a0" /\ chksum(tla) = "d24fadbe")
+\* BEGIN TRANSLATION (chksum(pcal) = "77481903" /\ chksum(tla) = "b2f36c83")
 VARIABLES job, late, enqueuedAt, discardedAt, jobsFinishedAt, finishedAt, 
           exists, opens, filling, cb, enq, openDiscard, discardDue, retried, 
           jobRetried, mem, due, missing, kills, pc
@@ -534,6 +540,10 @@ SuccessMeansNoneDiscarded == enq["success"] > 0 => ~AnyDiscarded
 
 
 DiscardCallbackMeansDiscard == enq["discard"] > 0 => openDiscard
+
+
+
+DiscardOnFirst == enq["discard"] > 0 => discardDue
 
 
 FinishedAfterCallbacks == finishedAt => Outstanding = {}
@@ -599,7 +609,9 @@ Save(t, outcome, st) ==
       counts    == t \notin late \/ Mutant = "count_late_jobs"
       marks     == /\ isDiscard /\ counts /\ ~st.discardedAt
                    /\ Mutant # "discard_in_pass"
-      callNow   == /\ marks /\ OnDiscard /\ Mutant # "no_discard_callback"
+      again     == Mutant = "discard_while_marked" /\ isDiscard /\ counts /\ st.discardedAt
+      callNow   == /\ marks \/ again
+                   /\ OnDiscard /\ Mutant # "no_discard_callback"
                    /\ st.enqueuedAt \/ Mutant = "callbacks_while_filling"
       saved     == [st EXCEPT !.job = [st.job EXCEPT ![t] = outcome],
                               !.discardedAt = st.discardedAt \/ marks]
@@ -648,7 +660,7 @@ EnqueueReset(st) ==
   LET clear == \/ Mutant = "clear_on_reopen" /\ st.enqueuedAt
                \/ Mutant = "reset_clears_filling_discard" /\ ~st.enqueuedAt
   IN [st EXCEPT !.enqueuedAt = st.enqueuedAt /\ Mutant = "keep_enqueued_at",
-                !.discardedAt = OthersDiscarded(st, "none") /\ ~clear,
+                !.discardedAt = (st.discardedAt \/ OthersDiscarded(st, "none")) /\ ~clear,
                 !.jobsFinishedAt = FALSE, !.finishedAt = FALSE,
                 !.enq = IF st.enqueuedAt THEN [e \in Events |-> 0] ELSE st.enq]
 

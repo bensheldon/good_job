@@ -34,6 +34,7 @@ These decisions shape every property in this document. Change this document firs
 - **A job that is waiting on a limit is not performed.** When it stops waiting, it is an ordinary job. Workers take it by priority like any other job. It has no place in line, and GoodJob does not reserve a released slot for it.
 - **GoodJob recovers an interrupted job and starts it again.** It stays the same job. If the job came from cron, that cron time still has exactly one job.
 - **`on_success` never runs while any job in the batch is discarded.** The maintainer decided this. It holds after `Job#retry_job`, after `Batch#retry`, and after jobs are added and the batch is enqueued again. The batch counts as discarded until every discarded job has been retried and has succeeded.
+- **`on_discard` runs each time a batch goes from having no discarded job to having one.** The maintainer decided this too. It does not run when a retried job is discarded again while another job stayed discarded. It does run again if every discarded job was retried first and then one is discarded.
 - **A batch records two moments.** The first is when all of its jobs have finished. The second is when the batch itself is finished, which is when its callback jobs have also completed.
 
 ## Faults that GoodJob must survive
@@ -244,6 +245,7 @@ A batch is "opened" when it is first enqueued, and again each time `enqueue` or 
 | `on_success` and `on_finish` wait for every job. | `CallbacksAfterJobs` |
 | `on_success` never runs while a job of the batch is discarded. | `SuccessMeansNoneDiscarded` |
 | If `on_discard` runs, then a job was discarded since the batch was opened. A job that stays discarded does not run `on_discard` again. | `DiscardCallbackMeansDiscard` |
+| `on_discard` runs only when the batch goes from having no discarded job to having one. | `DiscardOnFirst` |
 | A batch is finished only after its jobs have finished and its callback jobs have completed. | `FinishedAfterCallbacks` |
 | A callback job finds its batch. | `CallbackFindsBatch` |
 | GoodJob enqueues every callback that is due, in the end. `on_finish` is always due. `on_discard` is due when a job was discarded while no other job of the batch was discarded. `on_success` is due when no job of the batch is discarded. | `EventuallyCallbacks` |
@@ -272,8 +274,7 @@ Jobs and callbacks:
 - A job that will be retried has not finished, and the batch waits for it.
 - A job that is discarded from the dashboard counts like any other discarded job.
 - GoodJob enqueues `on_discard` when the first job in the batch is discarded. Other jobs may still be running at that point. GoodJob never enqueues `on_discard` before a job has been discarded.
-- After `Job#retry_job` clears the batch's discard mark, a new discard runs `on_discard` again, as it does after `Batch#retry`. This is our own choice in the specification.
-- Whether `on_discard` runs again when a retried job is discarded again while another job stays discarded is not decided. The specification does not run it, and no property depends on it.
+- `on_discard` runs each time the batch goes from having no discarded job to having one. After `Job#retry_job` or `Batch#retry` has retried every discarded job, a new discard runs it again. A retried job that is discarded again while another job stayed discarded does not.
 - Callback jobs that are enqueued together run in no guaranteed order. `on_finish` can run at the same time as `on_success` or `on_discard`.
 - A callback job that is discarded has completed, and the batch can finish. A callback job that raised an error and will be retried has not completed.
 
@@ -286,7 +287,7 @@ Jobs and callbacks:
 | `Perform` | The end of `Job#perform`. The job is saved as finished or as discarded. Or `Job#discard_job`, from the dashboard. In the same transaction, a discard is recorded on the batch as `discarded_at`, and `on_discard` is enqueued if the batch is enqueued. |
 | `Pass`, and `PassOn` | `BatchRecord#_continue_discard_or_finish`, on the batch that the job is in when it finishes. It runs from the `perform_unlocked` callback of a job or of a callback job. It is one transaction that holds the batch's advisory lock. |
 | **`callback`**, one for each callback | A callback job. `ActiveRecord.after_all_transactions_commit` inserts it if it was deferred. A worker performs it, and it deserializes its batch. The worker then makes its pass. |
-| **`enqueuer`** | `Batch#enqueue`, or `Batch.enqueue_all`. A first transaction resets the batch: on a batch that was enqueued before, it clears `enqueued_at`, `jobs_finished_at` and `finished_at`. Under the batch's lock, it sets `discarded_at` if a job of the batch is discarded, and clears it if none is. `AddJobs` adds the call's jobs one at a time, and a concurrency limit may refuse one. `Final` is a second transaction that sets `enqueued_at` and makes a pass. |
+| **`enqueuer`** | `Batch#enqueue`, or `Batch.enqueue_all`. A first transaction resets the batch: on a batch that was enqueued before, it clears `enqueued_at`, `jobs_finished_at` and `finished_at`. Under the batch's lock, it sets `discarded_at` if a job of the batch is discarded. It never clears `discarded_at`; only a retry does. `AddJobs` adds the call's jobs one at a time, and a concurrency limit may refuse one. `Final` is a second transaction that sets `enqueued_at` and makes a pass. |
 | **`retrier`** | `Batch#retry`. One transaction resets the batch, retries its discarded jobs, and makes a pass. |
 | **`jobRetrier`** | `Job#retry_job` on a discarded job, for example from the dashboard. In one transaction, under the batch's lock, it clears `discarded_at` if no other job of the batch is discarded. If the batch's jobs had finished, it also opens the batch again, as `Batch#retry` does. |
 | **`holder`** | Whoever holds the instance of `Batch` that `enqueue` and `retry` are called on. It may reload it. `mem` is what the instance holds. |
@@ -319,7 +320,7 @@ The specification expects these things that today's code does not do. Each is a 
 5. A job that was added after the batch's jobs had finished changes nothing.
 6. The reset of `Batch#enqueue` clears `enqueued_at`. #1953 does this.
 7. `Batch#retry` writes every column of its reset, whatever the instance holds. #1957 does this.
-8. The reset of `Batch#enqueue` sets `discarded_at` from whether a job of the batch is discarded, with one query under the batch's lock. #1957 keeps a discard from while the batch was filled, on the first enqueue only.
+8. The reset of `Batch#enqueue` sets `discarded_at` if a job of the batch is discarded, with one query under the batch's lock, and never clears it. Today it clears it. #1957 keeps a discard from while the batch was filled, on the first enqueue only.
 9. `Job#discard_job` records the discard on the batch and makes a pass, like a worker.
 10. `Batch.enqueue_all` sets `enqueued_at` after it has added every job, and then makes a pass.
 11. A worker makes its pass on the batch that the job is in when it finishes.
@@ -334,7 +335,7 @@ The specification does not cover these things:
 - batches in a database that lacks the `jobs_finished_at` column
 - inline execution. The RSpec files use it, but the specification does not distinguish it.
 - more than one batch. A moved job's other batch is outside the specification.
-- job records that are not preserved. The specification keeps every job. When `preserve_job_records` deletes a discarded job, the query for other discarded jobs cannot see it. So `Job#retry_job` on another job, or `Batch#enqueue`, would clear `discarded_at`, and `on_success` could run although a job was discarded. This is a limit of the intended fix. It would not arise in `Batch#enqueue` if its reset only ever set `discarded_at` and left clearing it to the retries.
+- job records that are not preserved. The specification keeps every job. When `preserve_job_records` deletes a discarded job, the query for other discarded jobs cannot see it. So `Job#retry_job` on another job, or `Batch#retry`, would clear `discarded_at`, and `on_success` could run although a job was discarded. This is a limit of the intended fix. `Batch#enqueue` is safe, because its reset never clears `discarded_at`.
 
 ## `concurrency`
 

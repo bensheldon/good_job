@@ -57,6 +57,7 @@ batch:
     - CallbacksAfterJobs
     - SuccessMeansNoneDiscarded
     - DiscardCallbackMeansDiscard
+    - DiscardOnFirst
     - FinishedAfterCallbacks
     - CallbackFindsBatch
     - EventuallyJobsFinished
@@ -89,6 +90,7 @@ batch:
     - { model: retry_job, mutant: retry_job_clears_always, violates: SuccessMeansNoneDiscarded }
     - { model: retry_job, mutant: retry_job_keeps_mark, violates: EventuallyCallbacks }
     - { model: restage, mutant: clear_on_reopen, violates: SuccessMeansNoneDiscarded }
+    - { model: retry_job, mutant: discard_while_marked, violates: DiscardOnFirst }
   reach:
     - { model: deferred_kills, invariant: NeverFinished }
     - { model: deferred_kills, invariant: NeverDeleted }

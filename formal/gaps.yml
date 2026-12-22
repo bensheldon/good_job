@@ -167,9 +167,9 @@
     Needs no fault. The maintainer decided that on_success never runs while a
     job of the batch is discarded, also after the batch is enqueued again. The
     reset of Batch#enqueue clears discarded_at whatever the jobs are, so the
-    next stage runs on_success. The fix is to set discarded_at in that reset
-    from whether a job of the batch is discarded, in the same transaction and
-    under the batch's lock. #1957 does not change this.
+    next stage runs on_success. The fix is for that reset never to clear
+    discarded_at, and to set it if a job of the batch is discarded, in the
+    same transaction and under the batch's lock. #1957 does not change this.
 
 - id: first-enqueue-forgets-discard
   title: The first enqueue of a batch forgets a job that was discarded while the batch was filled.
@@ -218,7 +218,8 @@
   issue: "#1941, comment of 2026-12-22"
   notes: >-
     Needs no fault. The worker holds the job with its old batch_id, and checks
-    the batch that the job left. #1957 adds a pending spec.
+    the batch that the job left. #1957 adds a pending spec. #1962 only logs a
+    warning when a running job is moved; the job still moves, so this stays.
 
 - id: retry-deferred-window
   title: Batch#retry can run callbacks before it retries the jobs, when their class enqueues after commit.
