@@ -68,3 +68,5 @@ module ::AdapterDefaultJob; end
 module ::DeferredJob; end
 module ::ImmediateJob; end
 module ::MovingJob; end
+module ::LateCallbackJob; end
+module ::ProbeJob; end

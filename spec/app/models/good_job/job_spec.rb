@@ -85,6 +85,29 @@ RSpec.describe GoodJob::Job do
         expect(described_class.enqueue_after_commit?(AdapterDefaultJob)).to be true
       end
     end
+
+    context 'when compared with what Active Job does' do
+      before do
+        stub_const 'ProbeJob', Class.new(ActiveJob::Base)
+        ProbeJob.queue_adapter = GoodJob::Adapter.new(execution_mode: :external)
+        allow(ActiveJob.deprecator).to receive(:warn) if ActiveJob.respond_to?(:deprecator)
+      end
+
+      [:always, :never, :default, true, false].product([true, false]).each do |value, adapter_setting|
+        it "matches Active Job for enqueue_after_transaction_commit = #{value.inspect} when GoodJob's enqueue_after_transaction_commit is #{adapter_setting}" do
+          ProbeJob.enqueue_after_transaction_commit = value
+          allow(GoodJob.configuration).to receive(:enqueue_after_transaction_commit).and_return(adapter_setting)
+
+          active_job_deferred = nil
+          ActiveRecord::Base.transaction do
+            ProbeJob.perform_later
+            active_job_deferred = !described_class.exists?(job_class: 'ProbeJob')
+          end
+
+          expect(described_class.enqueue_after_commit?(ProbeJob)).to eq active_job_deferred
+        end
+      end
+    end
   end
 
   describe '#id' do
@@ -282,6 +305,18 @@ RSpec.describe GoodJob::Job do
           expect(executions.map(&:error)).to eq ["TestJob::Error: TestJob::Error", "TestJob::Error: TestJob::Error", nil]
           expect(executions[0].finished_at).to be < executions[1].finished_at
           expect(executions[1].finished_at).to be < executions[2].finished_at
+        end
+
+        it 'executes the retry after the retry transaction commits', skip: !ActiveRecord.respond_to?(:after_all_transactions_commit) do
+          TestJob.enqueue_after_transaction_commit = Rails.gem_version < Gem::Version.new('8.0.0.alpha') ? :never : false
+          TestJob.queue_adapter = GoodJob::Adapter.new(execution_mode: :inline)
+          transaction_open_during_perform = []
+          TestJob.before_perform { transaction_open_during_perform << ActiveRecord::Base.connection.transaction_open? }
+
+          job.retry_job
+
+          expect(transaction_open_during_perform).to be_present.and all(be(false))
+          expect(job.reload).to be_finished
         end
 
         it 'executes and deletes the job when job records are not preserved' do
