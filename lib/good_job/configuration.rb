@@ -388,7 +388,10 @@ module GoodJob
       configured = configured_discarded_retention
       return configured != false unless configured.nil?
       return rails_config[:cleanup_discarded_jobs] unless rails_config[:cleanup_discarded_jobs].nil?
-      return ActiveModel::Type::Boolean.new.cast(env['GOOD_JOB_CLEANUP_DISCARDED_JOBS']) if env['GOOD_JOB_CLEANUP_DISCARDED_JOBS'].present?
+
+      # Unlike the other cleanup variables, a blank value is not treated as unset: an empty string has always
+      # kept discarded jobs forever, and treating it as unset would start destroying them.
+      return ActiveModel::Type::Boolean.new.cast(env['GOOD_JOB_CLEANUP_DISCARDED_JOBS']) unless env['GOOD_JOB_CLEANUP_DISCARDED_JOBS'].nil?
 
       true
     end
@@ -604,7 +607,9 @@ module GoodJob
         env_var = "GOOD_JOB_#{name.to_s.upcase}"
         sources = []
         sources << "`config.good_job.#{name}`" unless rails_config[name].nil?
-        sources << "the `#{env_var}` environment variable" if env[env_var].present?
+        # A blank value is unset, except for +cleanup_discarded_jobs+; see {#cleanup_discarded_jobs?}
+        env_set = name == :cleanup_discarded_jobs ? !env[env_var].nil? : env[env_var].present?
+        sources << "the `#{env_var}` environment variable" if env_set
 
         sources.each do |source|
           GoodJob.deprecator.warn(<<~MSG.squish)

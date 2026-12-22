@@ -233,7 +233,6 @@ RSpec.describe GoodJob::Configuration do
         configuration = described_class.new({}, env: {
                                               'GOOD_JOB_CLEANUP_PRESERVED_JOBS_BEFORE_SECONDS_AGO' => blank,
                                               'GOOD_JOB_CLEANUP_DISCARDED_JOBS_BEFORE_SECONDS_AGO' => blank,
-                                              'GOOD_JOB_CLEANUP_DISCARDED_JOBS' => blank,
                                             })
 
         expect(configuration).to have_attributes(
@@ -243,6 +242,22 @@ RSpec.describe GoodJob::Configuration do
           cleanup_discarded_jobs?: true
         )
       end
+    end
+
+    it 'keeps discarded jobs forever when GOOD_JOB_CLEANUP_DISCARDED_JOBS is an empty string' do
+      configuration = described_class.new({}, env: { 'GOOD_JOB_CLEANUP_DISCARDED_JOBS' => '' })
+      expect(configuration.cleanup_discarded_jobs_after).to be false
+      expect(configuration.cleanup_succeeded_jobs_after).to eq 14.days.to_i
+    end
+
+    it 'destroys discarded jobs when GOOD_JOB_CLEANUP_DISCARDED_JOBS is only whitespace' do
+      configuration = described_class.new({}, env: { 'GOOD_JOB_CLEANUP_DISCARDED_JOBS' => '  ' })
+      expect(configuration.cleanup_discarded_jobs_after).to eq 14.days.to_i
+    end
+
+    it 'prefers cleanup_discarded_jobs_after over a blank GOOD_JOB_CLEANUP_DISCARDED_JOBS' do
+      configuration = described_class.new({}, env: { 'GOOD_JOB_CLEANUP_DISCARDED_JOBS' => '', 'GOOD_JOB_CLEANUP_DISCARDED_JOBS_AFTER' => '100' })
+      expect(configuration.cleanup_discarded_jobs_after).to eq 100
     end
 
     it 'treats 0 as zero seconds' do
@@ -257,11 +272,17 @@ RSpec.describe GoodJob::Configuration do
   describe '#warn_deprecated_cleanup_options' do
     before { allow(GoodJob.deprecator).to receive(:warn) }
 
-    it 'does not warn for blank environment variables' do
+    it 'warns for a blank GOOD_JOB_CLEANUP_DISCARDED_JOBS, because it has an effect' do
+      ['', '  '].each do |blank|
+        described_class.new({}, env: { 'GOOD_JOB_CLEANUP_DISCARDED_JOBS' => blank }).warn_deprecated_cleanup_options
+      end
+      expect(GoodJob.deprecator).to have_received(:warn).with(/`GOOD_JOB_CLEANUP_DISCARDED_JOBS` environment variable is deprecated/).twice
+    end
+
+    it 'does not warn for blank retention environment variables' do
       described_class.new({}, env: {
                             'GOOD_JOB_CLEANUP_PRESERVED_JOBS_BEFORE_SECONDS_AGO' => '',
                             'GOOD_JOB_CLEANUP_DISCARDED_JOBS_BEFORE_SECONDS_AGO' => '  ',
-                            'GOOD_JOB_CLEANUP_DISCARDED_JOBS' => '',
                           }).warn_deprecated_cleanup_options
       expect(GoodJob.deprecator).not_to have_received(:warn)
     end
