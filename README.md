@@ -236,8 +236,8 @@ Usage:
   good_job cleanup_preserved_jobs
 
 Options:
-  [--before-seconds-ago=SECONDS]            # Destroy records finished more than this many seconds ago (env var: GOOD_JOB_CLEANUP_PRESERVED_JOBS_BEFORE_SECONDS_AGO, default: 1209600 (14 days))
-  [--discarded-before-seconds-ago=SECONDS]  # Destroy discarded records finished more than this many seconds ago (env var: GOOD_JOB_CLEANUP_DISCARDED_JOBS_BEFORE_SECONDS_AGO, default: same as --before-seconds-ago)
+  [--succeeded-after=SECONDS]  # Destroy succeeded records finished more than this many seconds ago (env var: GOOD_JOB_CLEANUP_SUCCEEDED_JOBS_AFTER, default: 1209600 (14 days))
+  [--discarded-after=SECONDS]  # Destroy discarded records finished more than this many seconds ago (env var: GOOD_JOB_CLEANUP_DISCARDED_JOBS_AFTER, default: same as --succeeded-after)
 
 Manually destroys preserved job records.
 
@@ -316,9 +316,9 @@ Available configuration options are:
 - `cron_graceful_restart_period` (integer seconds or `ActiveSupport::Duration`) when cron starts, attempt to re-enqueue jobs that would have been enqueued by cron within this time period (e.g. `1.minute`). This should match the expected downtime during deploys. Like enabling cron on multiple processes, this relies on cron-created job records being preserved to avoid re-enqueuing jobs that already ran, so it is ignored when `preserve_job_records` is `false` or `:on_unhandled_error`. It does not apply to a `cron` proc that returns a time, which already enqueues the runs it missed since its last job. Defaults to `nil` (disabled). You can also set this with the environment variable `GOOD_JOB_CRON_GRACEFUL_RESTART_PERIOD`.
 - `enable_listen_notify` (boolean) whether to enqueue and read jobs with Postgres LISTEN/NOTIFY. Defaults to `true`. You can also set this with the environment variable `GOOD_JOB_ENABLE_LISTEN_NOTIFY`.
 - `cron` (hash) cron configuration. Defaults to `{}`. You can also set this as a JSON string with the environment variable `GOOD_JOB_CRON`
-- `cleanup_discarded_jobs` (boolean) whether to destroy discarded jobs when cleaning up preserved jobs using the `$ good_job cleanup_preserved_jobs` CLI command or calling `GoodJob.cleanup_preserved_jobs`. Defaults to `true`. Can also be set with the environment variable `GOOD_JOB_CLEANUP_DISCARDED_JOBS`.
-- `cleanup_preserved_jobs_before_seconds_ago` (integer) number of seconds to preserve jobs when using the `$ good_job cleanup_preserved_jobs` CLI command or calling `GoodJob.cleanup_preserved_jobs`. Defaults to `1209600` (14 days). Can also be set with  the environment variable `GOOD_JOB_CLEANUP_PRESERVED_JOBS_BEFORE_SECONDS_AGO`.
-- `cleanup_discarded_jobs_before_seconds_ago` (integer) number of seconds to preserve discarded jobs, when they should be kept longer (or shorter) than other jobs. Has no effect when `cleanup_discarded_jobs` is `false`. Defaults to `nil`, which uses `cleanup_preserved_jobs_before_seconds_ago`. Can also be set with the environment variable `GOOD_JOB_CLEANUP_DISCARDED_JOBS_BEFORE_SECONDS_AGO`.
+- `cleanup_succeeded_jobs_after` (integer seconds, `ActiveSupport::Duration`, `nil`, or `false`) how long to keep succeeded job records before they are destroyed by automatic cleanup, the `$ good_job cleanup_preserved_jobs` CLI command, or `GoodJob.cleanup_preserved_jobs`. `nil` or `false` keeps them forever. Defaults to `14.days`. Can also be set with the environment variable `GOOD_JOB_CLEANUP_SUCCEEDED_JOBS_AFTER` (`false` keeps them forever).
+- `cleanup_discarded_jobs_after` (integer seconds, `ActiveSupport::Duration`, `nil`, or `false`) how long to keep discarded job records before they are destroyed. `nil` or `false` keeps them forever. Defaults to the value of `cleanup_succeeded_jobs_after`. Can also be set with the environment variable `GOOD_JOB_CLEANUP_DISCARDED_JOBS_AFTER` (`false` keeps them forever).
+- _Deprecated:_ `cleanup_preserved_jobs_before_seconds_ago` (`GOOD_JOB_CLEANUP_PRESERVED_JOBS_BEFORE_SECONDS_AGO`) is replaced by `cleanup_succeeded_jobs_after`; `cleanup_discarded_jobs_before_seconds_ago` (`GOOD_JOB_CLEANUP_DISCARDED_JOBS_BEFORE_SECONDS_AGO`) is replaced by `cleanup_discarded_jobs_after`; and `cleanup_discarded_jobs = false` (`GOOD_JOB_CLEANUP_DISCARDED_JOBS=false`) is replaced by `cleanup_discarded_jobs_after = false`. They still work in v4 when the new settings are not set, and will be removed in v5.
 - `cleanup_interval_jobs` (integer) Number of jobs a Scheduler will execute before cleaning up preserved jobs. Defaults to `1000`. Disable with `false`. Can also be set with  the environment variable `GOOD_JOB_CLEANUP_INTERVAL_JOBS` and disabled with `0`).
 - `cleanup_interval_seconds` (integer) Number of seconds a Scheduler will wait before cleaning up preserved jobs. Defaults to `600` (10 minutes). Disable with `false`. Can also be set with  the environment variable `GOOD_JOB_CLEANUP_INTERVAL_SECONDS` and disabled with `0`).
 - `logger` ([Rails Logger](https://api.rubyonrails.org/classes/ActiveSupport/Logger.html)) lets you set a custom logger for GoodJob. It should be an instance of a Rails `Logger` (Default: `Rails.logger`).
@@ -1605,8 +1605,8 @@ config.good_job.preserve_job_records = ->(error_event) { error_event == :discard
 GoodJob will automatically delete preserved job records after 14 days. The retention period, as well as the frequency GoodJob checks for deletable records can be configured:
 
 ```ruby
-config.good_job.cleanup_preserved_jobs_before_seconds_ago = 14.days
-config.good_job.cleanup_discarded_jobs_before_seconds_ago = 90.days # Optional: keep discarded jobs longer than the others.
+config.good_job.cleanup_succeeded_jobs_after = 14.days # `nil` or `false` keeps succeeded jobs forever.
+config.good_job.cleanup_discarded_jobs_after = 90.days # Optional: defaults to the succeeded value; `nil` or `false` keeps discarded jobs forever.
 config.good_job.cleanup_interval_jobs = 1_000 # Number of executed jobs between deletion sweeps.
 config.good_job.cleanup_interval_seconds = 10.minutes # Number of seconds between deletion sweeps.
 ```
@@ -1624,7 +1624,7 @@ It is also possible to manually trigger a cleanup of preserved job records:
 - For example, using the `good_job` command-line utility:
 
     ```bash
-    bundle exec good_job cleanup_preserved_jobs --before-seconds-ago=86400
+    bundle exec good_job cleanup_preserved_jobs --succeeded-after=86400
     ```
 
 ### Write tests

@@ -211,6 +211,31 @@ describe GoodJob do
       end
     end
 
+    context "when retention is configured with the consolidated settings" do
+      it "keeps discarded jobs forever when cleanup_discarded_jobs_after is false" do
+        allow(described_class.configuration).to receive(:env).and_return ENV.to_hash.merge({ 'GOOD_JOB_CLEANUP_DISCARDED_JOBS_AFTER' => 'false' })
+        described_class.cleanup_preserved_jobs
+
+        expect { old_finished_job.reload }.to raise_error ActiveRecord::RecordNotFound
+        expect { old_discarded_job.reload }.not_to raise_error
+      end
+
+      it "keeps succeeded jobs forever when cleanup_succeeded_jobs_after is false" do
+        allow(described_class.configuration).to receive(:env).and_return ENV.to_hash.merge({ 'GOOD_JOB_CLEANUP_SUCCEEDED_JOBS_AFTER' => 'false', 'GOOD_JOB_CLEANUP_DISCARDED_JOBS_AFTER' => 1.day.to_i.to_s })
+        described_class.cleanup_preserved_jobs
+
+        expect { old_finished_job.reload }.not_to raise_error
+        expect { old_batch.reload }.not_to raise_error
+        expect { old_discarded_job.reload }.to raise_error ActiveRecord::RecordNotFound
+      end
+
+      it "keeps everything finished when both are false" do
+        expect(described_class.cleanup_preserved_jobs(older_than: false, include_discarded: false)).to eq 0
+        expect { old_finished_job.reload }.not_to raise_error
+        expect { old_discarded_job.reload }.not_to raise_error
+      end
+    end
+
     it "does not delete batches until their callbacks have finished" do
       old_batch.update!(finished_at: nil)
       described_class.cleanup_preserved_jobs

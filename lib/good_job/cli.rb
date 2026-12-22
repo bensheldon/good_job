@@ -189,20 +189,30 @@ module GoodJob
       and this command is not required to be used.
 
     DESCRIPTION
+    method_option :succeeded_after,
+                  type: :numeric,
+                  banner: 'SECONDS',
+                  desc: "Destroy succeeded records finished more than this many seconds ago (env var: GOOD_JOB_CLEANUP_SUCCEEDED_JOBS_AFTER, default: 1209600 (14 days))"
+    method_option :discarded_after,
+                  type: :numeric,
+                  banner: 'SECONDS',
+                  desc: "Destroy discarded records finished more than this many seconds ago (env var: GOOD_JOB_CLEANUP_DISCARDED_JOBS_AFTER, default: same as --succeeded-after)"
     method_option :before_seconds_ago,
                   type: :numeric,
                   banner: 'SECONDS',
-                  desc: "Destroy records finished more than this many seconds ago (env var: GOOD_JOB_CLEANUP_PRESERVED_JOBS_BEFORE_SECONDS_AGO, default: 1209600 (14 days))"
+                  hide: true,
+                  desc: "Deprecated: use --succeeded-after"
     method_option :discarded_before_seconds_ago,
                   type: :numeric,
                   banner: 'SECONDS',
-                  desc: "Destroy discarded records finished more than this many seconds ago (env var: GOOD_JOB_CLEANUP_DISCARDED_JOBS_BEFORE_SECONDS_AGO, default: same as --before-seconds-ago)"
+                  hide: true,
+                  desc: "Deprecated: use --discarded-after"
 
     def cleanup_preserved_jobs
       set_up_application!
       GoodJob.configuration.options.merge!(options.symbolize_keys)
 
-      GoodJob.cleanup_preserved_jobs(older_than: GoodJob.configuration.cleanup_preserved_jobs_before_seconds_ago)
+      GoodJob.cleanup_preserved_jobs
     end
 
     no_commands do
