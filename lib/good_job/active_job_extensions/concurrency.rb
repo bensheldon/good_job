@@ -204,6 +204,28 @@ module GoodJob
           GoodJob::Job.transaction(requires_new: true, joinable: false) do
             # The rule's key is the advisory lock for the checks; the claim key names the counted scope.
             GoodJob::Job.advisory_lock_key(key, function: "pg_advisory_xact_lock") do
+              # Check the throttle before the limit so that a throttled job does not take a claim and then
+              # release it, which would promote a waiting job that is likely to be throttled too.
+              if throttle
+                throttle_limit = throttle[0]
+                throttle_period = throttle[1]
+
+                execution_base = Execution.joins(:job).merge(query_scope)
+
+                query = execution_base
+                        .where(Execution.arel_table[:created_at].gt(Execution.bind_value('created_at', throttle_period.ago, ActiveRecord::Type::DateTime)))
+
+                allowed_active_job_ids = query.where(error: nil).or(query.where.not(error: "GoodJob::ActiveJobExtensions::Concurrency::ThrottleExceededError: GoodJob::ActiveJobExtensions::Concurrency::ThrottleExceededError"))
+                                              .order(created_at: :asc)
+                                              .limit(throttle_limit)
+                                              .pluck(:active_job_id)
+
+                unless allowed_active_job_ids.include?(job.job_id)
+                  exceeded = :throttle
+                  next
+                end
+              end
+
               if limit
                 commit = true
                 if GoodJob::ConcurrencyClaim.table_exists?
@@ -229,26 +251,6 @@ module GoodJob
                     GoodJob::Job.where(active_job_id: job.job_id).update_all(performed_at: nil) # rubocop:disable Rails/SkipsModelValidations
                     next
                   end
-                end
-              end
-
-              if throttle
-                throttle_limit = throttle[0]
-                throttle_period = throttle[1]
-
-                execution_base = Execution.joins(:job).merge(query_scope)
-
-                query = execution_base
-                        .where(Execution.arel_table[:created_at].gt(Execution.bind_value('created_at', throttle_period.ago, ActiveRecord::Type::DateTime)))
-
-                allowed_active_job_ids = query.where(error: nil).or(query.where.not(error: "GoodJob::ActiveJobExtensions::Concurrency::ThrottleExceededError: GoodJob::ActiveJobExtensions::Concurrency::ThrottleExceededError"))
-                                              .order(created_at: :asc)
-                                              .limit(throttle_limit)
-                                              .pluck(:active_job_id)
-
-                unless allowed_active_job_ids.include?(job.job_id)
-                  exceeded = :throttle
-                  next
                 end
               end
             end
