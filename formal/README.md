@@ -516,7 +516,7 @@ A **task** is anything that runs on a scheduler's thread pool. A job task looks 
 
 The two properties about stats are close to their definitions in the specification, so they hold almost by construction. They are there to pin down what the numbers mean. The mutants `count_queued` and `idle_jobs_only` show that a different meaning would violate them.
 
-The specification expects one thing that today's code does not do, and it is a gap in `gaps.yml`. When a scheduler shuts down, the tasks that wait in its queue are dropped. Today `Concurrent::ThreadPoolExecutor` still runs them after `shutdown`, so a capsule that is shutting down can start new job tasks and take new jobs.
+Today's code does what the specification expects. #1943 made a scheduler create its thread pool before it registers itself, and #1954 made a scheduler drop the tasks that wait in its queue when it shuts down.
 
 The specification does not cover these things:
 

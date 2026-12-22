@@ -31,7 +31,7 @@ RSpec.describe "A capsule" do # rubocop:disable RSpec/DescribeClass
 
   # NoTaskAfterShutdown. A task waits in the pool's queue because every thread is busy. The
   # scheduler is asked to shut down, and then the busy thread finishes.
-  it "starts no task after its scheduler is asked to shut down", gap: "queued-task-runs-after-shutdown" do
+  it "starts no task after its scheduler is asked to shut down" do
     started = Concurrent::AtomicFixnum.new(0)
     release = Concurrent::Event.new
     performer = GoodJob::JobPerformer.new("*")
