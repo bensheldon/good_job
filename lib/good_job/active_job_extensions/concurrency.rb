@@ -1,9 +1,11 @@
-# typed: false
+# typed: true
 # frozen_string_literal: true
 
 module GoodJob
   module ActiveJobExtensions
     # Limits and throttles how many jobs run or enqueue at once.
+    # @requires_ancestor: ActiveJob::Base
+    # @requires_ancestor: GoodJob::ActiveJobExtensions::Labels
     module Concurrency
       extend ActiveSupport::Concern
 
@@ -122,7 +124,7 @@ module GoodJob
           label.to_s.strip.presence
         end
 
-        #: (ActiveJob::Base & GoodJob::ActiveJobExtensions::Labels job, untyped value) -> Numeric?
+        #: (ActiveJob::Base & GoodJob::ActiveJobExtensions::Labels job, untyped value) -> (Integer | Float)?
         def resolve_limit(job, value)
           return nil if value.nil?
 
@@ -152,7 +154,7 @@ module GoodJob
           end
         end
 
-        #: (String? label, untyped key) -> ActiveRecord::Relation
+        #: (String? label, untyped key) -> GoodJob::Job::PrivateRelation
         def query_scope(label, key)
           if label.present?
             GoodJob::Job.labeled(label)
@@ -163,12 +165,12 @@ module GoodJob
           end
         end
 
-        #: (Numeric? limit, Array[untyped]? throttle, ActiveJob::Base & GoodJob::ActiveJobExtensions::Labels job, untyped key, String? label, ?enqueue_limit_flag: bool) -> Symbol?
+        #: ((Integer | Float)? limit, Array[untyped]? throttle, ActiveJob::Base & GoodJob::ActiveJobExtensions::Labels job, untyped key, String? label, ?enqueue_limit_flag: bool) -> Symbol?
         def check_enqueue(limit, throttle, job, key, label, enqueue_limit_flag: false)
           return nil if label.present? && job.good_job_labels.none? { |job_label| job_label.to_s.strip == label }
 
           query_scope = query_scope(label, key)
-          exceeded = nil
+          exceeded = nil #: Symbol?
 
           GoodJob::Job.transaction(requires_new: true, joinable: false) do
             GoodJob::Job.advisory_lock_key(key, function: "pg_advisory_xact_lock") do
@@ -218,14 +220,14 @@ module GoodJob
           exceeded
         end
 
-        #: (Numeric? limit, Array[untyped]? throttle, ActiveJob::Base & GoodJob::ActiveJobExtensions::Labels job, untyped key, String? label) -> Symbol?
+        #: ((Integer | Float)? limit, Array[untyped]? throttle, ActiveJob::Base & GoodJob::ActiveJobExtensions::Labels job, untyped key, String? label) -> Symbol?
         def check_perform(limit, throttle, job, key, label)
           return nil if label.present? && job.good_job_labels.none? { |job_label| job_label.to_s.strip == label }
 
           query_scope = query_scope(label, key)
           claim_key = scoped_key(label, key)
-          exceeded = nil
-          commit = false
+          exceeded = nil #: Symbol?
+          commit = false #: bool
 
           GoodJob::Job.transaction(requires_new: true, joinable: false) do
             # The rule's key is the advisory lock for the checks; the claim key names the counted scope.
@@ -289,6 +291,8 @@ module GoodJob
       end
 
       # Methods prepended to the job class.
+      # @requires_ancestor: ActiveJob::Base
+      # @requires_ancestor: GoodJob::ActiveJobExtensions::Concurrency
       module Prepends
         # Restore the concurrency key from serialized job data.
         # @param job_data Serialized job data.
@@ -300,21 +304,23 @@ module GoodJob
       end
 
       included do
+        #: self as singleton(ActiveJob::Base)
         prepend Prepends
         include GoodJob::ActiveJobExtensions::Labels
 
         class_attribute :good_job_concurrency_config, instance_accessor: false, default: {}
         class_attribute :good_job_concurrency_rules, instance_accessor: false, default: []
-        attr_writer :good_job_concurrency_key
 
         wait_key = if ActiveJob.gem_version >= Gem::Version.new("7.1.0.a")
                      :polynomially_longer
                    else
                      :exponentially_longer
                    end
+        # Active Job accepts any Numeric for attempts, but its signature only allows Integer or Symbol.
+        infinite_attempts = Float::INFINITY #: as untyped
         retry_on(
           GoodJob::ActiveJobExtensions::Concurrency::ConcurrencyExceededError,
-          attempts: Float::INFINITY,
+          attempts: infinite_attempts,
           wait: wait_key
         )
 
@@ -322,23 +328,25 @@ module GoodJob
         # the job's other enqueue callbacks are present when the rules are checked.
         before_enqueue :_good_job_concurrency_before_enqueue
 
-        before_perform do |job|
+        before_perform do |active_job|
+          job = active_job #: as ActiveJob::Base & GoodJob::ActiveJobExtensions::Concurrency & GoodJob::ActiveJobExtensions::Labels
+          job_class = job.class #: as singleton(ActiveJob::Base) & GoodJob::ActiveJobExtensions::Concurrency::ClassMethods
           # Don't attempt to enforce concurrency limits with other queue adapters.
-          next unless job.class.queue_adapter.is_a?(GoodJob::Adapter)
+          next unless job_class.queue_adapter.is_a?(GoodJob::Adapter)
 
-          if CurrentThread.job.blank? || CurrentThread.job.active_job_id != job_id
-            logger.debug("Ignoring concurrency limits because the job is executed with `perform_now`.")
+          if CurrentThread.job.blank? || CurrentThread.job.active_job_id != job.job_id
+            job.logger.debug("Ignoring concurrency limits because the job is executed with `perform_now`.")
             next
           end
 
-          rules = job.class.good_job_concurrency_rules
+          rules = job_class.good_job_concurrency_rules
 
-          if job.class.good_job_concurrency_config.present?
+          if job_class.good_job_concurrency_config.present?
             legacy_key = job.good_job_concurrency_key
-            rules = [Rule.new(job.class.good_job_concurrency_config.merge(key: legacy_key)), *rules] if legacy_key.present?
+            rules = [Rule.new(job_class.good_job_concurrency_config.merge(key: legacy_key)), *rules] if legacy_key.present?
           end
 
-          exceeded = nil
+          exceeded = nil #: Symbol?
           rules.each do |rule|
             exceeded = rule.evaluate(job, :perform)
             break if exceeded
@@ -355,7 +363,9 @@ module GoodJob
         end
       end
 
-      class_methods do
+      # Class methods for jobs that include {Concurrency}.
+      # @requires_ancestor: singleton(ActiveJob::Base)
+      module ClassMethods
         # Whenever an enqueue callback is added, moves the concurrency check to the end of the
         # enqueue callback chain. The concurrency check then runs after enqueue callbacks that are
         # defined later in the class or its subclasses (e.g. a +before_enqueue+ that applies
@@ -469,13 +479,18 @@ module GoodJob
         end
       end
 
+      # Sets the concurrency key for this job.
+      #: untyped
+      attr_writer :good_job_concurrency_key
+
       # Whether the job is subject to enqueue-time concurrency checks
       # and so must be enqueued individually rather than in bulk.
       #: -> bool
       def good_job_enqueue_concurrency_controlled?
-        config = self.class.good_job_concurrency_config
+        job_class = self.class #: as singleton(ActiveJob::Base) & GoodJob::ActiveJobExtensions::Concurrency::ClassMethods
+        config = job_class.good_job_concurrency_config
         legacy = good_job_concurrency_key.present? && (config[:enqueue_limit] || config[:total_limit]).present?
-        legacy || Array(self.class.good_job_concurrency_rules).any?(&:enqueue_limited?)
+        legacy || Array(job_class.good_job_concurrency_rules).any?(&:enqueue_limited?)
       end
 
       # Existing or dynamically generated concurrency key
@@ -489,9 +504,10 @@ module GoodJob
       # @return concurrency key
       #: -> untyped
       def _good_job_concurrency_key
-        return _good_job_default_concurrency_key unless self.class.good_job_concurrency_config.key?(:key)
+        job_class = self.class #: as singleton(ActiveJob::Base) & GoodJob::ActiveJobExtensions::Concurrency::ClassMethods
+        return _good_job_default_concurrency_key unless job_class.good_job_concurrency_config.key?(:key)
 
-        key = self.class.good_job_concurrency_config[:key]
+        key = job_class.good_job_concurrency_config[:key]
         return if key.blank?
 
         key = instance_exec(&key) if key.respond_to?(:call)
@@ -512,23 +528,25 @@ module GoodJob
       #: -> void
       def _good_job_concurrency_before_enqueue
         # Don't attempt to enforce concurrency limits with other queue adapters.
-        return unless self.class.queue_adapter.is_a?(GoodJob::Adapter)
+        job_class = self.class #: as singleton(ActiveJob::Base) & GoodJob::ActiveJobExtensions::Concurrency::ClassMethods
+        return unless job_class.queue_adapter.is_a?(GoodJob::Adapter)
 
         # Always allow jobs to be retried because the current job's execution will complete momentarily
         return if CurrentThread.active_job_id == job_id
 
-        rules = self.class.good_job_concurrency_rules
+        rules = job_class.good_job_concurrency_rules
 
         # Only generate the concurrency key on the initial enqueue in case it is dynamic
-        if self.class.good_job_concurrency_config.present?
+        if job_class.good_job_concurrency_config.present?
           self.good_job_concurrency_key ||= _good_job_concurrency_key
           legacy_key = good_job_concurrency_key
-          rules = [Rule.new(self.class.good_job_concurrency_config.merge(key: legacy_key)), *rules] if legacy_key.present?
+          rules = [Rule.new(job_class.good_job_concurrency_config.merge(key: legacy_key)), *rules] if legacy_key.present?
         end
 
-        exceeded = nil
+        job = self #: as ActiveJob::Base & GoodJob::ActiveJobExtensions::Labels
+        exceeded = nil #: Symbol?
         rules.each do |rule|
-          exceeded = rule.evaluate(self, :enqueue)
+          exceeded = rule.evaluate(job, :enqueue)
           break if exceeded
         end
 

@@ -119,6 +119,7 @@ module GoodJob
                   banner: 'COUNT',
                   desc: "The number of queued jobs to select when polling for a job to run. (env var: GOOD_JOB_QUEUE_SELECT_LIMIT, default: 1000)"
 
+    # Starts the GoodJob process and runs jobs until it receives a signal to stop.
     #: -> void
     def start
       set_up_application!
@@ -203,6 +204,7 @@ module GoodJob
                   banner: 'SECONDS',
                   desc: "Destroy discarded records finished more than this many seconds ago (env var: GOOD_JOB_CLEANUP_DISCARDED_JOBS_BEFORE_SECONDS_AGO, default: same as --before-seconds-ago)"
 
+    # Destroys preserved job records that finished before the given time.
     #: -> void
     def cleanup_preserved_jobs
       set_up_application!

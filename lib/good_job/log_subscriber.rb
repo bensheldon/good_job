@@ -333,7 +333,7 @@ module GoodJob
       # Represents all the loggers attached to {LogSubscriber} with a single
       # logging interface. Writing to this logger is a shortcut for writing to
       # each of the loggers in {LogSubscriber.loggers}.
-      #: -> Logger
+      #: -> (Logger | ActiveSupport::BroadcastLogger)
       def logger
         @_logger ||= if defined?(ActiveSupport::BroadcastLogger)
                        ActiveSupport::BroadcastLogger.new.tap { |broadcast| broadcast.broadcast_to(*loggers) }

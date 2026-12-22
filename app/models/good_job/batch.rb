@@ -57,7 +57,7 @@ module GoodJob
     # @param properties Additional properties to be stored on the batch
     # @yield Enqueue jobs within the block to add them to the batch
     # @return The enqueued batch.
-    #: (?Array[ActiveJob::Base] active_jobs, **untyped properties) ?{ () -> void } -> GoodJob::Batch
+    #: (?Array[ActiveJob::Base] | ActiveJob::Base | nil active_jobs, **untyped properties) ?{ () -> void } -> GoodJob::Batch
     def self.enqueue(active_jobs = [], **properties, &block)
       new.tap do |batch|
         batch.enqueue(active_jobs, **properties, &block)
@@ -252,7 +252,7 @@ module GoodJob
     # @param properties Properties to assign to the batch.
     # @yield Enqueue jobs within the block to add them to the batch.
     # @return Active jobs added to the batch
-    #: (?Array[ActiveJob::Base] active_jobs, **untyped properties) ?{ () -> void } -> Array[ActiveJob::Base]
+    #: (?Array[ActiveJob::Base] | ActiveJob::Base | nil active_jobs, **untyped properties) ?{ () -> void } -> Array[ActiveJob::Base]
     def enqueue(active_jobs = [], **properties, &block)
       assign_properties(properties)
       if record.new_record?

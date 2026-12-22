@@ -104,6 +104,9 @@ module GoodJob
 
     # @requires_ancestor: singleton(ActiveRecord::Base)
     module ClassMethods
+      # Whether the database supports +websearch_to_tsquery+, which needs PostgreSQL 11 or later.
+      # The result is cached for the class.
+      #: -> bool
       def database_supports_websearch_to_tsquery?
         return @_database_supports_websearch_to_tsquery if defined?(@_database_supports_websearch_to_tsquery)
 

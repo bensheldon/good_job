@@ -474,10 +474,11 @@ module GoodJob
 
     # Claims and performs a job using SELECT FOR UPDATE SKIP LOCKED.
     # No session-level advisory locks are acquired.
-    # @param lock_id [String] Process UUID used as the lock identifier
-    # @param parsed_queues [Hash] Optional parsed queue config
+    # @param lock_id Process UUID used as the lock identifier
+    # @param parsed_queues Optional parsed queue config
     # @yield [Job, nil] The claimed job, or nil if none found
-    # @return [ExecutionResult, nil]
+    # @return The result of performing the job, or +nil+ if no job was found.
+    #: (lock_id: String?, ?parsed_queues: Hash[Symbol, untyped]?) ?{ (GoodJob::Job?) -> void } -> GoodJob::ExecutionResult?
     def self.perform_with_skip_locked(lock_id:, parsed_queues: nil, &block)
       unfinished.where(locked_by_id: nil)
                 .dequeueing_ordered(parsed_queues)
@@ -497,10 +498,11 @@ module GoodJob
 
     # Claims and performs a job using SELECT FOR UPDATE SKIP LOCKED combined with
     # a session-level advisory lock for pg_locks visibility.
-    # @param lock_id [String] Process UUID used as the lock identifier
-    # @param parsed_queues [Hash] Optional parsed queue config
+    # @param lock_id Process UUID used as the lock identifier
+    # @param parsed_queues Optional parsed queue config
     # @yield [Job, nil] The claimed job, or nil if none found
-    # @return [ExecutionResult, nil]
+    # @return The result of performing the job, or +nil+ if no job was found.
+    #: (lock_id: String?, ?parsed_queues: Hash[Symbol, untyped]?) ?{ (GoodJob::Job?) -> void } -> GoodJob::ExecutionResult?
     def self.perform_with_hybrid_lock(lock_id:, parsed_queues: nil, &block)
       unfinished.where(locked_by_id: nil)
                 .dequeueing_ordered(parsed_queues)
