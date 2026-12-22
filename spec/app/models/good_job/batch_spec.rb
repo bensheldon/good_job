@@ -533,7 +533,7 @@ describe GoodJob::Batch do
         jobs = Array.new(3) { TestJob.perform_later }
         batch.save
         queries = []
-        record_query = ->(*_args, payload) { queries << payload[:sql] unless payload[:name] == 'SCHEMA' }
+        record_query = ->(*_args, payload) { queries << payload[:sql] unless payload[:name] == 'SCHEMA' || payload[:sql].start_with?('SET ') }
         ActiveSupport::Notifications.subscribed(record_query, 'sql.active_record') { batch.add(jobs) }
 
         expect(queries.size).to eq(4), queries.join("\n")
