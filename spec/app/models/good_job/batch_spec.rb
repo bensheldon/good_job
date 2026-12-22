@@ -319,6 +319,26 @@ describe GoodJob::Batch do
       expect { batch.enqueue(TestJob.new) }.to change(batch, :enqueued_at).and change(batch, :finished_at).to(nil)
     end
 
+    it 'does not finish a re-enqueued batch before its new jobs are added' do
+      batch = described_class.new(on_finish: "CallbackJob")
+      batch.enqueue { TestJob.perform_later }
+      GoodJob.perform_inline(limit: 1) # the job finishes and enqueues the first on_finish callback job
+      expect(batch.callback_active_jobs.count).to eq 1
+
+      # The first callback job finishes after the re-enqueue has reset the batch but before it adds the new job.
+      allow(batch).to receive(:add).and_wrap_original do |original, *args, &block|
+        GoodJob.perform_inline(limit: 1)
+        original.call(*args, &block)
+      end
+      batch.enqueue { TestJob.perform_later }
+
+      expect(batch.callback_active_jobs.count).to eq 1
+      expect(batch.reload.jobs_finished_at).to be_nil
+
+      GoodJob.perform_inline
+      expect(batch.callback_active_jobs.count).to eq 2
+    end
+
     it 'can assign callback jobs' do
       batch = described_class.new
       batch.enqueue(on_finish: TestJob, on_success: TestJob, on_discard: TestJob)
