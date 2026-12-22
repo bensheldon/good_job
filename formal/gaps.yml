@@ -92,7 +92,10 @@
     Needs no fault, only two jobs that finish at about the same time. It can
     enqueue on_success for a batch with a discarded job, enqueue on_discard on
     a batch that is already finished, or never enqueue on_discard. #1937 does
-    not change this.
+    not change this. The specification records the discard on the batch in the
+    transaction that saves the discarded job. Reading all of the batch's jobs
+    instead would count a discard from before the batch was enqueued again
+    (the mutant read_all_jobs), and could not see jobs that were not preserved.
 
 - id: batch-finishes-before-deferred-callback
   title: A batch can finish before its callback job is inserted.
@@ -133,6 +136,115 @@
   notes: >-
     Needs no fault. The README says that `add` adds a job without running the
     batch's callbacks again.
+
+- id: reenqueue-keeps-enqueued-at
+  title: Enqueuing a batch again can run its callbacks before the new jobs are added.
+  cause: code
+  properties: [NoCallbacksWhileFilling]
+  issue: "#1941, comment of 2026-12-22 (acatighera)"
+  notes: >-
+    Needs no fault. Batch#enqueue resets the batch in one transaction, adds the
+    jobs, and sets enqueued_at in a second transaction. The reset keeps
+    enqueued_at, so a pass in between finds the batch enqueued with no
+    unfinished jobs. A regression from #1454. #1953 fixes it, and #1957
+    includes that fix.
+
+- id: stale-batch-retry
+  title: Batch#retry on an instance that was not reloaded does not reset the batch.
+  cause: code
+  properties: [JobsFinishedRecorded]
+  issue: "#1941, comment of 2026-12-22"
+  notes: >-
+    Needs no fault. Rails writes only the columns that changed in memory, and
+    an instance from before the discard holds nil already. The jobs are
+    retried, and the batch stays discarded and finished. #1957 fixes it.
+
+- id: stale-batch-enqueue
+  title: Batch#enqueue on an instance that was not reloaded keeps discarded_at.
+  cause: code
+  properties: [DiscardCallbackMeansDiscard, EventuallyCallbacks]
+  issue: "#1941, comment of 2026-12-22"
+  notes: >-
+    The same cause as stale-batch-retry. The enqueue writes the other columns
+    whatever the instance holds, and not discarded_at. #1957 fixes it.
+
+- id: first-enqueue-forgets-discard
+  title: The first enqueue of a batch forgets a job that was discarded while the batch was filled.
+  cause: code
+  properties: [SuccessMeansNoneDiscarded]
+  issue: "#1941, comment of 2026-12-22"
+  notes: >-
+    Needs no fault. A batch that `add` saved goes through the same reset as one
+    that is enqueued again, and the reset clears discarded_at. on_success then
+    runs. From #1454. #1957 fixes it.
+
+- id: dashboard-discard-skips-batch
+  title: Discarding a job from the dashboard never checks its batch.
+  cause: code
+  properties: [EventuallyJobsFinished, EventuallyFinished, SuccessMeansNoneDiscarded]
+  issue: "#1941, comment of 2026-12-22"
+  notes: >-
+    Needs no fault. If it was the last unfinished job, the batch never
+    finishes. Otherwise a later pass finds no discard and runs on_success.
+    #1957 adds pending specs and does not fix it.
+
+- id: enqueue-all-enqueued-before-jobs
+  title: Batch.enqueue_all can run callbacks before it has added all of the batch's jobs.
+  cause: code
+  properties: [NoCallbacksWhileFilling]
+  issue: "#1941, comment of 2026-12-22"
+  notes: >-
+    Needs no fault. enqueue_all inserts the batch with enqueued_at, and then
+    adds concurrency-limited jobs one at a time. In inline mode it happens
+    every time. #1957 adds a pending spec and does not fix it.
+
+- id: enqueue-all-skips-final-pass
+  title: Batch.enqueue_all never finishes a batch when concurrency limits refuse all of its jobs.
+  cause: code
+  properties: [EventuallyFinished, EventuallyJobsFinished]
+  issue: "#1941, comment of 2026-12-22"
+  notes: >-
+    Needs no fault. enqueue_all checks only the batches that had no jobs to
+    start with. Batch#enqueue checks every batch. #1957 adds a pending spec and
+    does not fix it.
+
+- id: moved-job-checks-old-batch
+  title: A running job that is moved into a batch makes its worker check the batch that it left.
+  cause: undecided
+  properties: [EventuallyFinished, EventuallyJobsFinished]
+  issue: "#1941, comment of 2026-12-22"
+  notes: >-
+    Needs no fault. The worker holds the job with its old batch_id. It may be
+    reasonable to accept as a limitation. #1957 adds a pending spec.
+
+- id: retry-deferred-window
+  title: Batch#retry can run callbacks before it retries the jobs, when their class enqueues after commit.
+  cause: code
+  properties: [NoCallbacksWhileFilling]
+  issue: "#1941, comment of 2026-12-22"
+  notes: >-
+    The reset commits before the jobs are retried, and a pass in between finds
+    no unfinished jobs. It enqueues on_success and on_finish early. No PR
+    changes it.
+
+- id: missing-callback-class-strands-batch
+  title: A batch whose callback class cannot be loaded never records that its jobs finished.
+  cause: undecided
+  properties: [EventuallyJobsFinished]
+  issue: "#1941, comment of 2026-12-22"
+  notes: >-
+    The pass raises NameError and rolls back, and nothing makes it again. What
+    GoodJob should do instead is not decided, for example skip the callback and
+    log it, so the specification does not cover it.
+
+- id: retry-job-does-not-reopen-batch
+  title: Retrying one discarded job of a batch with Job#retry_job does not open the batch again.
+  cause: undecided
+  properties: [EventuallyCallbacks]
+  issue: "Found in the review of #1953; not on #1941"
+  notes: >-
+    Whether retrying one job should open its batch again, as Batch#retry does,
+    is not decided, so the specification does not cover it.
 
 # --- concurrency controls ---------------------------------------------------
 
