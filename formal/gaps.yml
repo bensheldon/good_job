@@ -210,12 +210,12 @@
 
 - id: moved-job-checks-old-batch
   title: A running job that is moved into a batch makes its worker check the batch that it left.
-  cause: undecided
+  cause: code
   properties: [EventuallyFinished, EventuallyJobsFinished]
   issue: "#1941, comment of 2026-12-22"
   notes: >-
-    Needs no fault. The worker holds the job with its old batch_id. It may be
-    reasonable to accept as a limitation. #1957 adds a pending spec.
+    Needs no fault. The worker holds the job with its old batch_id, and checks
+    the batch that the job left. #1957 adds a pending spec.
 
 - id: retry-deferred-window
   title: Batch#retry can run callbacks before it retries the jobs, when their class enqueues after commit.
@@ -229,22 +229,25 @@
 
 - id: missing-callback-class-strands-batch
   title: A batch whose callback class cannot be loaded never records that its jobs finished.
-  cause: undecided
+  cause: accepted
   properties: [EventuallyJobsFinished]
   issue: "#1941, comment of 2026-12-22"
   notes: >-
-    The pass raises NameError and rolls back, and nothing makes it again. What
-    GoodJob should do instead is not decided, for example skip the callback and
-    log it, so the specification does not cover it.
+    A limit that we keep. The pass raises NameError and rolls back, and
+    nothing makes it again, so the batch never records that its jobs finished.
+    The specification does not cover it. Its example asserts what GoodJob does
+    today, and passes.
 
 - id: retry-job-does-not-reopen-batch
   title: Retrying one discarded job of a batch with Job#retry_job does not open the batch again.
-  cause: undecided
-  properties: [EventuallyCallbacks]
+  cause: code
+  properties: [JobsFinishedRecorded]
   issue: "Found in the review of #1953; not on #1941"
   notes: >-
-    Whether retrying one job should open its batch again, as Batch#retry does,
-    is not decided, so the specification does not cover it.
+    Needs no fault. Retrying one discarded job of a batch whose jobs had
+    finished leaves the batch discarded and finished while the job runs again,
+    so its callbacks never run again. Job#retry_job should open the batch
+    again, as Batch#retry does.
 
 # --- concurrency controls ---------------------------------------------------
 

@@ -88,6 +88,7 @@ batch:
     - { model: enqueue_all, mutant: enqueue_all_marks_early, violates: NoCallbacksWhileFilling }
     - { model: enqueue_all, mutant: enqueue_all_no_pass, violates: EventuallyFinished }
     - { model: moved, mutant: pass_old_batch, violates: EventuallyFinished }
+    - { model: retry_job, mutant: retry_job_no_reopen, violates: JobsFinishedRecorded }
   reach:
     - { model: deferred_kills, invariant: NeverFinished }
     - { model: deferred_kills, invariant: NeverDeleted }
@@ -102,6 +103,7 @@ batch:
     - { model: enqueue_all, invariant: NeverRejected }
     - { model: dashboard, invariant: NeverFinished }
     - { model: moved, invariant: NeverFinished }
+    - { model: retry_job, invariant: NeverJobRetried }
 
 concurrency:
   module: Concurrency

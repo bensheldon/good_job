@@ -19,6 +19,7 @@ CONSTANTS
   EnqueueAll,   \* the batch is created by Batch.enqueue_all
   MaxOpens,     \* how many times the batch may be enqueued
   Retries,      \* how many times Batch#retry may be called
+  RetryJob,     \* one discarded job may be retried with Job#retry_job
   Dashboard,    \* a job may be discarded from the dashboard
   Stale,        \* whoever enqueues or retries the batch may hold an instance that was not reloaded
   OnDiscard, OnSuccess, OnFinish,  \* which callbacks the batch has
@@ -386,6 +387,24 @@ RetryDone:
   skip;
 end process;
 
+\* Whoever calls Job#retry_job on one discarded job of the batch, as the
+\* dashboard does. If the batch's jobs had finished, the same transaction
+\* opens the batch again, as Batch#retry does.
+fair process jobRetrier = "jobRetrier"
+begin
+RetryOne:
+  await RetryJob /\ exists /\ ~filling /\ \E j \in AllJobs : job[j] = "discarded";
+  with j \in {k \in AllJobs : job[k] = "discarded"} do
+    if jobsFinishedAt /\ Mutant # "retry_job_no_reopen" then
+      apply([RetryReset(Cur) EXCEPT !.job = [job EXCEPT ![j] = "queued"]]);
+      late := {};
+      openDiscard := FALSE;
+    else
+      job[j] := "queued";
+    end if;
+  end with;
+end process;
+
 \* Whoever holds the batch instance may reload it.
 process holder = "holder"
 begin
@@ -432,7 +451,7 @@ Trouble:
 end process;
 
 end algorithm; *)
-\* BEGIN TRANSLATION (chksum(pcal) = "ead2af32" /\ chksum(tla) = "636463b")
+\* BEGIN TRANSLATION (chksum(pcal) = "b5a5fd92" /\ chksum(tla) = "34b55869")
 VARIABLES job, late, enqueuedAt, discardedAt, jobsFinishedAt, finishedAt, 
           exists, opens, filling, cb, enq, openDiscard, retried, mem, due, 
           missing, kills, pc
@@ -602,7 +621,7 @@ vars == << job, late, enqueuedAt, discardedAt, jobsFinishedAt, finishedAt,
            exists, opens, filling, cb, enq, openDiscard, retried, mem, due, 
            missing, kills, pc, elsewhere, toAdd >>
 
-ProcSet == (AllJobs) \cup (Events) \cup {"enqueuer"} \cup {"retrier"} \cup {"holder"} \cup {Sweeper} \cup {"cleanup"} \cup {"trouble"}
+ProcSet == (AllJobs) \cup (Events) \cup {"enqueuer"} \cup {"retrier"} \cup {"jobRetrier"} \cup {"holder"} \cup {Sweeper} \cup {"cleanup"} \cup {"trouble"}
 
 Init == (* Global variables *)
         /\ job = [j \in AllJobs |-> IF j \in Jobs THEN "queued" ELSE "absent"]
@@ -630,6 +649,7 @@ Init == (* Global variables *)
                                         [] self \in Events -> "Callback"
                                         [] self = "enqueuer" -> "Enqueue"
                                         [] self = "retrier" -> "Retry"
+                                        [] self = "jobRetrier" -> "RetryOne"
                                         [] self = "holder" -> "Reload"
                                         [] self = Sweeper -> "Sweep"
                                         [] self = "cleanup" -> "Clean"
@@ -853,6 +873,29 @@ RetryDone == /\ pc["retrier"] = "RetryDone"
 
 retrier == Retry \/ RetryJobs \/ RetryDone
 
+RetryOne == /\ pc["jobRetrier"] = "RetryOne"
+            /\ RetryJob /\ exists /\ ~filling /\ \E j \in AllJobs : job[j] = "discarded"
+            /\ \E j \in {k \in AllJobs : job[k] = "discarded"}:
+                 IF jobsFinishedAt /\ Mutant # "retry_job_no_reopen"
+                    THEN /\ job' = ([RetryReset(Cur) EXCEPT !.job = [job EXCEPT ![j] = "queued"]]).job
+                         /\ enqueuedAt' = ([RetryReset(Cur) EXCEPT !.job = [job' EXCEPT ![j] = "queued"]]).enqueuedAt
+                         /\ discardedAt' = ([RetryReset(Cur) EXCEPT !.job = [job' EXCEPT ![j] = "queued"]]).discardedAt
+                         /\ jobsFinishedAt' = ([RetryReset(Cur) EXCEPT !.job = [job' EXCEPT ![j] = "queued"]]).jobsFinishedAt
+                         /\ finishedAt' = ([RetryReset(Cur) EXCEPT !.job = [job' EXCEPT ![j] = "queued"]]).finishedAt
+                         /\ cb' = ([RetryReset(Cur) EXCEPT !.job = [job' EXCEPT ![j] = "queued"]]).cb
+                         /\ enq' = ([RetryReset(Cur) EXCEPT !.job = [job' EXCEPT ![j] = "queued"]]).enq
+                         /\ late' = {}
+                         /\ openDiscard' = FALSE
+                    ELSE /\ job' = [job EXCEPT ![j] = "queued"]
+                         /\ UNCHANGED << late, enqueuedAt, discardedAt, 
+                                         jobsFinishedAt, finishedAt, cb, enq, 
+                                         openDiscard >>
+            /\ pc' = [pc EXCEPT !["jobRetrier"] = "Done"]
+            /\ UNCHANGED << exists, opens, filling, retried, mem, due, missing, 
+                            kills, elsewhere, toAdd >>
+
+jobRetrier == RetryOne
+
 Reload == /\ pc["holder"] = "Reload"
           /\ Stale
           /\ mem' = Columns(Cur)
@@ -903,7 +946,8 @@ Trouble == /\ pc["trouble"] = "Trouble"
 
 trouble == Trouble
 
-Next == enqueuer \/ retrier \/ holder \/ sweeper \/ cleanup \/ trouble
+Next == enqueuer \/ retrier \/ jobRetrier \/ holder \/ sweeper \/ cleanup
+           \/ trouble
            \/ (\E self \in AllJobs: member(self))
            \/ (\E self \in Events: callback(self))
 
@@ -912,6 +956,7 @@ Spec == /\ Init /\ [][Next]_vars
         /\ \A self \in Events : WF_vars(callback(self))
         /\ WF_vars(enqueuer)
         /\ WF_vars(retrier)
+        /\ WF_vars(jobRetrier)
         /\ WF_vars(sweeper)
 
 \* END TRANSLATION
@@ -930,5 +975,6 @@ NeverCallbackRan     == \A e \in Events : cb[e] # "done"
 NeverRetried         == retried = 0
 NeverAllAdded        == \E j \in EnqueuedJobs : job[j] # "succeeded"
 NeverRejected        == ~(finishedAt /\ \E j \in EnqueuedJobs : job[j] = "absent")
+NeverJobRetried      == \A j \in AllJobs : ~(job[j] = "succeeded" /\ openDiscard = FALSE /\ enq["success"] > 0 /\ RetryJob /\ pc["jobRetrier"] = "Done")
 NeverStaleReset      == ~(retried > 0 /\ mem.discardedAt)
 =============================================================================

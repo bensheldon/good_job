@@ -115,7 +115,7 @@ Each gap has a `cause`, because a difference between the code and a specificatio
 | `code` | GoodJob should change. |
 | `spec` | The specification is wrong, and GoodJob is fine. Fix the specification, or the property in this document. |
 | `undecided` | We do not know yet which of those two it is. |
-| `accepted` | A known limit that we do not plan to remove. |
+| `accepted` | A known limit that we do not plan to remove. Its example asserts what GoodJob does today, and must pass. It is not pending, and nothing expects it to be closed. |
 
 To close a gap:
 
@@ -255,6 +255,7 @@ Opening a batch:
 
 - Calling `enqueue` on a batch opens it again. The batch is no longer marked "jobs finished" and is no longer finished. It runs no callbacks until the call has added its jobs. When its jobs have finished, the callbacks run again.
 - A discard before the batch was opened again does not count. A batch that discarded a job in one stage, and is then enqueued again with jobs that succeed, runs `on_success`.
+- Calling `Job#retry_job` on one discarded job of a batch whose jobs have finished opens the batch too, in the same way.
 - Calling `Batch#retry` on a discarded batch also opens it. The batch is no longer discarded. When its jobs have finished, the callbacks that are due run again. That includes `on_discard`, if a job is discarded again.
 - `enqueue` and `retry` reset the batch however old the caller's instance of it is. Neither one needs the caller to reload the batch first.
 - A batch that is still being filled runs no callbacks, whatever its jobs have done. A job that is discarded while the batch is filled still counts, and `on_discard` runs when the batch is enqueued. After that, a batch with no jobs runs `on_finish` and `on_success`.
@@ -285,6 +286,7 @@ Jobs and callbacks:
 | **`callback`**, one for each callback | A callback job. `ActiveRecord.after_all_transactions_commit` inserts it if it was deferred. A worker performs it, and it deserializes its batch. The worker then makes its pass. |
 | **`enqueuer`** | `Batch#enqueue`, or `Batch.enqueue_all`. A first transaction resets the batch: on a batch that was enqueued before, it clears `enqueued_at`, `discarded_at`, `jobs_finished_at` and `finished_at`. `AddJobs` adds the call's jobs one at a time, and a concurrency limit may refuse one. `Final` is a second transaction that sets `enqueued_at` and makes a pass. |
 | **`retrier`** | `Batch#retry`. One transaction resets the batch, retries its discarded jobs, and makes a pass. |
+| **`jobRetrier`** | `Job#retry_job` on one discarded job, for example from the dashboard. If the batch's jobs had finished, the same transaction resets the batch, as `Batch#retry` does. |
 | **`holder`** | Whoever holds the instance of `Batch` that `enqueue` and `retry` are called on. It may reload it. `mem` is what the instance holds. |
 | **`sweeper`** | A recurring task that makes a pass over each unfinished batch. It runs only in the models with kills. |
 | **`cleanup`** | `GoodJob.cleanup_preserved_jobs` deletes a finished batch. |
@@ -302,6 +304,7 @@ Four models have a batch of two jobs. Callback jobs are either enqueued inside t
 - `enqueue_all` has a batch that `Batch.enqueue_all` fills with two concurrency-limited jobs. A limit may refuse either.
 - `dashboard` has a batch of two jobs, either of which may be discarded from the dashboard.
 - `moved` has a batch that a running job from another batch is added to.
+- `retry_job` has a batch of one job, which may be retried with `Job#retry_job` after it is discarded.
 
 The sweeper is a backstop for faults, so it runs only in the models with kills. The other models check that, without a fault, whoever changes a batch makes the pass that the batch needs. This split is our own choice, and not a TLA+ convention.
 
@@ -317,13 +320,13 @@ The specification expects these things that today's code does not do. Each is a 
 8. The first enqueue keeps a discard from while the batch was filled. #1957 does this.
 9. `Job#discard_job` records the discard on the batch and makes a pass, like a worker.
 10. `Batch.enqueue_all` sets `enqueued_at` after it has added every job, and then makes a pass.
-11. A worker makes its pass on the batch that the job is in when it finishes. This one may be accepted as a limitation instead.
+11. A worker makes its pass on the batch that the job is in when it finishes.
 12. `Batch#retry` retries the jobs in the transaction that resets the batch, even when their class enqueues after the transaction commits.
+13. `Job#retry_job` on a job of a batch whose jobs had finished opens the batch again.
 
 The specification does not cover these things:
 
-- A callback class that cannot be loaded. The pass raises and rolls back, and nothing makes it again. What GoodJob should do then is not decided, so this is the gap `missing-callback-class-strands-batch`, with `cause: undecided`.
-- Retrying one job of a batch with `Job#retry_job`. Whether that should open the batch again, as `Batch#retry` does, is not decided. This is the gap `retry-job-does-not-reopen-batch`, with `cause: undecided`.
+- A callback class that cannot be loaded. The pass raises and rolls back, and nothing makes it again, so the batch never records that its jobs finished. This is an accepted limit: the gap `missing-callback-class-strands-batch` has `cause: accepted`, and its example asserts what GoodJob does today.
 - jobs that retry inside a batch
 - a callback job whose enqueue is halted
 - batches in a database that lacks the `jobs_finished_at` column

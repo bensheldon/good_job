@@ -176,20 +176,17 @@ RSpec.describe "A batch that changes after it is created" do # rubocop:disable R
     expect(events(batch)).to contain_exactly("discard", "finish")
   end
 
-  # Not specified, undecided. A callback class that was renamed or removed.
-  it "still records that its jobs finished when a callback class cannot be loaded", gap: "missing-callback-class-strands-batch" do
+  # An accepted limit, not specified. A callback class that was renamed or removed: the pass
+  # raises, and the batch never records that its jobs finished. This is what GoodJob does today.
+  it "never records that its jobs finished when a callback class cannot be loaded", gap: "missing-callback-class-strands-batch" do
     batch = GoodJob::Batch.enqueue(on_finish: "RenamedAwayJob") { OkJob.perform_later }
-    begin
-      GoodJob.perform_inline
-    rescue NameError
-      nil
-    end
 
-    expect(batch.reload.jobs_finished_at).to be_present
+    expect { GoodJob.perform_inline }.to raise_error(NameError)
+    expect(batch.reload.jobs_finished_at).to be_nil
   end
 
-  # Not specified, undecided. One discarded job is retried with Job#retry_job, not Batch#retry.
-  it "is opened again when one of its jobs is retried", gap: "retry-job-does-not-reopen-batch" do
+  # JobsFinishedRecorded. One discarded job is retried with Job#retry_job.
+  it "is opened again when one of its discarded jobs is retried", gap: "retry-job-does-not-reopen-batch" do
     batch = GoodJob::Batch.enqueue(**callbacks) { FailOnceJob.perform_later }
     GoodJob.perform_inline
     GoodJob::Job.find_by(batch_id: batch.id).retry_job
