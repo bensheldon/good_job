@@ -10,7 +10,7 @@ require_relative "../gap_helper"
 RSpec.describe "A capsule" do # rubocop:disable RSpec/DescribeClass
   # VisibleIsReady, NoCrash. A job thread registers the process, which reads the stats of every
   # scheduler, at the moment that another scheduler is being started.
-  it "cannot be found by other threads before it is ready", gap: "scheduler-visible-before-ready" do
+  it "cannot be found by other threads before it is ready" do
     error = nil
     allow(GoodJob::Scheduler::ThreadPoolExecutor).to receive(:new).and_wrap_original do |original, *args|
       # The scheduler is about to get its thread pool. Another thread reads the stats now.

@@ -477,10 +477,7 @@ A **task** is anything that runs on a scheduler's thread pool. A job task looks 
 
 The two properties about stats are close to their definitions in the specification, so they hold almost by construction. They are there to pin down what the numbers mean. The mutants `count_queued` and `idle_jobs_only` show that a different meaning would violate them.
 
-The specification expects two things that today's code does not do. Each is a gap in `gaps.yml`.
-
-1. A scheduler makes its thread pool before it adds itself to `Scheduler.instances`. Today it does these in the other order, and a thread that reads the stats in between fails with `NoMethodError`. That is a flaky failure of `spec/integration/lock_strategy_spec.rb` on JRuby.
-2. When a scheduler shuts down, the tasks that wait in its queue are dropped. Today `Concurrent::ThreadPoolExecutor` still runs them after `shutdown`, so a capsule that is shutting down can start new job tasks and take new jobs.
+The specification expects one thing that today's code does not do, and it is a gap in `gaps.yml`. When a scheduler shuts down, the tasks that wait in its queue are dropped. Today `Concurrent::ThreadPoolExecutor` still runs them after `shutdown`, so a capsule that is shutting down can start new job tasks and take new jobs.
 
 The specification does not cover these things:
 
