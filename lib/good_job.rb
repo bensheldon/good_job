@@ -1,9 +1,11 @@
 # typed: true
 # frozen_string_literal: true
 
+require "active_support"
 require "active_job"
-require "active_model"
 require "active_job/queue_adapters"
+require "active_model"
+require "active_record"
 
 require_relative "good_job/version"
 require_relative "good_job/engine"

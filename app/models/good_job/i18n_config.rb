@@ -1,6 +1,9 @@
 # typed: true
 # frozen_string_literal: true
 
+require "i18n"
+require "set"
+
 module GoodJob
   class I18nConfig < ::I18n::Config
     BACKEND = I18n::Backend::Simple.new

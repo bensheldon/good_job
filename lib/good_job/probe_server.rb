@@ -2,6 +2,7 @@
 # frozen_string_literal: true
 
 require "concurrent/errors"
+require "rack"
 
 module GoodJob
   class ProbeServer
@@ -60,7 +61,7 @@ module GoodJob
       case handler
       when :webrick
         begin
-          require 'webrick'
+          require "webrick"
           WebrickHandler.new(app, port: port, logger: GoodJob.logger)
         rescue LoadError
           GoodJob.deprecator.warn(<<~MSG)
