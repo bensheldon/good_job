@@ -314,7 +314,7 @@ The sweeper is a backstop for faults, so it runs only in the models with kills. 
 The specification expects these things that today's code does not do. Each is a gap in `gaps.yml`.
 
 1. A discard is recorded on the batch in the transaction that saves the discarded job. A pass does not find out about a discard only from the job that it was called for. Finishing a job needs no extra query.
-2. When a pass decides to enqueue a callback job, the same transaction records that the callback job is due. From then on, the callback job counts as unfinished. #1945 does this.
+2. When a pass decides to enqueue a callback job, the same transaction records that the callback job is due. From then on, the callback job counts as unfinished. Today's code does this, since #1945.
 3. A recurring task makes a pass over each unfinished batch, and it inserts the callback jobs that are due.
 4. `on_discard` waits until the batch has been enqueued.
 5. A job that was added after the batch's jobs had finished changes nothing.

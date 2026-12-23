@@ -75,8 +75,10 @@ RSpec.describe "A batch" do # rubocop:disable RSpec/DescribeClass
     end
   end
 
-  # FinishedAfterCallbacks. Two jobs finish at once, and the callback job is enqueued after the transaction commits.
-  it "is not finished before a deferred callback job is inserted", gap: "batch-finishes-before-deferred-callback" do
+  # FinishedAfterCallbacks. Two jobs finish at once, and the callback job's class enqueues after the
+  # transaction commits. The callback job is inserted in the batch's transaction, so the other job's
+  # pass finds it unfinished.
+  it "is not finished before a deferred callback job has run" do
     CallbackJob.enqueue_after_transaction_commit = true
     batch = GoodJob::Batch.enqueue(on_finish: "CallbackJob") do
       OkJob.perform_later
@@ -84,19 +86,11 @@ RSpec.describe "A batch" do # rubocop:disable RSpec/DescribeClass
     end
     GoodJob.perform_inline
 
-    finished_before_insert = nil
-    allow(ActiveRecord).to receive(:after_all_transactions_commit).and_wrap_original do |original, &insert|
-      original.call do
-        if finished_before_insert.nil?
-          passes.fetch("OtherOkJob").call # the other job's pass gets the batch's lock first
-          finished_before_insert = record(batch).finished_at.present?
-        end
-        insert.call
-      end
-    end
     passes.fetch("OkJob").call
+    passes.fetch("OtherOkJob").call
 
-    expect(finished_before_insert).to be false
+    expect(GoodJob::Job.where(batch_callback_id: batch.id, finished_at: nil)).to exist
+    expect(record(batch).finished_at).to be_nil
   end
 
   # EventuallyJobsFinished. The process is killed after it saved the job and before its pass.
