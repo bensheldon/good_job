@@ -56,43 +56,77 @@ module SdNotify
   WATCHDOG  = "WATCHDOG=1"
   FDSTORE   = "FDSTORE=1"
 
+  # Notify systemd that the service is ready.
+  # @param unset_env Remove +NOTIFY_SOCKET+ from the environment after notifying.
+  # @return The number of bytes written, or +nil+ if there is no socket.
+  #: (?bool unset_env) -> Integer?
   def self.ready(unset_env=false)
     notify(READY, unset_env)
   end
 
+  # Notify systemd that the service is reloading.
+  # @param unset_env Remove +NOTIFY_SOCKET+ from the environment after notifying.
+  # @return The number of bytes written, or +nil+ if there is no socket.
+  #: (?bool unset_env) -> Integer?
   def self.reloading(unset_env=false)
     notify(RELOADING, unset_env)
   end
 
+  # Notify systemd that the service is stopping.
+  # @param unset_env Remove +NOTIFY_SOCKET+ from the environment after notifying.
+  # @return The number of bytes written, or +nil+ if there is no socket.
+  #: (?bool unset_env) -> Integer?
   def self.stopping(unset_env=false)
     notify(STOPPING, unset_env)
   end
 
-  # @param status [String] a custom status string that describes the current
+  # Notify systemd of a custom status.
+  # @param status a custom status string that describes the current
   #   state of the service
+  # @param unset_env Remove +NOTIFY_SOCKET+ from the environment after notifying.
+  # @return The number of bytes written, or +nil+ if there is no socket.
+  #: (String status, ?bool unset_env) -> Integer?
   def self.status(status, unset_env=false)
     notify("#{STATUS}#{status}", unset_env)
   end
 
-  # @param errno [Integer]
+  # Notify systemd of a failure with an errno-style error code.
+  # @param errno The error code.
+  # @param unset_env Remove +NOTIFY_SOCKET+ from the environment after notifying.
+  # @return The number of bytes written, or +nil+ if there is no socket.
+  #: (Integer errno, ?bool unset_env) -> Integer?
   def self.errno(errno, unset_env=false)
     notify("#{ERRNO}#{errno}", unset_env)
   end
 
-  # @param pid [Integer]
+  # Notify systemd of the main process ID of the service.
+  # @param pid The main process ID.
+  # @param unset_env Remove +NOTIFY_SOCKET+ from the environment after notifying.
+  # @return The number of bytes written, or +nil+ if there is no socket.
+  #: (Integer pid, ?bool unset_env) -> Integer?
   def self.mainpid(pid, unset_env=false)
     notify("#{MAINPID}#{pid}", unset_env)
   end
 
+  # Send a watchdog keep-alive to systemd.
+  # @param unset_env Remove +NOTIFY_SOCKET+ from the environment after notifying.
+  # @return The number of bytes written, or +nil+ if there is no socket.
+  #: (?bool unset_env) -> Integer?
   def self.watchdog(unset_env=false)
     notify(WATCHDOG, unset_env)
   end
 
+  # Ask systemd to store file descriptors for the service.
+  # @param unset_env Remove +NOTIFY_SOCKET+ from the environment after notifying.
+  # @return The number of bytes written, or +nil+ if there is no socket.
+  #: (?bool unset_env) -> Integer?
   def self.fdstore(unset_env=false)
     notify(FDSTORE, unset_env)
   end
 
-  # @return [Boolean] true if the service manager expects watchdog keep-alive
+  # Whether systemd expects watchdog keep-alives from this process.
+  #
+  # @return true if the service manager expects watchdog keep-alive
   #   notification messages to be sent from this process.
   #
   # If the $WATCHDOG_USEC environment variable is set,
@@ -101,6 +135,7 @@ module SdNotify
   #
   # @note Unlike sd_watchdog_enabled(3), this method does not mutate the
   #   environment.
+  #: () -> bool
   def self.watchdog?
     wd_usec = ENV["WATCHDOG_USEC"]
     wd_pid = ENV["WATCHDOG_PID"]
@@ -125,10 +160,10 @@ module SdNotify
   # Generally this method will be used indirectly through the other methods
   # of the library.
   #
-  # @param state [String]
-  # @param unset_env [Boolean]
+  # @param state The state string to send.
+  # @param unset_env Remove +NOTIFY_SOCKET+ from the environment after notifying.
   #
-  # @return [Fixnum, nil] the number of bytes written to the notification
+  # @return the number of bytes written to the notification
   #   socket or nil if there was no socket to report to (eg. the program wasn't
   #   started by systemd)
   #
@@ -136,6 +171,7 @@ module SdNotify
   #   socket
   #
   # @see https://www.freedesktop.org/software/systemd/man/sd_notify.html
+  #: (String state, ?bool unset_env) -> Integer?
   def self.notify(state, unset_env=false)
     sock = ENV["NOTIFY_SOCKET"]
 

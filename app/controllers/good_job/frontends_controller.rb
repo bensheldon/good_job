@@ -6,6 +6,9 @@ module GoodJob
     protect_from_forgery with: :exception
     skip_after_action :verify_same_origin_request, raise: false
 
+    # Build the path to a frontend asset.
+    # @param path Path segments below the frontend directory.
+    #: (*String path) -> Pathname
     def self.asset_path(*path)
       path.reduce(Engine.root.join("app/frontend/good_job")) { |asset_path, segment| asset_path.join(segment) }
     end
@@ -32,6 +35,8 @@ module GoodJob
       turbo: asset_path("vendor", "turbo.js"),
     }.freeze
 
+    # JavaScript modules served by the frontend, keyed by module name.
+    #: -> Hash[Symbol, Pathname]
     def self.js_modules
       @_js_modules ||= asset_path("modules").children.select(&:file?).each_with_object({}) do |file, modules|
         key = File.basename(file.basename.to_s, ".js").to_sym
@@ -41,10 +46,14 @@ module GoodJob
 
     before_action :set_cache_headers
 
+    # Render a static asset.
+    #: -> void
     def static
       render file: STATIC_ASSETS.dig(params[:format]&.to_sym, params[:id]&.to_sym) || raise(ActionController::RoutingError, 'Not Found')
     end
 
+    # Render a JavaScript module.
+    #: -> void
     def module
       raise(ActionController::RoutingError, 'Not Found') if params[:format] != "js"
 
@@ -53,6 +62,8 @@ module GoodJob
 
     private
 
+    # Let clients cache the asset for a year.
+    #: -> void
     def set_cache_headers
       expires_in 1.year, public: true
     end
