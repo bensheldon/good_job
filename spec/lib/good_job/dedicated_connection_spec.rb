@@ -96,6 +96,23 @@ RSpec.describe GoodJob::DedicatedConnection do
     expect(dedicated_connection.post { |conn| conn.select_value("SELECT 1") }.value!).to eq 1
   end
 
+  it 'stops the reactor when reporting a fault raises, and starts again' do
+    reported = Concurrent::Array.new
+    allow(GoodJob).to receive(:_on_thread_error) do |error|
+      reported << error.message
+      raise "reporting failed" if error.message == "hook failed"
+    end
+    attempts = Concurrent::AtomicFixnum.new(0)
+    dedicated_connection.on_connect { raise "hook failed" if attempts.increment == 1 }
+    dedicated_connection.start
+    wait_until { expect(dedicated_connection).to be_shutdown }
+    expect(dedicated_connection).not_to be_running
+    expect(reported).to eq ["hook failed", "reporting failed"]
+
+    dedicated_connection.start
+    expect(dedicated_connection.post { |conn| conn.select_value("SELECT 1") }.value!).to eq 1
+  end
+
   it 'replaces a connection that faults while connecting' do
     stub_const('GoodJob::DedicatedConnection::RECONNECT_INTERVAL', 0.1)
     allow(GoodJob).to receive(:_on_thread_error)
