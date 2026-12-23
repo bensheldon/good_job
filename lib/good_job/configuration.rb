@@ -351,7 +351,7 @@ module GoodJob
     # @return [Boolean]
     def cleanup_discarded_jobs?
       return rails_config[:cleanup_discarded_jobs] unless rails_config[:cleanup_discarded_jobs].nil?
-      return ActiveModel::Type::Boolean.new.cast(env['GOOD_JOB_CLEANUP_DISCARDED_JOBS']) unless env['GOOD_JOB_CLEANUP_DISCARDED_JOBS'].nil?
+      return ActiveModel::Type::Boolean.new.cast(env['GOOD_JOB_CLEANUP_DISCARDED_JOBS']) if env['GOOD_JOB_CLEANUP_DISCARDED_JOBS'].present?
 
       true
     end
@@ -362,7 +362,7 @@ module GoodJob
       (
         options[:before_seconds_ago] ||
           rails_config[:cleanup_preserved_jobs_before_seconds_ago] ||
-          env['GOOD_JOB_CLEANUP_PRESERVED_JOBS_BEFORE_SECONDS_AGO'] ||
+          env['GOOD_JOB_CLEANUP_PRESERVED_JOBS_BEFORE_SECONDS_AGO'].presence ||
           DEFAULT_CLEANUP_PRESERVED_JOBS_BEFORE_SECONDS_AGO
       ).to_i
     end
@@ -375,7 +375,7 @@ module GoodJob
       (
         options[:discarded_before_seconds_ago] ||
           rails_config[:cleanup_discarded_jobs_before_seconds_ago] ||
-          env['GOOD_JOB_CLEANUP_DISCARDED_JOBS_BEFORE_SECONDS_AGO']
+          env['GOOD_JOB_CLEANUP_DISCARDED_JOBS_BEFORE_SECONDS_AGO'].presence
       )&.to_i
     end
 
