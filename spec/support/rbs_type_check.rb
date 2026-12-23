@@ -193,12 +193,10 @@ module GoodJob
     # Records a mismatch instead of raising it, so that GoodJob's own error handling
     # can't swallow it. The spec hooks below fail the run.
     module RecordInsteadOfRaise
-      def call(_receiver, trace)
-        method = definition.methods[trace.method_name]
-        return unless method
-
-        errors = check.overloaded_call(method, trace.method_name, trace, errors: [])
-        RbsTypeCheck.record("#{self_class}#{format_method_name(trace.method_name)}", errors) unless errors.empty?
+      def call(receiver, trace)
+        super
+      rescue RBS::Test::Tester::TypeError => e
+        RbsTypeCheck.record("#{self_class}#{format_method_name(trace.method_name)}", e.errors)
       end
     end
   end
