@@ -58,7 +58,12 @@ module GoodJob
       #: () -> Concurrent::Future
       def build_future
         Concurrent::Future.new(args: [@handler, @port, GoodJob.logger]) do |thr_handler, thr_port, thr_logger|
-          thr_handler.run(@app, Port: thr_port, Host: '0.0.0.0', Logger: thr_logger, AccessLog: [])
+          thr_handler.run(@app, Port: thr_port, Host: '0.0.0.0', Logger: thr_logger, AccessLog: []) do |server|
+            # WEBrick's IPv6 sockets don't accept IPv4 connections, so it needs one for each.
+            server.listen('::', thr_port)
+          rescue Errno::EAFNOSUPPORT, Errno::EADDRNOTAVAIL
+            nil # IPv6 is not available
+          end
         end
       end
     end
