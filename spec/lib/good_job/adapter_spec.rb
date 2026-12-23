@@ -122,7 +122,8 @@ RSpec.describe GoodJob::Adapter do
           ENQUEUE_CALLBACKS << job.arguments.first
           block.call
         end
-        def perform(*); end
+        def perform(*)
+        end
       end)
     end
 
