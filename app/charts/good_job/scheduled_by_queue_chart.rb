@@ -3,11 +3,15 @@
 
 module GoodJob
   class ScheduledByQueueChart < BaseChart
+    # @param filter The filter whose query selects the jobs to chart.
+    #: (GoodJob::BaseFilter filter) -> void
     def initialize(filter)
       super()
       @filter = filter
     end
 
+    # Chart.js data for scheduled jobs per hour, grouped by queue.
+    #: () -> Hash[Symbol, untyped]
     def data
       binds = start_end_binds
       start_time, end_time = binds.map(&:value)

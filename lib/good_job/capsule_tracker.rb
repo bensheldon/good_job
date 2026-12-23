@@ -23,7 +23,8 @@ module GoodJob # :nodoc:
 
     include InstanceRegistry
 
-    # @param executor [Concurrent::AbstractExecutorService] The executor to use for refreshing the process record.
+    # @param executor The executor to use for refreshing the process record.
+    #: (?executor: Concurrent::ExecutorService?) -> void
     def initialize(executor: Concurrent.global_io_executor)
       @executor = executor
       @mutex = Mutex.new
@@ -40,7 +41,7 @@ module GoodJob # :nodoc:
 
     # The UUID to use for locking. May be nil if the process is not registered or is unusable/expired.
     # If UUID has not yet been persisted to the database, this method will make a query to insert or update it.
-    # @return [String, nil]
+    #: -> String?
     def id_for_lock
       synchronize(with_connection: true) do
         next if @locks.zero?
@@ -57,14 +58,14 @@ module GoodJob # :nodoc:
 
     # Whether the tracker has no active registrations and can be removed from {.instances}.
     # It is re-added to {.instances} when it is registered again.
-    # @return [Boolean]
+    #: -> bool
     def prunable?
       @locks.zero?
     end
 
     # The expected UUID of the process for use in inspection.
     # Use {#id_for_lock} if using this as a lock key.
-    # @return [String]
+    #: -> String
     def process_id
       reset if forked?
       @record_id
@@ -72,11 +73,13 @@ module GoodJob # :nodoc:
 
     # Registers the current process around a job execution site.
     # +register+ is expected to be called multiple times in a process, but should be advisory locked only once (in a single thread).
-    # @param with_advisory_lock [Boolean] Whether the lock strategy should use an advisory lock; the connection must be retained to support advisory locks.
-    # @param advisory_lock_connection [ActiveRecord::ConnectionAdapters::AbstractAdapter, nil] Persistent connection to use for advisory locking (e.g. a dedicated LISTEN connection).
-    # @yield [void] If a block is given, the process will be unregistered after the block completes.
-    # @return [void]
-    def register(with_advisory_lock: false, advisory_lock_connection: nil)
+    # @param with_advisory_lock Whether the lock strategy should use an advisory lock.
+    #   The connection must be retained to hold the advisory lock.
+    # @param advisory_lock_connection Persistent connection that holds the advisory lock, such as a dedicated LISTEN connection.
+    # @yield If a block is given, the process will be unregistered after the block completes.
+    # @return The block's return value, or +nil+ if no block is given.
+    #: [R] (?with_advisory_lock: bool, ?advisory_lock_connection: ActiveRecord::ConnectionAdapters::AbstractAdapter?) ?{ () -> R } -> R?
+    def register(with_advisory_lock: false, advisory_lock_connection: nil, &block)
       # Retain implicit session locks until unregister, including on Rails < 7.2
       # where with_connection always returns a newly borrowed connection.
       GoodJob::Process.lease_connection if with_advisory_lock && advisory_lock_connection.nil?
@@ -107,9 +110,9 @@ module GoodJob # :nodoc:
     end
 
     # Unregisters the current process from the database.
-    # @param with_advisory_lock [Boolean] Whether the lock strategy should unlock an advisory lock.
-    # @param advisory_lock_connection [ActiveRecord::ConnectionAdapters::AbstractAdapter, nil] Persistent connection holding the advisory lock.
-    # @return [void]
+    # @param with_advisory_lock Whether the lock strategy should unlock an advisory lock.
+    # @param advisory_lock_connection Persistent connection holding the advisory lock.
+    #: (?with_advisory_lock: bool, ?advisory_lock_connection: ActiveRecord::ConnectionAdapters::AbstractAdapter?) -> void
     def unregister(with_advisory_lock: false, advisory_lock_connection: nil)
       synchronize(with_connection: true) do
         return if @locks.zero?
@@ -145,8 +148,8 @@ module GoodJob # :nodoc:
     delegate :cleanup, to: :'GoodJob::Process'
 
     # Refreshes the process record in the database.
-    # @param silent [Boolean] Whether to silence logging.
-    # @return [void]
+    # @param silent Whether to silence logging.
+    #: (?silent: bool) -> void
     def renew(silent: false)
       synchronize(with_connection: true) do
         GoodJob::Process.with_logger_silenced(silent: silent) do
@@ -157,7 +160,7 @@ module GoodJob # :nodoc:
 
     # Tests whether an active advisory lock has been taken on the record.
     # Returns false if a specific connection was stored and it is no longer alive.
-    # @return [Boolean]
+    #: -> bool
     def advisory_locked?
       return false unless @advisory_locked
       return true if @advisory_locked_connection.nil?
@@ -166,21 +169,33 @@ module GoodJob # :nodoc:
       @record.advisory_lock_active_on?(@advisory_locked_connection)
     end
 
+    # Report errors from the refresh task.
     # @!visibility private
+    # @param _time Time the task finished.
+    # @param _output Value returned by the task.
+    # @param thread_error Error raised by the task, if any.
+    #: (Time _time, untyped _output, Exception? thread_error) -> void
     def task_observer(_time, _output, thread_error)
       GoodJob._on_thread_error(thread_error) if thread_error && !thread_error.is_a?(Concurrent::CancelledOperationError)
     end
 
     private
 
+    # Seconds to wait before refreshing the process record.
+    #: -> Float
     def task_interval
       GoodJob::Process::STALE_INTERVAL + jitter
     end
 
+    # Random extra delay that spreads out refreshes across processes.
+    #: -> Float
     def jitter
       GoodJob::Process::STALE_INTERVAL * 0.1 * Kernel.rand
     end
 
+    # Schedule a task to refresh the process record.
+    # @param delay Seconds to wait before refreshing. Defaults to {#task_interval}.
+    #: (?delay: Numeric?) -> void
     def create_refresh_task(delay: nil)
       return if @refresh_task
       return unless @executor
@@ -212,21 +227,28 @@ module GoodJob # :nodoc:
       @refresh_task.execute
     end
 
+    # Cancel the scheduled refresh task.
+    #: -> void
     def cancel_refresh_task
       @refresh_task&.cancel
       @refresh_task = nil
     end
 
+    # Reset the tracker state while holding the mutex.
+    #: -> void
     def reset
       synchronize { ns_reset }
     end
 
     # Reset lazily after a fork (rather than with an ActiveSupport::ForkTracker callback)
     # so that the tracker is not retained after it is no longer used.
+    #: -> bool
     def forked?
       @pid != ::Process.pid
     end
 
+    # Reset the tracker state. The caller must hold the mutex.
+    #: -> void
     def ns_reset
       @pid = ::Process.pid
       @record_id = SecureRandom.uuid
@@ -235,6 +257,9 @@ module GoodJob # :nodoc:
       @advisory_locked_connection = nil
     end
 
+    # Whether the given connection holds the tracked advisory lock.
+    # @param conn The connection to check.
+    #: (ActiveRecord::ConnectionAdapters::AbstractAdapter? conn) -> bool
     def matches_advisory_locked_connection?(conn)
       return true if @advisory_locked_connection.nil?
       return false unless conn && @record
@@ -244,6 +269,10 @@ module GoodJob # :nodoc:
 
     # Synchronize must always be called from within a Rails Executor; it may deadlock if the order is reversed.
     # Database operations must also acquire a pooled connection before the mutex.
+    # @param with_connection Whether to check out a database connection before taking the mutex.
+    # @yield Code to run while holding the mutex.
+    # @return The block's return value.
+    #: [R] (?with_connection: bool) { () -> R } -> R
     def synchronize(with_connection: false, &block)
       if with_connection
         GoodJob::Process.connection_pool.with_connection { synchronize(&block) }

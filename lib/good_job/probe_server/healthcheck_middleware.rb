@@ -3,11 +3,18 @@
 
 module GoodJob
   class ProbeServer
+    # Rack middleware that answers health check requests for the current process.
     class HealthcheckMiddleware
+      # @param app The Rack app to call for paths this middleware does not handle.
+      #: (untyped app) -> void
       def initialize(app)
         @app = app
       end
 
+      # Answer a Rack request.
+      # @param env Rack environment.
+      # @return Rack response.
+      #: (Hash[String, untyped] env) -> [Integer, Hash[String, String], Array[String]]
       def call(env)
         case Rack::Request.new(env).path
         when '/', '/status'
