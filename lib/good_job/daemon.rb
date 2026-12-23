@@ -10,13 +10,15 @@ module GoodJob
     # @return [Pathname,String]
     attr_reader :pidfile
 
-    # @param pidfile [Pathname,String] Pidfile path
+    # Create a new Daemon.
+    # @param pidfile Pidfile path
+    #: (pidfile: Pathname | String) -> void
     def initialize(pidfile:)
       @pidfile = pidfile
     end
 
     # Daemonizes the current process and writes out a pidfile.
-    # @return [void]
+    #: -> void
     def daemonize
       check_pid_dir
       check_pid
@@ -26,7 +28,8 @@ module GoodJob
 
     private
 
-    # @return [void]
+    # Write the current process ID to the pidfile.
+    #: -> void
     def write_pid
       File.open(pidfile, ::File::CREAT | ::File::EXCL | ::File::WRONLY) { |f| f.write(::Process.pid.to_s) }
       at_exit { File.delete(pidfile) if File.exist?(pidfile) } # rubocop:disable Lint/NonAtomicFileOperation
@@ -35,12 +38,14 @@ module GoodJob
       retry
     end
 
-    # @return [void]
+    # Delete the pidfile.
+    #: -> void
     def delete_pid
       File.delete(pidfile) if File.exist?(pidfile) # rubocop:disable Lint/NonAtomicFileOperation
     end
 
-    # @return [void]
+    # Abort unless the pidfile directory exists.
+    #: -> void
     def check_pid_dir
       dirname = File.dirname(pidfile)
       return if Dir.exist?(dirname)
@@ -48,7 +53,8 @@ module GoodJob
       abort "Pidfile directory \"#{dirname}\" doesn't exist. Aborting..."
     end
 
-    # @return [void]
+    # Abort if another process owns the pidfile, or delete a stale pidfile.
+    #: -> void
     def check_pid
       case pid_status(pidfile)
       when :running, :not_owned
@@ -58,8 +64,10 @@ module GoodJob
       end
     end
 
-    # @param pidfile [Pathname, String]
-    # @return [Symbol]
+    # Check the status of the process in a pidfile.
+    # @param pidfile Pidfile path
+    # @return One of +:exited+, +:dead+, +:running+ or +:not_owned+.
+    #: (Pathname | String pidfile) -> Symbol
     def pid_status(pidfile)
       return :exited unless File.exist?(pidfile)
 

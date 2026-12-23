@@ -79,6 +79,31 @@ module GoodJob
     def self.instances; end
   end
 
+  class Adapter
+    sig { returns(T::Array[GoodJob::Adapter]) }
+    def self.instances; end
+  end
+
+  module LatencyMetric
+    # Every subclass defines these.
+    class Base
+      sig { returns(Symbol) }
+      def key; end
+
+      sig { returns(String) }
+      def aggregate; end
+
+      sig { returns(String) }
+      def presence_sql; end
+
+      sig { returns(String) }
+      def chart_title; end
+
+      sig { returns(String) }
+      def histogram_title; end
+    end
+  end
+
   class Engine
     # Rails::Engine delegates these to the instance
     sig { returns(Pathname) }
@@ -134,6 +159,10 @@ module GoodJob
   class Job
     # Defined in GoodJob::Job::Lockable::ClassMethods (an ActiveSupport::Concern)
     class PrivateRelation
+      # A relation passes this method to its model class.
+      sig { params(sql: T.untyped, binds: T.untyped).returns(T::Array[GoodJob::Job]) }
+      def find_by_sql(sql, binds = []); end
+
       sig { params(select_limit: T.nilable(Integer), block: T.untyped).returns(T.untyped) }
       def with_advisory_lock_claim(select_limit: nil, &block); end
 
@@ -186,5 +215,28 @@ module GoodJob
     # A job class, or a job instance or nil when a configured proc enqueues the job itself
     sig { returns(T.nilable(T.any(T.class_of(ActiveJob::Base), ActiveJob::Base))) }
     def resolve_job_class; end
+  end
+end
+
+module GoodJob
+  # Defined with `mattr_accessor` in GoodJob::LifecycleHooks
+  class << self
+    sig { returns(T::Hash[Symbol, T::Array[T.proc.void]]) }
+    def _lifecycle_hooks; end
+
+    sig { params(value: T::Hash[Symbol, T::Array[T.proc.void]]).returns(T::Hash[Symbol, T::Array[T.proc.void]]) }
+    def _lifecycle_hooks=(value); end
+  end
+
+  module InstanceRegistry
+    # Every class that includes InstanceRegistry defines this.
+    sig { returns(T.nilable(T::Boolean)) }
+    def shutdown?; end
+
+    module ClassMethods
+      # Defined with `cattr_reader` in the `included` block
+      sig { returns(T::Array[T.untyped]) }
+      def instances; end
+    end
   end
 end
