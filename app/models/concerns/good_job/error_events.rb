@@ -1,7 +1,9 @@
+# typed: true
 # frozen_string_literal: true
 
 module GoodJob
   # Shared methods for filtering Execution/Job records from the +good_jobs+ table.
+  # @requires_ancestor: GoodJob::BaseRecord
   module ErrorEvents
     extend ActiveSupport::Concern
 
@@ -13,6 +15,7 @@ module GoodJob
     DISCARDED = :discarded
 
     included do
+      #: self as singleton(GoodJob::BaseRecord)
       error_event_enum = {
         INTERRUPTED => 0,
         UNHANDLED => 1,

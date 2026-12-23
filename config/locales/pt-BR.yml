@@ -328,10 +328,8 @@ pt-BR:
         performance: Desempenho
         processes: Processos
         theme:
-          auto: Automático
-          dark: Escuro
-          light: Claro
-          theme: Tema
+          dark: Modo escuro
+          light: Modo claro
       pending_migrations: O GoodJob tem migrações pendentes no banco de dados.
       secondary_navbar:
         inspiration: Lembre-se, você também está fazendo um Bom Trabalho!

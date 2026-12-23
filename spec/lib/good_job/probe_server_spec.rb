@@ -229,5 +229,62 @@ RSpec.describe GoodJob::ProbeServer do
         expect { handler.close_socket }.not_to raise_error
       end
     end
+
+    describe '#stop' do
+      let(:port) { 0 }
+      let(:logger) { instance_double(Logger, error: nil) }
+      let(:handler) { described_class.new(GoodJob::ProbeServer.default_app, port: port, logger: logger) }
+
+      it 'does not log an error when the server is waiting for a connection' do
+        handler.listen
+        allow(IO).to receive(:select).and_wrap_original do |original, *args|
+          handler.stop
+          original.call(*args)
+        end
+
+        handler.build_future.execute.wait(5)
+
+        expect(logger).not_to have_received(:error)
+      end
+    end
+
+    describe 'serving requests' do
+      # Use an unused port to avoid colliding with other parallel test processes
+      let(:port) do
+        server = TCPServer.new('127.0.0.1', 0)
+        server.addr[1]
+      ensure
+        server&.close
+      end
+
+      before do
+        handler.listen
+        handler.build_future.execute
+      end
+
+      after { handler.stop }
+
+      def probe
+        Net::HTTP.start('127.0.0.1', port, read_timeout: 5) { |http| http.get('/') }
+      end
+
+      it 'is not blocked by an idle connection' do
+        idle_client = TCPSocket.new('127.0.0.1', port)
+
+        expect(probe.code).to eq '200'
+      ensure
+        idle_client&.close
+      end
+
+      it 'responds 400 to a malformed request and keeps serving' do
+        client = TCPSocket.new('127.0.0.1', port)
+        client.write "\r\n"
+        expect(client.read).to start_with "HTTP/1.1 400"
+        client.close
+
+        expect(probe.code).to eq '200'
+        expect(handler).to be_running
+      end
+    end
   end
 end

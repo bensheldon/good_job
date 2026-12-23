@@ -326,10 +326,8 @@ zh-CN:
         performance: 性能
         processes: 进程
         theme:
-          auto: 自动
-          dark: 深色
-          light: 浅色
-          theme: 主题
+          dark: 深色模式
+          light: 浅色模式
       pending_migrations: GoodJob 有待处理的数据库迁移
       secondary_navbar:
         inspiration: 记住，你也在做一份 Good Job！

@@ -22,6 +22,23 @@ RSpec.describe GoodJob::Configuration do
     end
   end
 
+  describe '#warn_dequeue_query_sort_default' do
+    before do
+      allow(GoodJob.deprecator).to receive(:warn)
+      allow(Rails.application.config).to receive(:good_job).and_return(ActiveSupport::OrderedOptions.new)
+    end
+
+    it 'warns when dequeue_query_sort is not configured' do
+      described_class.new({}).warn_dequeue_query_sort_default
+      expect(GoodJob.deprecator).to have_received(:warn).with(/dequeue_query_sort = :scheduled_at/)
+    end
+
+    it 'does not warn when dequeue_query_sort is explicitly configured' do
+      described_class.new({ dequeue_query_sort: :created_at }).warn_dequeue_query_sort_default
+      expect(GoodJob.deprecator).not_to have_received(:warn)
+    end
+  end
+
   describe '#threads' do
     it 'defaults to DEFAULT_THREADS' do
       expect(described_class.new({}).threads).to eq described_class::DEFAULT_THREADS
@@ -132,6 +149,13 @@ RSpec.describe GoodJob::Configuration do
         expect(configuration.cleanup_discarded_jobs?).to be false
       end
     end
+
+    ['', '  '].each do |blank|
+      it "treats #{blank.inspect} in the environment variable as unset" do
+        stub_const 'ENV', ENV.to_hash.merge({ 'GOOD_JOB_CLEANUP_DISCARDED_JOBS' => blank })
+        expect(described_class.new({}).cleanup_discarded_jobs?).to be true
+      end
+    end
   end
 
   describe '#cleanup_preserved_jobs_before_seconds_ago' do
@@ -158,6 +182,63 @@ RSpec.describe GoodJob::Configuration do
           expect(configuration.cleanup_preserved_jobs_before_seconds_ago).to eq 36000
         end
       end
+    end
+
+    ['', '  '].each do |blank|
+      it "treats #{blank.inspect} in the environment variable as unset" do
+        stub_const 'ENV', ENV.to_hash.merge({ 'GOOD_JOB_CLEANUP_PRESERVED_JOBS_BEFORE_SECONDS_AGO' => blank })
+        expect(described_class.new({}).cleanup_preserved_jobs_before_seconds_ago).to eq 14.days.to_i
+      end
+    end
+
+    it 'treats 0 in the environment variable as 0 seconds' do
+      stub_const 'ENV', ENV.to_hash.merge({ 'GOOD_JOB_CLEANUP_PRESERVED_JOBS_BEFORE_SECONDS_AGO' => '0' })
+      expect(described_class.new({}).cleanup_preserved_jobs_before_seconds_ago).to eq 0
+    end
+  end
+
+  describe '#cleanup_discarded_jobs_before_seconds_ago' do
+    it 'defaults to nil' do
+      configuration = described_class.new({})
+      expect(configuration.cleanup_discarded_jobs_before_seconds_ago).to be_nil
+    end
+
+    it 'uses the rails configuration' do
+      allow(Rails.application.config).to receive(:good_job).and_return({ cleanup_discarded_jobs_before_seconds_ago: 90.days })
+      configuration = described_class.new({})
+      expect(configuration.cleanup_discarded_jobs_before_seconds_ago).to eq 90.days.to_i
+    end
+
+    context 'when environment variable is set' do
+      before do
+        stub_const 'ENV', ENV.to_hash.merge({ 'GOOD_JOB_CLEANUP_DISCARDED_JOBS_BEFORE_SECONDS_AGO' => '72000' })
+      end
+
+      context 'when option is given' do
+        it 'uses option value' do
+          configuration = described_class.new({ discarded_before_seconds_ago: 20000 })
+          expect(configuration.cleanup_discarded_jobs_before_seconds_ago).to eq 20000
+        end
+      end
+
+      context 'when option is not given' do
+        it 'uses environment variable' do
+          configuration = described_class.new({})
+          expect(configuration.cleanup_discarded_jobs_before_seconds_ago).to eq 72000
+        end
+      end
+    end
+
+    ['', '  '].each do |blank|
+      it "treats #{blank.inspect} in the environment variable as unset" do
+        stub_const 'ENV', ENV.to_hash.merge({ 'GOOD_JOB_CLEANUP_DISCARDED_JOBS_BEFORE_SECONDS_AGO' => blank })
+        expect(described_class.new({}).cleanup_discarded_jobs_before_seconds_ago).to be_nil
+      end
+    end
+
+    it 'treats 0 in the environment variable as 0 seconds' do
+      stub_const 'ENV', ENV.to_hash.merge({ 'GOOD_JOB_CLEANUP_DISCARDED_JOBS_BEFORE_SECONDS_AGO' => '0' })
+      expect(described_class.new({}).cleanup_discarded_jobs_before_seconds_ago).to eq 0
     end
   end
 

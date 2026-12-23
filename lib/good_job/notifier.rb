@@ -1,7 +1,9 @@
+# typed: true
 # frozen_string_literal: true
 
 require "concurrent/array"
 require "concurrent/atomic/event"
+require "json"
 require "good_job/dedicated_connection"
 require "good_job/process_heartbeat"
 
@@ -22,7 +24,8 @@ module GoodJob # :nodoc:
     include InstanceRegistry
 
     # Send a message via Postgres NOTIFY
-    # @param message [#to_json]
+    # @param message Message to send. It is converted to JSON.
+    #: (untyped message) -> void
     def self.notify(message)
       ::GoodJob::Job.connection_pool.with_connection do |connection|
         connection.exec_query <<~SQL.squish
@@ -35,10 +38,12 @@ module GoodJob # :nodoc:
     # @return [Array<#call, Array(Object, Symbol)>]
     attr_reader :recipients
 
-    # @param recipients [Array<#call, Array(Object, Symbol)>]
-    # @param enable_listening [true, false]
-    # @param connection [GoodJob::DedicatedConnection, nil] Connection to listen on, which the caller starts and shuts down.
+    # @param recipients Callables, or pairs of an object and a method name, that receive each message.
+    # @param enable_listening Whether to LISTEN for messages.
+    # @param capsule The capsule whose process is registered when the notifier creates its own connection.
+    # @param connection Connection to listen on, which the caller starts and shuts down.
     #   When nil, the notifier creates, starts, and shuts down its own connection, and registers the process on it.
+    #: (*untyped recipients, ?enable_listening: bool, ?capsule: GoodJob::Capsule, ?connection: GoodJob::DedicatedConnection?) -> void
     def initialize(*recipients, enable_listening: true, capsule: GoodJob.capsule, connection: nil)
       @recipients = Concurrent::Array.new(recipients)
       @enable_listening = enable_listening
@@ -57,36 +62,44 @@ module GoodJob # :nodoc:
       start
     end
 
-    delegate :running?, to: :@connection
+    # Whether the notifier's connection is running.
+    #: -> bool
+    def running?
+      @connection.running?
+    end
 
     # Tests whether the notifier is active and has acquired a dedicated database connection.
-    # @param timeout [Numeric, nil] Seconds to wait for condition to be true, -1 is forever
-    # @return [true, false, nil]
+    # @param timeout Seconds to wait for the condition to be true, or -1 to wait forever.
+    #: (?timeout: Numeric?) -> bool?
     def connected?(timeout: nil)
       @connection.connected?(timeout: timeout)
     end
 
     # Tests whether the notifier is listening for new messages.
-    # @param timeout [Numeric, nil] Seconds to wait for condition to be true, -1 is forever
-    # @return [true, false, nil]
+    # @param timeout Seconds to wait for the condition to be true, or -1 to wait forever.
+    #: (?timeout: Numeric?) -> bool?
     def listening?(timeout: nil)
       if timeout.nil?
         @listening.set?
       else
-        @listening.wait(timeout&.negative? ? nil : timeout)
+        @listening.wait(timeout.negative? ? nil : timeout)
       end
     end
 
-    delegate :shutdown?, to: :@connection
+    # Whether the notifier's connection has stopped.
+    #: -> bool
+    def shutdown?
+      @connection.shutdown?
+    end
 
     # Shut down the notifier, when it owns its connection. A notifier given a +connection:+ (e.g. by a {GoodJob::Capsule})
     # doesn't shut it down: the connection's owner does, and {#shutdown?} reports the connection's state.
     # Use {#shutdown?} to determine whether threads have stopped.
-    # @param timeout [Numeric, nil] Seconds to wait for active threads.
+    # @param timeout Seconds to wait for active threads.
     #   * +nil+, the scheduler will trigger a shutdown but not wait for it to complete.
     #   * +-1+, the scheduler will wait until the shutdown is complete.
     #   * A positive number will wait that many seconds before stopping any remaining active threads.
-    # @return [void]
+    #: (?timeout: Numeric?) -> void
     def shutdown(timeout: -1)
       @connection.shutdown(timeout: timeout) if @owns_connection
       shutdown?
@@ -95,8 +108,8 @@ module GoodJob # :nodoc:
     # Restart the notifier, when it owns its connection. A notifier given a +connection:+ is restarted by restarting
     # the connection's owner (e.g. {GoodJob::Capsule#restart}); this does not restart it.
     # When shutdown, start; or shutdown and start.
-    # @param timeout [nil, Numeric] Seconds to wait; shares same values as {#shutdown}.
-    # @return [void]
+    # @param timeout Seconds to wait; shares same values as {#shutdown}.
+    #: (?timeout: Numeric?) -> void
     def restart(timeout: -1)
       shutdown(timeout: timeout) unless shutdown?
       start
@@ -104,11 +117,16 @@ module GoodJob # :nodoc:
 
     private
 
+    # Start the notifier's connection, when it owns it.
+    #: -> void
     def start
       register_instance
       @connection.start if @owns_connection
     end
 
+    # Send LISTEN on a new connection and receive its messages.
+    # @param generation The connection's generation.
+    #: (GoodJob::Reactor::Resource::Generation generation) -> void
     def listen(generation)
       ActiveSupport::Notifications.instrument("notifier_listen.good_job") do
         generation.value.execute("LISTEN #{CHANNEL}")
@@ -123,6 +141,9 @@ module GoodJob # :nodoc:
       end
     end
 
+    # Send UNLISTEN before the connection is disconnected.
+    # @param generation The connection's generation.
+    #: (GoodJob::Reactor::Resource::Generation generation) -> void
     def unlisten(generation)
       ActiveSupport::Notifications.instrument("notifier_unlisten.good_job") do
         @listening.reset
@@ -131,6 +152,8 @@ module GoodJob # :nodoc:
     end
 
     # Reads messages already buffered by queries on the connection. JRuby has no buffer to read and polls instead.
+    # @param generation The connection's generation.
+    #: (GoodJob::Reactor::Resource::Generation generation) -> void
     def receive_buffered_notifications(generation)
       raw_connection = generation.value.raw_connection
       return unless raw_connection.respond_to?(:notifies)
@@ -141,6 +164,8 @@ module GoodJob # :nodoc:
     end
 
     # Reads messages from the socket, and those already buffered by other queries on the connection.
+    # @param generation The connection's generation.
+    #: (GoodJob::Reactor::Resource::Generation generation) -> void
     def receive_notifications(generation)
       raw_connection = generation.value.raw_connection
       if raw_connection.respond_to?(:jdbc_connection)
@@ -156,6 +181,10 @@ module GoodJob # :nodoc:
       end
     end
 
+    # Pass a message to each recipient.
+    # @param channel Channel of the message.
+    # @param payload Payload of the message, as JSON.
+    #: (String channel, String payload) -> void
     def receive(channel, payload)
       return unless channel == CHANNEL
 

@@ -41,7 +41,7 @@ RSpec.describe GoodJob::LogSubscriber do
 
   describe "#enqueue_concurrency_limit_exceeded" do
     let(:logs) { StringIO.new }
-    let(:job_class) { Class.new(ActiveJob::Base) { def self.name = "MyJob" } }
+    let(:job_class) { Class.new(ActiveJob::Base) { define_singleton_method(:name) { "MyJob" } } }
     let(:job) { job_class.new.tap { |j| j.job_id = "abc-123" } }
 
     it 'logs the aborted enqueue message' do
@@ -63,7 +63,7 @@ RSpec.describe GoodJob::LogSubscriber do
 
   describe "#enqueue_concurrency_throttle_exceeded" do
     let(:logs) { StringIO.new }
-    let(:job_class) { Class.new(ActiveJob::Base) { def self.name = "MyJob" } }
+    let(:job_class) { Class.new(ActiveJob::Base) { define_singleton_method(:name) { "MyJob" } } }
     let(:job) { job_class.new.tap { |j| j.job_id = "abc-123" } }
 
     it 'logs the aborted enqueue message' do
@@ -72,6 +72,27 @@ RSpec.describe GoodJob::LogSubscriber do
 
       subscriber.enqueue_concurrency_throttle_exceeded(event)
       expect(logs.string).to include("Aborted enqueue of MyJob (Job ID: abc-123) because the concurrency key 'mykey' has reached its throttle limit of 5 jobs")
+    end
+  end
+
+  describe "#enqueue_jobs_individually" do
+    let(:logs) { StringIO.new }
+    let(:job_class) { Class.new(ActiveJob::Base) { define_singleton_method(:name) { "MyJob" } } }
+
+    it 'logs how many jobs were enqueued individually and their classes' do
+      described_class.loggers << Logger.new(logs)
+      event = ActiveSupport::Notifications::Event.new("", nil, nil, "id", { jobs: [job_class.new, job_class.new] })
+
+      subscriber.enqueue_jobs_individually(event)
+      expect(logs.string).to include("Enqueuing 2 jobs with enqueue concurrency limits individually instead of in bulk: MyJob")
+    end
+
+    it 'pluralizes the message for a single job' do
+      described_class.loggers << Logger.new(logs)
+      event = ActiveSupport::Notifications::Event.new("", nil, nil, "id", { jobs: [job_class.new] })
+
+      subscriber.enqueue_jobs_individually(event)
+      expect(logs.string).to include("Enqueuing 1 job with enqueue concurrency limits")
     end
   end
 

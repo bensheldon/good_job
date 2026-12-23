@@ -79,8 +79,8 @@ fr:
           one: environ 1 heure
           other: environ %{count} heures
         about_x_months:
-          one: environ 1 heure
-          other: environ %{count} heures
+          one: environ 1 mois
+          other: environ %{count} mois
         about_x_years:
           one: environ 1 an
           other: environ %{count} ans
@@ -326,10 +326,8 @@ fr:
         performance: Performance
         processes: Processus
         theme:
-          auto: Auto
-          dark: Sombre
-          light: Lumière
-          theme: Thème
+          dark: Mode sombre
+          light: Mode clair
       pending_migrations: GoodJob a des migrations de bases de données en attente.
       secondary_navbar:
         inspiration: N'oublie pas, toi aussi tu fais du bon boulot !

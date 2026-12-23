@@ -50,7 +50,7 @@ RSpec.describe GoodJob::AdvisoryLockable do
         expect(normalize_sql(query.to_sql)).to eq normalize_sql(<<~SQL.squish)
           SELECT "good_jobs".*
           FROM "good_jobs"
-          WHERE "good_jobs"."id" IN (
+          WHERE "good_jobs"."id" = ANY(ARRAY(
             WITH "rows" AS #{'MATERIALIZED' if model_class.supports_cte_materialization_specifiers?} (
               SELECT "good_jobs"."id"
               FROM "good_jobs"
@@ -61,7 +61,7 @@ RSpec.describe GoodJob::AdvisoryLockable do
             FROM "rows"
             WHERE pg_try_advisory_lock(('x' || substr(md5('good_jobs' || '-' || "rows"."id"::text), 1, 16))::bit(64)::bigint)
             LIMIT 2
-          )
+          ))
           ORDER BY "good_jobs"."priority" DESC
         SQL
       end
@@ -73,7 +73,7 @@ RSpec.describe GoodJob::AdvisoryLockable do
         expect(normalize_sql(query.to_sql)).to eq normalize_sql(<<~SQL.squish)
           SELECT "good_jobs".*
           FROM "good_jobs"
-          WHERE "good_jobs"."id" IN (
+          WHERE "good_jobs"."id" = ANY(ARRAY(
             WITH "rows" AS #{'MATERIALIZED' if model_class.supports_cte_materialization_specifiers?} (
               SELECT "good_jobs"."id", "good_jobs"."queue_name"
               FROM "good_jobs"
@@ -83,7 +83,7 @@ RSpec.describe GoodJob::AdvisoryLockable do
             FROM "rows"
             WHERE pg_try_advisory_lock(('x' || substr(md5('good_jobs' || '-' || "rows"."queue_name"::text), 1, 16))::bit(64)::bigint)
             LIMIT 2
-          )
+          ))
           ORDER BY "good_jobs"."priority" DESC
         SQL
       end
@@ -122,6 +122,16 @@ RSpec.describe GoodJob::AdvisoryLockable do
       ensure
         described_class.hash_function = "md5"
       end
+
+      it 'rejects an unsupported hash function' do
+        allow(described_class).to receive(:hash_function).and_return("sha256'); SELECT 1; --")
+
+        expect { model_class.advisory_lock.to_sql }.to raise_error(ArgumentError, /Unsupported advisory lock hash function/)
+      end
+    end
+
+    it 'rejects an unsupported lock function' do
+      expect { model_class.advisory_lock(function: "pg_sleep(1) OR pg_try_advisory_lock") }.to raise_error(ArgumentError, /Unsupported advisory lock function/)
     end
 
     describe 'select limit' do
@@ -130,7 +140,7 @@ RSpec.describe GoodJob::AdvisoryLockable do
         expect(normalize_sql(query.to_sql)).to eq normalize_sql(<<~SQL.squish)
           SELECT "good_jobs".*
           FROM "good_jobs"
-          WHERE "good_jobs"."id" IN (
+          WHERE "good_jobs"."id" = ANY(ARRAY(
             WITH "rows" AS #{'MATERIALIZED' if model_class.supports_cte_materialization_specifiers?} (
               SELECT "good_jobs"."id", "good_jobs"."active_job_id"
               FROM "good_jobs"
@@ -139,7 +149,7 @@ RSpec.describe GoodJob::AdvisoryLockable do
             SELECT "rows"."id"
             FROM "rows"
             WHERE pg_try_advisory_lock(('x' || substr(md5('good_jobs' || '-' || "rows"."active_job_id"::text), 1, 16))::bit(64)::bigint)
-          )
+          ))
         SQL
       end
     end
@@ -169,6 +179,11 @@ RSpec.describe GoodJob::AdvisoryLockable do
   end
 
   describe '.advisory_lock_key' do
+    it 'rejects an unsupported lock function' do
+      expect { model_class.advisory_lock_key(job.lockable_key, function: "pg_sleep") }.to raise_error(ArgumentError, /Unsupported advisory lock function/)
+      expect { model_class.advisory_unlock_key(job.lockable_key, function: "pg_sleep") }.to raise_error(ArgumentError, /Unsupported advisory lock function/)
+    end
+
     it 'locks a key' do
       model_class.advisory_lock_key(job.lockable_key)
       expect(job).to be_advisory_locked

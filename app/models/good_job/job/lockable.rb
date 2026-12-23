@@ -1,3 +1,4 @@
+# typed: true
 # frozen_string_literal: true
 
 module GoodJob
@@ -5,28 +6,40 @@ module GoodJob
     # Adds row-level locking capabilities (SKIP LOCKED) to GoodJob::Job.
     # These methods provide strategy-agnostic job claiming via CTE UPDATE statements.
     # All methods require a block.
+    # @requires_ancestor: GoodJob::Job
     module Lockable
       extend ActiveSupport::Concern
 
-      class_methods do
+      # Seconds to wait between attempts to release a claim after a connection failure.
+      RELEASE_CLAIM_RETRY_INTERVAL = 5
+      # Log a warning on the first failed release and then every this many attempts.
+      RELEASE_CLAIM_RETRY_WARNING_EVERY = 10
+
+      # @requires_ancestor: singleton(GoodJob::Job)
+      module ClassMethods
         # Claims a job by acquiring a session-level advisory lock via the CTE
         # query, and records the lock acquisition for phantom re-entrancy cleanup.
         # Yields the claimed record (or nil if none found), then releases the
         # advisory lock when the block completes.
         #
-        # @param select_limit [Integer, nil] Number of candidates to attempt locking
-        # @yield [GoodJob::Job, nil] The claimed record, or nil if none found
-        # @return [Object] The return value of the block
+        # @param select_limit Number of candidates to attempt locking
+        # @yield The claimed record, or nil if none found
+        # @return The return value of the block
+        #: [R] (?select_limit: Integer?) ?{ (GoodJob::Job?) -> R } -> R
         def with_advisory_lock_claim(select_limit: nil, &block)
           raise ArgumentError, "Must provide a block" unless block
 
-          advisory_lock(select_limit: select_limit) do |records|
-            record = records.first
-            begin
+          record = nil #: GoodJob::Job?
+          begin
+            advisory_lock(select_limit: select_limit) do |records|
+              record = records.first
               yield(record)
-            ensure
-              record&.run_callbacks(:perform_unlocked)
             end
+          ensure
+            # Runs after the advisory lock is released. A failed completion leaves the
+            # row lock in the database and may leave unsaved completion fields on the
+            # record, which batch callbacks would act on.
+            record.run_callbacks(:perform_unlocked) if record && (record.destroyed? || record.locked_by_id_in_database.nil?)
           end
         end
 
@@ -34,36 +47,14 @@ module GoodJob
         # Yields the claimed record (or nil if none found). No advisory locks
         # are acquired so no unlock is needed.
         #
-        # @param locked_by_id [String] The process UUID claiming the job
-        # @param locked_at [Time] When the job was claimed
-        # @param lock_type [String, Symbol] Lock type identifier
-        # @yield [GoodJob::Job, nil] The claimed record, or nil if none found
-        # @return [Object] The return value of the block
+        # @param locked_by_id The process UUID claiming the job
+        # @param locked_at When the job was claimed
+        # @param lock_type Lock type identifier
+        # @yield The claimed record, or nil if none found
+        # @return The return value of the block
+        #: [R] (locked_by_id: String, locked_at: Time, lock_type: String | Symbol) ?{ (GoodJob::Job?) -> R } -> R
         def with_skip_locked_claim(locked_by_id:, locked_at:, lock_type:, &block)
-          raise ArgumentError, "Must provide a block" unless block
-
-          candidate_sql = select(:id).lock("FOR NO KEY UPDATE SKIP LOCKED").to_sql
-          materialized = supports_cte_materialization_specifiers? ? "MATERIALIZED " : ""
-
-          sql = <<~SQL.squish
-            WITH candidate AS #{materialized}(#{candidate_sql})
-            UPDATE #{quoted_table_name}
-            SET locked_by_id = ?,
-                locked_at = ?,
-                lock_type = ?
-            FROM candidate
-            WHERE #{quoted_table_name}.id = candidate.id
-            RETURNING #{quoted_table_name}.*
-          SQL
-
-          record = unscoped.find_by_sql([sql, locked_by_id, locked_at, lock_types[lock_type.to_s]]).first
-
-          begin
-            unscoped { yield(record) }
-          ensure
-            record.update(locked_by_id: nil, locked_at: nil, lock_type: nil) if record && !record.destroyed? && record.locked_by_id.present?
-            record&.run_callbacks(:perform_unlocked)
-          end
+          with_row_lock_claim(locked_by_id: locked_by_id, locked_at: locked_at, lock_type: lock_type, &block)
         end
 
         # Atomically claims a job using SELECT FOR NO KEY UPDATE SKIP LOCKED with an
@@ -71,19 +62,36 @@ module GoodJob
         # Yields the claimed record (or nil if none found), then releases the
         # advisory lock when the block completes.
         #
-        # @param locked_by_id [String] The process UUID claiming the job
-        # @param locked_at [Time] When the job was claimed
-        # @param lock_type [String, Symbol] Lock type identifier
-        # @yield [GoodJob::Job, nil] The claimed record, or nil if none found
-        # @return [Object] The return value of the block
+        # @param locked_by_id The process UUID claiming the job
+        # @param locked_at When the job was claimed
+        # @param lock_type Lock type identifier
+        # @yield The claimed record, or nil if none found
+        # @return The return value of the block
+        #: [R] (locked_by_id: String, locked_at: Time, lock_type: String | Symbol) ?{ (GoodJob::Job?) -> R } -> R
         def with_hybrid_lock_claim(locked_by_id:, locked_at:, lock_type:, &block)
+          with_row_lock_claim(locked_by_id: locked_by_id, locked_at: locked_at, lock_type: lock_type, advisory: true, &block)
+        end
+
+        private
+
+        # Claims a job with a CTE UPDATE, yields it, and then releases the claim.
+        # @param locked_by_id The process UUID claiming the job
+        # @param locked_at When the job was claimed
+        # @param lock_type Lock type identifier
+        # @param advisory Whether to also take a session-level advisory lock
+        # @yield The claimed record, or nil if none found
+        # @return The return value of the block
+        #: [R] (locked_by_id: String, locked_at: Time, lock_type: String | Symbol, ?advisory: bool) ?{ (GoodJob::Job?) -> R } -> R
+        def with_row_lock_claim(locked_by_id:, locked_at:, lock_type:, advisory: false, &block)
           raise ArgumentError, "Must provide a block" unless block
 
-          lease_connection # sticky connection; advisory lock must outlive this statement
-
+          connection = lease_connection if advisory # retain the session holding the advisory lock
           candidate_sql = select(:id).lock("FOR NO KEY UPDATE SKIP LOCKED").to_sql
-          advisory_lock_expr = "('x' || substr(md5(#{_quoted_table_name_string} || '-' || id::text), 1, 16))::bit(64)::bigint"
           materialized = supports_cte_materialization_specifiers? ? "MATERIALIZED " : ""
+          candidate_filter = if advisory
+                               advisory_key = advisory_lock_bigint_sql("#{_quoted_table_name_string} || '-' || id::text")
+                               "WHERE pg_try_advisory_lock(#{advisory_key})"
+                             end
 
           sql = <<~SQL.squish
             WITH candidate AS #{materialized}(#{candidate_sql})
@@ -91,25 +99,65 @@ module GoodJob
             SET locked_by_id = ?,
                 locked_at = ?,
                 lock_type = ?
-            FROM (
-              SELECT id FROM candidate
-              WHERE pg_try_advisory_lock(#{advisory_lock_expr})
-            ) AS locked
-            WHERE #{quoted_table_name}.id = locked.id
+            WHERE #{quoted_table_name}.id = ANY(ARRAY(SELECT id FROM candidate #{candidate_filter}))
             RETURNING #{quoted_table_name}.*
           SQL
 
           record = unscoped.find_by_sql([sql, locked_by_id, locked_at, lock_types[lock_type.to_s]]).first
-          record_advisory_lock(lease_connection, record.lockable_column_key, cte: true) if record
+          record_advisory_lock(connection, record.lockable_column_key, cte: true) if advisory && record
 
+          completed = false
           begin
-            unscoped { yield(record) }
+            result = unscoped { yield(record) }
+            completed = true
+            result
           ensure
-            if record
-              record.advisory_unlock
-              record.update(locked_by_id: nil, locked_at: nil, lock_type: nil) if !record.destroyed? && record.locked_by_id.present?
+            begin
+              record.advisory_unlock(connection: connection) if advisory && record
+            ensure
+              # A failed completion may have cleared the attributes in memory only.
+              if record && (!completed || (!record.destroyed? && record.locked_by_id_in_database.present?))
+                released = release_lock_claim(record, locked_by_id: locked_by_id, locked_at: locked_at)
+                completed &&= released
+              end
             end
-            record&.run_callbacks(:perform_unlocked)
+            record&.run_callbacks(:perform_unlocked) if completed
+          end
+        end
+
+        # Clear the lock columns on a claimed job.
+        # Retries on connection errors until the claim is released or the process exits.
+        # @param record The claimed job.
+        # @param locked_by_id The process UUID that claimed the job
+        # @param locked_at When the job was claimed
+        # @return Whether the claim was released.
+        #: (GoodJob::Job record, locked_by_id: String, locked_at: Time) -> bool
+        def release_lock_claim(record, locked_by_id:, locked_at:)
+          attempts = 0
+          begin
+            transaction do
+              # Match the original claim, including its time, so a newer execution is untouched.
+              released = unscoped.where(id: record.id, locked_by_id: locked_by_id, locked_at: locked_at)
+                                 .update_all(locked_by_id: nil, locked_at: nil, lock_type: nil) # rubocop:disable Rails/SkipsModelValidations
+              if released.positive?
+                GoodJob::ConcurrencyClaim.release_job(record.id) if GoodJob::ConcurrencyClaim.table_exists?
+                record.reload
+              end
+              released.positive?
+            end
+          rescue StandardError => e
+            connection_errors = %w[ActiveRecord::ConnectionNotEstablished ActiveRecord::ConnectionFailed PG::ConnectionBad PG::UnableToSend].filter_map(&:safe_constantize)
+            cause = e.is_a?(ActiveRecord::StatementInvalid) ? e.cause : nil # older Rails wraps PG connection errors
+            raise unless connection_errors.any? { |klass| e.is_a?(klass) || cause.is_a?(klass) }
+            # Once the process is exiting, its stale process record lets cleanup release the claim.
+            return false if Thread.current.status == "aborting" || GoodJob.current_thread_shutting_down?
+
+            # Keep the worker registered until its claim can be released. Otherwise a
+            # live process can keep the abandoned job locked indefinitely.
+            attempts += 1
+            GoodJob.logger.warn("GoodJob could not release the claim on job #{record.id} (attempt #{attempts}): #{e.class}: #{e.message}. Retrying every #{RELEASE_CLAIM_RETRY_INTERVAL} seconds.") if attempts == 1 || (attempts % RELEASE_CLAIM_RETRY_WARNING_EVERY).zero?
+            sleep RELEASE_CLAIM_RETRY_INTERVAL
+            retry
           end
         end
       end

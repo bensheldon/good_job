@@ -46,6 +46,70 @@ RSpec.describe GoodJob::Job do
     stub_const 'TestJob::Error', Class.new(StandardError)
   end
 
+  describe '.enqueue_after_commit?', skip: !ActiveRecord.respond_to?(:after_all_transactions_commit) do
+    let(:rails_7_2) { Rails.gem_version < Gem::Version.new('8.0.0.alpha') }
+
+    before do
+      immediate, deferred = rails_7_2 ? [:never, :always] : [false, true]
+      stub_const 'ImmediateJob', Class.new(ActiveJob::Base) { self.enqueue_after_transaction_commit = immediate }
+      stub_const 'DeferredJob', Class.new(ActiveJob::Base) { self.enqueue_after_transaction_commit = deferred }
+    end
+
+    it 'is false for a job class that does not enqueue after transaction commit' do
+      expect(described_class.enqueue_after_commit?(ImmediateJob)).to be false
+      expect(described_class.enqueue_after_commit?('ImmediateJob')).to be false
+      expect(described_class.enqueue_after_commit?(described_class.new(job_class: 'ImmediateJob'))).to be false
+    end
+
+    it 'is true for a job class that enqueues after transaction commit' do
+      expect(described_class.enqueue_after_commit?(DeferredJob)).to be true
+      expect(described_class.enqueue_after_commit?('DeferredJob')).to be true
+      expect(described_class.enqueue_after_commit?(described_class.new(job_class: 'DeferredJob'))).to be true
+    end
+
+    it 'is true when any of the job classes enqueues after transaction commit' do
+      expect(described_class.enqueue_after_commit?([ImmediateJob, DeferredJob])).to be true
+      expect(described_class.enqueue_after_commit?([ImmediateJob, ImmediateJob])).to be false
+    end
+
+    context 'when the job class lets the queue adapter decide', skip: !ActiveRecord.respond_to?(:after_all_transactions_commit) || Rails.gem_version >= Gem::Version.new('8.0.0.alpha') do
+      before do
+        stub_const 'AdapterDefaultJob', Class.new(ActiveJob::Base) { self.enqueue_after_transaction_commit = :default }
+      end
+
+      it 'follows the queue adapter' do
+        allow(GoodJob.configuration).to receive(:enqueue_after_transaction_commit).and_return(false)
+        expect(described_class.enqueue_after_commit?(AdapterDefaultJob)).to be false
+
+        allow(GoodJob.configuration).to receive(:enqueue_after_transaction_commit).and_return(true)
+        expect(described_class.enqueue_after_commit?(AdapterDefaultJob)).to be true
+      end
+    end
+
+    context 'when compared with what Active Job does' do
+      before do
+        stub_const 'ProbeJob', Class.new(ActiveJob::Base)
+        ProbeJob.queue_adapter = GoodJob::Adapter.new(execution_mode: :external)
+        allow(ActiveJob.deprecator).to receive(:warn) if ActiveJob.respond_to?(:deprecator)
+      end
+
+      [:always, :never, :default, true, false].product([true, false]).each do |value, adapter_setting|
+        it "matches Active Job for enqueue_after_transaction_commit = #{value.inspect} when GoodJob's enqueue_after_transaction_commit is #{adapter_setting}" do
+          ProbeJob.enqueue_after_transaction_commit = value
+          allow(GoodJob.configuration).to receive(:enqueue_after_transaction_commit).and_return(adapter_setting)
+
+          active_job_deferred = nil
+          ActiveRecord::Base.transaction do
+            ProbeJob.perform_later
+            active_job_deferred = !described_class.exists?(job_class: 'ProbeJob')
+          end
+
+          expect(described_class.enqueue_after_commit?(ProbeJob)).to eq active_job_deferred
+        end
+      end
+    end
+  end
+
   describe '#id' do
     it 'is the ActiveJob ID' do
       expect(job.id).to eq job.active_job_id
@@ -208,6 +272,15 @@ RSpec.describe GoodJob::Job do
         )
       end
 
+      it 'updates the original job when the job class enqueues after transaction commit', skip: !ActiveRecord.respond_to?(:after_all_transactions_commit) do
+        TestJob.enqueue_after_transaction_commit = Rails.gem_version < Gem::Version.new('8.0.0.alpha') ? :always : true
+
+        expect do
+          job.retry_job
+        end.to change { job.reload.finished? }.from(true).to(false)
+        expect(job).to have_attributes(error_event: "retried")
+      end
+
       context 'when run inline' do
         before do
           stub_const "TestJob", (Class.new(ActiveJob::Base) do
@@ -225,12 +298,34 @@ RSpec.describe GoodJob::Job do
           job.retry_job
 
           expect(job).to be_finished
+          expect(job.reload).to have_attributes(error: nil, error_event: nil)
 
           executions = job.executions.order(created_at: :asc).to_a
           expect(executions.size).to eq 3 # initial execution isn't created in test
           expect(executions.map(&:error)).to eq ["TestJob::Error: TestJob::Error", "TestJob::Error: TestJob::Error", nil]
           expect(executions[0].finished_at).to be < executions[1].finished_at
           expect(executions[1].finished_at).to be < executions[2].finished_at
+        end
+
+        it 'executes the retry after the retry transaction commits', skip: !ActiveRecord.respond_to?(:after_all_transactions_commit) do
+          TestJob.enqueue_after_transaction_commit = Rails.gem_version < Gem::Version.new('8.0.0.alpha') ? :never : false
+          TestJob.queue_adapter = GoodJob::Adapter.new(execution_mode: :inline)
+          transaction_open_during_perform = []
+          TestJob.before_perform { transaction_open_during_perform << ActiveRecord::Base.connection.transaction_open? }
+
+          job.retry_job
+
+          expect(transaction_open_during_perform).to be_present.and all(be(false))
+          expect(job.reload).to be_finished
+        end
+
+        it 'executes and deletes the job when job records are not preserved' do
+          allow(GoodJob).to receive(:preserve_job_records).and_return(false)
+          TestJob.queue_adapter = GoodJob::Adapter.new(execution_mode: :inline)
+
+          job.retry_job
+
+          expect(described_class.where(id: job.id)).not_to exist
         end
 
         describe "created_at behavior" do
@@ -899,6 +994,14 @@ RSpec.describe GoodJob::Job do
       end
     end
 
+    describe '.format_error' do
+      it 'removes null bytes and invalid characters from the message' do
+        error = TestJob::ExpectedError.new("Raised\u0000 expected\xFF error")
+
+        expect(described_class.format_error(error)).to eq "TestJob::ExpectedError: Raised expected error"
+      end
+    end
+
     describe '#perform' do
       let(:active_job) { TestJob.new("a string") }
       let!(:good_job) { described_class.enqueue(active_job) }
@@ -1078,6 +1181,25 @@ RSpec.describe GoodJob::Job do
         expect { good_job.reload }.to raise_error ActiveRecord::RecordNotFound
       end
 
+      it 'does not pass an earlier interruption on to a job that the preserve_job_records callback performs' do
+        good_job.update!(performed_at: 1.minute.ago) # the job was interrupted earlier
+        stub_const 'AnotherTestJob', (Class.new(ActiveJob::Base) do
+          include GoodJob::ActiveJobExtensions::InterruptErrors
+
+          def perform
+            RUN_JOBS << :another_test_job
+          end
+        end)
+        allow(GoodJob).to receive(:preserve_job_records).and_return(lambda do |_active_job, _error, _error_event|
+          AnotherTestJob.perform_now
+          true
+        end)
+
+        good_job.perform(lock_id: process_id)
+
+        expect(RUN_JOBS).to include(:another_test_job)
+      end
+
       it 'destroys the job when preserving record only on error' do
         allow(GoodJob).to receive(:preserve_job_records).and_return(:on_unhandled_error)
         good_job.perform(lock_id: process_id)
@@ -1155,6 +1277,24 @@ RSpec.describe GoodJob::Job do
 
           expect(result.value).to be_nil
           expect(result.unhandled_error).to be_a(TestJob::ExpectedError)
+        end
+
+        context 'when the error message contains a null byte' do
+          before do
+            TestJob.define_method(:perform) { |*_args, **_kwargs| raise TestJob::ExpectedError, "Raised\u0000 expected error" }
+          end
+
+          it 'stores the error without the null byte' do
+            allow(GoodJob).to receive(:preserve_job_records).and_return(true)
+
+            good_job.perform(lock_id: process_id)
+
+            expect(good_job.reload).to have_attributes(
+              error: "TestJob::ExpectedError: Raised expected error",
+              finished_at: within(1.second).of(Time.current)
+            )
+            expect(good_job.executions.last).to have_attributes(error: "TestJob::ExpectedError: Raised expected error")
+          end
         end
 
         describe 'GoodJob.retry_on_unhandled_error behavior' do

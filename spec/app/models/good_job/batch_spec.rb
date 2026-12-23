@@ -231,6 +231,18 @@ describe GoodJob::Batch do
         expect(GoodJob::Job.where(batch_id: batch.id).count).to eq 2
       end
 
+      it 'instruments enqueue_jobs_individually for concurrency-limited jobs' do
+        concurrency_job = ConcurrencyJob.new
+        payloads = []
+        callback = ->(*args) { payloads << args.last }
+
+        ActiveSupport::Notifications.subscribed(callback, "enqueue_jobs_individually.good_job") do
+          described_class.enqueue_all([[described_class.new, [concurrency_job, TestJob.new]]])
+        end
+
+        expect(payloads).to eq [{ jobs: [concurrency_job] }]
+      end
+
       it 'respects concurrency limits by running before_enqueue checks' do
         batch = described_class.new
         job_1 = ConcurrencyJob.new
@@ -307,6 +319,26 @@ describe GoodJob::Batch do
       expect { batch.enqueue(TestJob.new) }.to change(batch, :enqueued_at).and change(batch, :finished_at).to(nil)
     end
 
+    it 'does not finish a re-enqueued batch before its new jobs are added' do
+      batch = described_class.new(on_finish: "CallbackJob")
+      batch.enqueue { TestJob.perform_later }
+      GoodJob.perform_inline(limit: 1) # the job finishes and enqueues the first on_finish callback job
+      expect(batch.callback_active_jobs.count).to eq 1
+
+      # The first callback job finishes after the re-enqueue has reset the batch but before it adds the new job.
+      allow(batch).to receive(:add).and_wrap_original do |original, *args, &block|
+        GoodJob.perform_inline(limit: 1)
+        original.call(*args, &block)
+      end
+      batch.enqueue { TestJob.perform_later }
+
+      expect(batch.callback_active_jobs.count).to eq 1
+      expect(batch.reload.jobs_finished_at).to be_nil
+
+      GoodJob.perform_inline
+      expect(batch.callback_active_jobs.count).to eq 2
+    end
+
     it 'can assign callback jobs' do
       batch = described_class.new
       batch.enqueue(on_finish: TestJob, on_success: TestJob, on_discard: TestJob)
@@ -342,6 +374,23 @@ describe GoodJob::Batch do
       batch.reload
       expect(batch).to have_attributes(discarded_at: nil, jobs_finished_at: be_present, finished_at: be_present)
       expect(batch).to be_succeeded
+    end
+
+    it 'retries discarded jobs whose job class enqueues after transaction commit', skip: !ActiveRecord.respond_to?(:after_all_transactions_commit) do
+      DiscardOnceJob.enqueue_after_transaction_commit = Rails.gem_version < Gem::Version.new('8.0.0.alpha') ? :always : true
+      batch.enqueue do
+        TestJob.perform_later
+        DiscardOnceJob.perform_later
+      end
+
+      GoodJob.perform_inline
+      expect(batch.reload).to be_discarded
+
+      batch.retry
+      expect(batch.reload).to have_attributes(discarded_at: nil, jobs_finished_at: nil, finished_at: nil)
+
+      GoodJob.perform_inline
+      expect(batch.reload).to be_succeeded
     end
   end
 

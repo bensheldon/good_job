@@ -105,31 +105,17 @@
           <hr class="d-lg-none my-2 text-secondary">
         </li>
 
-        <li class="nav-item dropdown" data-controller="theme">
-          <button class="nav-link dropdown-toggle" data-theme-target="dropdown" type="button" aria-expanded="false" data-bs-toggle="dropdown" data-bs-display="static" aria-label="Toggle theme">
-            <%= render_icon "circle_half" %>
-            <span class="visually-hidden"><%= t(".theme.theme") %></span>
+        <li class="nav-item" data-controller="theme" data-action="storage@window->theme#sync">
+          <button type="button" class="nav-link" data-theme-target="button" data-action="theme#toggle">
+            <span class="theme-to-dark" title="<%= t(".theme.dark") %>">
+              <%= render_icon "moon_stars_fill", "aria-hidden": true %>
+              <span class="visually-hidden"><%= t(".theme.dark") %></span>
+            </span>
+            <span class="theme-to-light d-none" title="<%= t(".theme.light") %>">
+              <%= render_icon "sun_fill", "aria-hidden": true %>
+              <span class="visually-hidden"><%= t(".theme.light") %></span>
+            </span>
           </button>
-          <ul class="dropdown-menu dropdown-menu-end" aria-labelledby="bd-theme-text">
-            <li>
-              <button type="button" class="dropdown-item" data-theme-target="button" data-theme-value-param="light" data-action="theme#change" aria-pressed="true">
-                <%= render_icon "sun_fill" %>
-                <%= t(".theme.light") %>
-              </button>
-            </li>
-            <li>
-              <button type="button" class="dropdown-item" data-theme-target="button" data-theme-value-param="dark" data-action="theme#change" aria-pressed="false">
-                <%= render_icon "moon_stars_fill" %>
-                <%= t(".theme.dark") %>
-              </button>
-            </li>
-            <li>
-              <button type="button" class="dropdown-item btn btn-link" data-theme-target="button" data-theme-value-param="auto" data-action="theme#change" aria-pressed="false">
-                <%= render_icon "circle_half" %>
-                <%= t(".theme.auto") %>
-              </button>
-            </li>
-          </ul>
         </li>
       </ul>
     </div>

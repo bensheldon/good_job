@@ -1,3 +1,4 @@
+# typed: true
 # frozen_string_literal: true
 
 require 'socket'
@@ -28,7 +29,7 @@ module GoodJob # :nodoc:
                        end
                      when /darwin|bsd/
                        lambda do |pid|
-                         `ps -o pid,rss -p #{pid.to_i}`.lines.last.split.last.to_i
+                         `ps -o pid,rss -p #{pid.to_i}`.lines.last&.split&.last.to_i
                        end
                      else
                        ->(_pid) { 0 }
@@ -70,6 +71,7 @@ module GoodJob # :nodoc:
     end)
 
     # Deletes all inactive process records.
+    #: -> void
     def self.cleanup
       inactive.find_each do |process|
         GoodJob::Job.release_process(process.id)
@@ -78,13 +80,22 @@ module GoodJob # :nodoc:
       end
     end
 
-    # @return [Integer]
+    # Memory usage of a process, in kilobytes.
+    # @param pid The process ID.
+    # @return Memory usage in kilobytes, or 0 if it cannot be read.
+    #: (Integer pid) -> Integer
     def self.memory_usage(pid)
       PROCESS_MEMORY.call(pid)
     rescue StandardError
       0
     end
 
+    # Create a process record, or update the existing record with the same ID.
+    # @param id The process ID.
+    # @param with_advisory_lock Whether to take an advisory lock on the record.
+    # @param advisory_lock_connection The connection to hold the advisory lock.
+    # @return The process record, or +nil+ if it could not be created or found.
+    #: (id: String, ?with_advisory_lock: bool, ?advisory_lock_connection: ActiveRecord::ConnectionAdapters::AbstractAdapter?) -> GoodJob::Process?
     def self.find_or_create_record(id:, with_advisory_lock: false, advisory_lock_connection: nil)
       attributes = {
         id: id,
@@ -92,12 +103,11 @@ module GoodJob # :nodoc:
       }
       attributes[:lock_type] = :advisory if with_advisory_lock
 
-      record = nil
       transaction do
         record = create!(attributes)
         record.advisory_lock!(connection: advisory_lock_connection) if with_advisory_lock
+        record
       end
-      record
     rescue ActiveRecord::RecordNotUnique
       find_by(id: id).tap do |existing_record|
         next unless existing_record
@@ -111,6 +121,8 @@ module GoodJob # :nodoc:
       end
     end
 
+    # Information about the current process and its schedulers.
+    #: -> Hash[Symbol, untyped]
     def self.process_state
       {
         hostname: Socket.gethostname,
@@ -119,7 +131,7 @@ module GoodJob # :nodoc:
         proctitle: $PROGRAM_NAME,
         preserve_job_records: GoodJob.preserve_job_records,
         retry_on_unhandled_error: GoodJob.retry_on_unhandled_error,
-        schedulers: GoodJob::Scheduler.instances.map(&:stats),
+        schedulers: GoodJob::Scheduler.instances.reject(&:shutdown?).map(&:stats),
         cron_enabled: GoodJob.configuration.enable_cron?,
         total_succeeded_executions_count: GoodJob::Scheduler.instances.sum { |scheduler| scheduler.stats.fetch(:succeeded_executions_count) },
         total_errored_executions_count: GoodJob::Scheduler.instances.sum { |scheduler| scheduler.stats.fetch(:errored_executions_count) },
@@ -130,13 +142,17 @@ module GoodJob # :nodoc:
       }
     end
 
+    # Update the record with the current process state.
+    # Recreate the record if it was deleted.
+    # @return Whether the record was saved.
+    #: -> bool
     def refresh
       reload # verify the record still exists in the database
       self.state = self.class.process_state
       update(state: state, updated_at: Time.current)
     rescue ActiveRecord::RecordNotFound
       @new_record = true
-      self.created_at = self.updated_at = nil
+      assign_attributes(created_at: nil, updated_at: nil)
       id_will_change!
       state_will_change!
       save
@@ -144,8 +160,8 @@ module GoodJob # :nodoc:
 
     # Refreshes the record with a single statement on the given connection, which can be outside
     # the connection pool (e.g. a {GoodJob::DedicatedConnection}). Recreates the record if it was deleted.
-    # @param connection [ActiveRecord::ConnectionAdapters::AbstractAdapter]
-    # @return [void]
+    # @param connection Connection to run the statement on.
+    #: (ActiveRecord::ConnectionAdapters::AbstractAdapter connection) -> void
     def refresh_with(connection)
       self.state = self.class.process_state
       now = Time.current
@@ -158,6 +174,10 @@ module GoodJob # :nodoc:
       clear_changes_information
     end
 
+    # Refresh the record if it is stale.
+    # @param cleanup Whether to also delete inactive process records.
+    # @return Whether the record was saved, or +nil+ if it is not stale.
+    #: (?cleanup: bool) -> bool?
     def refresh_if_stale(cleanup: false)
       return unless stale?
 
@@ -166,24 +186,34 @@ module GoodJob # :nodoc:
       result
     end
 
+    # The process state, or an empty hash.
+    #: -> Hash[String, untyped]
     def state
       super || {}
     end
 
+    # @return Whether the record has not been updated recently.
+    #: -> bool
     def stale?
       return true if updated_at.nil?
 
       updated_at < STALE_INTERVAL.ago
     end
 
+    # @return Whether the record is too old to count as active.
+    #: -> bool
     def expired?
       updated_at < EXPIRED_INTERVAL.ago
     end
 
+    # The file name of the process title.
+    #: -> String
     def basename
       File.basename(state.fetch("proctitle", ""))
     end
 
+    # Scheduler stats from the process state.
+    #: -> Array[Hash[String, untyped]]
     def schedulers
       state.fetch("schedulers", [])
     end

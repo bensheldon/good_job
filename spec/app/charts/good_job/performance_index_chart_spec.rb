@@ -41,6 +41,22 @@ RSpec.describe GoodJob::PerformanceIndexChart do
       end
     end
 
+    it "orders the job classes alphabetically, like the job class filter" do
+      create_execution(job_class: "ZebraJob", scheduled_at: 3.hours.ago)
+      create_execution(job_class: "AlphaJob", scheduled_at: 1.hour.ago)
+
+      expect(chart.data.dig(:data, :datasets).pluck(:label)).to eq(%w[AlphaJob ZebraJob])
+    end
+
+    it "plots executions without a job class under [none]" do
+      create_execution(job_class: nil, scheduled_at: 1.hour.ago)
+
+      datasets = described_class.new(range, GoodJob::LatencyMetric::Execution.new).data.dig(:data, :datasets)
+
+      expect(datasets.pluck(:label)).to eq([GoodJob::BaseFilter::EMPTY])
+      expect(datasets.first[:data].sum).to eq(1.0)
+    end
+
     context "with a non-whole-hour custom range" do
       let(:params) do
         {

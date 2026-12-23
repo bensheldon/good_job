@@ -1,4 +1,10 @@
+# typed: true
 # frozen_string_literal: true
+
+require "active_support/core_ext/module/attribute_accessors_per_thread"
+require "global_id"
+require "securerandom"
+require "set"
 
 module GoodJob
   # NOTE: This class delegates to {GoodJob::BatchRecord} and is intended to be the public interface for Batches.
@@ -52,9 +58,11 @@ module GoodJob
     )
 
     # Create a new batch and enqueue it
-    # @param properties [Hash] Additional properties to be stored on the batch
-    # @param block [Proc] Enqueue jobs within the block to add them to the batch
-    # @return [GoodJob::BatchRecord]
+    # @param active_jobs Jobs to add to the batch.
+    # @param properties Additional properties to be stored on the batch
+    # @yield Enqueue jobs within the block to add them to the batch
+    # @return The enqueued batch.
+    #: (?Array[ActiveJob::Base] | ActiveJob::Base | nil active_jobs, **untyped properties) ?{ () -> void } -> GoodJob::Batch
     def self.enqueue(active_jobs = [], **properties, &block)
       new.tap do |batch|
         batch.enqueue(active_jobs, **properties, &block)
@@ -69,10 +77,11 @@ module GoodJob
     #   2. INSERT all Jobs          (insert_all)
     #   3. NOTIFY per distinct queue/scheduled_at
     #
-    # @param batch_job_pairs [Array<Array(GoodJob::Batch, Array<ActiveJob::Base>)>]
+    # @param batch_job_pairs
     #   Array of [batch, jobs] pairs. Each batch must be new (not yet persisted).
-    # @return [Array<GoodJob::Batch>] The enqueued batches
+    # @return The enqueued batches
     # @raise [ArgumentError] if any batch is already persisted
+    #: (Array[[GoodJob::Batch, Array[ActiveJob::Base]]] batch_job_pairs) -> Array[GoodJob::Batch]
     def self.enqueue_all(batch_job_pairs)
       batch_job_pairs = Array(batch_job_pairs)
       return [] if batch_job_pairs.empty?
@@ -82,7 +91,7 @@ module GoodJob
       end
 
       Rails.application.executor.wrap do
-        current_time = Time.current
+        current_time = Time.current #: as ActiveSupport::TimeWithZone
         adapter = ActiveJob::Base.queue_adapter
         execute_inline = adapter.respond_to?(:execute_inline?) && adapter.execute_inline?
 
@@ -109,22 +118,25 @@ module GoodJob
 
         begin
           if build_result[:bulkable].any?
-            Job.transaction(requires_new: true, joinable: false) do
-              persisted_jobs = _insert_jobs(build_result[:bulkable], build_result[:active_jobs_by_job_id])
+            persisted_jobs, inline_jobs = Job.transaction(requires_new: true, joinable: false) do
+              inserted_jobs = _insert_jobs(build_result[:bulkable], build_result[:active_jobs_by_job_id])
+              next [inserted_jobs, []] unless execute_inline
 
-              if execute_inline
-                inline_jobs = persisted_jobs.select { |job| job.scheduled_at.nil? || job.scheduled_at <= current_time }
-                if lock_strategy != :advisory && lock_id && inline_jobs.any?
-                  Job.where(id: inline_jobs.map(&:id)).update_all( # rubocop:disable Rails/SkipsModelValidations
-                    locked_by_id: lock_id, locked_at: current_time, lock_type: Job.lock_types[lock_strategy.to_s]
-                  )
-                  inline_jobs.each { |j| j.assign_attributes(locked_by_id: lock_id, locked_at: current_time, lock_type: lock_strategy) }
-                end
-                case lock_strategy
-                when :advisory, :hybrid
-                  inline_jobs.each(&:advisory_lock!)
-                end
+              jobs_to_inline = inserted_jobs.select do |job|
+                scheduled_at = job.scheduled_at
+                scheduled_at.nil? || scheduled_at <= current_time
               end
+              if lock_strategy != :advisory && lock_id && jobs_to_inline.any?
+                Job.where(id: jobs_to_inline.map(&:id)).update_all( # rubocop:disable Rails/SkipsModelValidations
+                  locked_by_id: lock_id, locked_at: current_time, lock_type: Job.lock_types[lock_strategy.to_s]
+                )
+                jobs_to_inline.each { |j| j.assign_attributes(locked_by_id: lock_id, locked_at: current_time, lock_type: lock_strategy) }
+              end
+              case lock_strategy
+              when :advisory, :hybrid
+                jobs_to_inline.each(&:advisory_lock!)
+              end
+              [inserted_jobs, jobs_to_inline]
             end
           end
 
@@ -146,6 +158,7 @@ module GoodJob
           end
 
           # Phase 5: Enqueue concurrency-limited jobs individually
+          ActiveSupport::Notifications.instrument("enqueue_jobs_individually.good_job", { jobs: build_result[:unbulkable].map { |entry| entry[:active_job] } }) if build_result[:unbulkable].any?
           build_result[:unbulkable].each do |entry|
             within_thread(batch_id: entry[:batch].id) do
               entry[:active_job].enqueue
@@ -189,22 +202,36 @@ module GoodJob
       end
     end
 
+    # The primary key used by GlobalID.
+    #: () -> Symbol
     def self.primary_key
       :id
     end
 
+    # Finds a batch by ID.
+    # @param id The batch ID.
+    # @raise [ActiveRecord::RecordNotFound] if the batch does not exist.
+    #: (String id) -> GoodJob::Batch
     def self.find(id)
       new _record: BatchRecord.find(id)
     end
 
     # Required by GlobalID::Locator.fetch/locate_many, which query with
     # `ignore_missing: true` and thus call `.where(id: ids)` instead of `.find(id)`.
+    # @param id One or more batch IDs.
+    # @return The batches that exist.
+    #: (id: String | Array[String]) -> Array[GoodJob::Batch]
     def self.where(id:)
       BatchRecord.where(id: id).map { |record| new(_record: record) }
     end
 
     # Helper method to enqueue jobs and assign them to a batch
-    def self.within_thread(batch_id: nil, batch_callback_id: nil)
+    # @param batch_id The batch that jobs enqueued in the block are added to.
+    # @param batch_callback_id The batch that callback jobs enqueued in the block belong to.
+    # @yield Enqueue jobs within the block.
+    # @return The block's return value.
+    #: [T] (?batch_id: String?, ?batch_callback_id: String?) { () -> T } -> T
+    def self.within_thread(batch_id: nil, batch_callback_id: nil, &block)
       original_batch_id = current_batch_id
       original_batch_callback_id = current_batch_callback_id
 
@@ -217,12 +244,20 @@ module GoodJob
       self.current_batch_callback_id = original_batch_callback_id
     end
 
+    # @param _record The batch record to wrap. A new record is built if none is given.
+    # @param properties Properties to assign to the batch.
+    #: (?_record: GoodJob::BatchRecord?, **untyped properties) -> void
     def initialize(_record: nil, **properties) # rubocop:disable Lint/UnderscorePrefixedVariableName
       self.record = _record || BatchRecord.new
       assign_properties(properties)
     end
 
-    # @return [Array<ActiveJob::Base>] Active jobs added to the batch
+    # Saves the batch, adds jobs to it, and marks it as enqueued.
+    # @param active_jobs Jobs to add to the batch.
+    # @param properties Properties to assign to the batch.
+    # @yield Enqueue jobs within the block to add them to the batch.
+    # @return Active jobs added to the batch
+    #: (?Array[ActiveJob::Base] | ActiveJob::Base | nil active_jobs, **untyped properties) ?{ () -> void } -> Array[ActiveJob::Base]
     def enqueue(active_jobs = [], **properties, &block)
       assign_properties(properties)
       if record.new_record?
@@ -234,7 +269,7 @@ module GoodJob
             record.jobs_finished_at_will_change! if GoodJob::BatchRecord.jobs_finished_at_migrated?
             record.finished_at_will_change!
 
-            update_attributes = { discarded_at: nil, finished_at: nil }
+            update_attributes = { enqueued_at: nil, discarded_at: nil, finished_at: nil }
             update_attributes[:jobs_finished_at] = nil if GoodJob::BatchRecord.jobs_finished_at_migrated?
             record.update!(**update_attributes)
           end
@@ -264,9 +299,10 @@ module GoodJob
     # Already-enqueued jobs (those with a +provider_job_id+, e.g. the currently
     # executing job passed as +self+ from within +perform+) are added by updating
     # their +batch_id+ directly rather than re-enqueueing them.
-    # @param active_jobs [Array<ActiveJob::Base>, ActiveJob::Base, nil]
-    # @param block [Proc] Enqueue jobs within the block to add them to the batch
-    # @return [Array<ActiveJob::Base>] Active jobs added to the batch
+    # @param active_jobs Jobs to add to the batch.
+    # @yield Enqueue jobs within the block to add them to the batch
+    # @return Active jobs added to the batch
+    #: (?Array[ActiveJob::Base] | ActiveJob::Base | nil active_jobs) ?{ () -> void } -> Array[ActiveJob::Base]
     def add(active_jobs = nil, &block)
       record.save if record.new_record?
 
@@ -283,6 +319,9 @@ module GoodJob
 
       if persisted_jobs.any?
         job_ids = persisted_jobs.map(&:provider_job_id)
+        # Moving jobs out of a batch may remove its last unfinished jobs, so those
+        # batches are re-evaluated below to let them finish and run their callbacks.
+        previous_batch_ids = GoodJob::Job.where(id: job_ids).where.not(batch_id: nil).where.not(batch_id: id).distinct.pluck(:batch_id)
 
         if CurrentThread.job && job_ids.include?(CurrentThread.job.id)
           CurrentThread.job.batch_id = id
@@ -293,11 +332,15 @@ module GoodJob
         end
 
         GoodJob::Job.where(id: other_job_ids).update_all(batch_id: id) if other_job_ids.any? # rubocop:disable Rails/SkipsModelValidations
+
+        BatchRecord.where(id: previous_batch_ids).find_each(&:_continue_discard_or_finish) if previous_batch_ids.any?
       end
 
       buffer.active_jobs
     end
 
+    # Retries the discarded jobs in the batch.
+    #: () -> void
     def retry
       Rails.application.executor.wrap do
         buffer = GoodJob::Adapter::InlineBuffer.capture do
@@ -319,14 +362,22 @@ module GoodJob
       end
     end
 
+    # The Active Job instances of the batch's jobs.
+    #: () -> Array[ActiveJob::Base?]
     def active_jobs
       record.jobs.map(&:active_job)
     end
 
+    # The Active Job instances of the batch's callback jobs.
+    #: () -> Array[ActiveJob::Base?]
     def callback_active_jobs
       record.callback_jobs.map(&:active_job)
     end
 
+    # Assigns batch attributes and custom properties.
+    # Keys in {PROTECTED_PROPERTIES} are assigned to the batch record. Other keys are merged into +properties+.
+    # @param properties The attributes and properties to assign.
+    #: (Hash[Symbol, untyped] properties) -> void
     def assign_properties(properties)
       properties = properties.dup
       batch_attrs = PROTECTED_PROPERTIES.index_with { |key| properties.delete(key) }.compact
@@ -334,11 +385,18 @@ module GoodJob
       self.properties.merge!(properties)
     end
 
+    # The underlying batch record.
+    # @!visibility private
+    #: () -> GoodJob::BatchRecord
     def _record
       record
     end
 
+    # Builds the rows to insert for each batch record.
+    # @param batch_job_pairs Array of [batch, jobs] pairs.
+    # @param current_time The time to use for timestamps.
     # @!visibility private
+    #: (Array[[GoodJob::Batch, Array[ActiveJob::Base]]] batch_job_pairs, ActiveSupport::TimeWithZone current_time) -> Array[Hash[Symbol, untyped]]
     def self._build_batch_rows(batch_job_pairs, current_time)
       batch_job_pairs.map do |batch, _jobs|
         record = batch._record
@@ -363,11 +421,16 @@ module GoodJob
       end
     end
 
+    # Marks each batch record as persisted after the rows are inserted.
+    # @param batch_job_pairs Array of [batch, jobs] pairs.
+    # @param batch_rows The inserted rows, in the same order as +batch_job_pairs+.
+    # @param current_time The time used for timestamps.
     # @!visibility private
+    #: (Array[[GoodJob::Batch, Array[ActiveJob::Base]]] batch_job_pairs, Array[Hash[Symbol, untyped]] batch_rows, ActiveSupport::TimeWithZone current_time) -> void
     def self._mark_batches_persisted(batch_job_pairs, batch_rows, current_time)
       batch_job_pairs.each_with_index do |(batch, _jobs), index|
         record = batch._record
-        record.id = batch_rows[index][:id]
+        record.id = batch_rows.fetch(index)[:id]
         record.created_at = current_time
         record.updated_at = current_time
         record.enqueued_at = current_time
@@ -375,7 +438,12 @@ module GoodJob
       end
     end
 
+    # Builds a job record for each job and separates jobs that must be enqueued individually.
+    # @param batch_job_pairs Array of [batch, jobs] pairs.
+    # @param current_time The time to use for timestamps.
+    # @return The +:bulkable+ and +:unbulkable+ entries, and the Active Jobs keyed by job ID.
     # @!visibility private
+    #: (Array[[GoodJob::Batch, Array[ActiveJob::Base]]] batch_job_pairs, ActiveSupport::TimeWithZone current_time) -> Hash[Symbol, untyped]
     def self._build_and_partition_jobs(batch_job_pairs, current_time)
       bulkable = []
       unbulkable = []
@@ -390,8 +458,7 @@ module GoodJob
           # Jobs with concurrency limits must be enqueued individually so the
           # before_enqueue concurrency check runs. Mirrors Bulk::Buffer#enqueue
           # partitioning (bulk.rb:95-98).
-          if active_job.respond_to?(:good_job_enqueue_concurrency_controlled?) &&
-             active_job.good_job_enqueue_concurrency_controlled?
+          if active_job.try(:good_job_enqueue_concurrency_controlled?)
             unbulkable << { batch: batch, active_job: active_job }
           else
             good_job = Job.build_for_enqueue(active_job)
@@ -413,7 +480,12 @@ module GoodJob
       { bulkable: bulkable, unbulkable: unbulkable, active_jobs_by_job_id: active_jobs_by_job_id }
     end
 
+    # Inserts the job records and sets +provider_job_id+ on the Active Jobs.
+    # @param bulkable_entries The entries to insert. Each one has a +:good_job+ record.
+    # @param active_jobs_by_job_id The Active Jobs keyed by job ID.
+    # @return The job records that were inserted.
     # @!visibility private
+    #: (Array[Hash[Symbol, untyped]] bulkable_entries, Hash[String, ActiveJob::Base] active_jobs_by_job_id) -> Array[GoodJob::Job]
     def self._insert_jobs(bulkable_entries, active_jobs_by_job_id)
       column_names = Job.column_names
       job_attributes = bulkable_entries.map { |entry| entry[:good_job].attributes.slice(*column_names) }
@@ -435,7 +507,12 @@ module GoodJob
       bulkable_entries.pluck(:good_job).select(&:persisted?)
     end
 
+    # Sends a NOTIFY for each queue and scheduled time, unless the jobs run in this process.
+    # @param jobs The job records to notify about.
+    # @param active_jobs_by_job_id The Active Jobs keyed by job ID.
+    # @param adapter The Active Job queue adapter.
     # @!visibility private
+    #: (Array[GoodJob::Job] jobs, Hash[String?, ActiveJob::Base] active_jobs_by_job_id, untyped adapter) -> void
     def self._send_notifications(jobs, active_jobs_by_job_id, adapter)
       return unless GoodJob.configuration.enable_listen_notify
 
@@ -444,7 +521,7 @@ module GoodJob
           state = { queue_name: queue_name, count: grouped_jobs.size }
           state[:scheduled_at] = scheduled_at if scheduled_at
 
-          executed_locally = adapter.respond_to?(:execute_async?) && adapter.execute_async? && GoodJob.capsule&.create_thread(state)
+          executed_locally = adapter.respond_to?(:execute_async?) && adapter.execute_async? && GoodJob.capsule.create_thread(state)
           unless executed_locally
             state[:count] = grouped_jobs.count { |job| _send_notify?(active_jobs_by_job_id[job.active_job_id]) }
             Notifier.notify(state) unless state[:count].zero?
@@ -454,7 +531,10 @@ module GoodJob
     end
 
     # Mirrors Adapter#send_notify? (adapter.rb:242-247)
+    # @param active_job The job to check.
+    # @return Whether to send a NOTIFY for the job.
     # @!visibility private
+    #: (untyped active_job) -> bool
     def self._send_notify?(active_job)
       return true unless active_job.respond_to?(:good_job_notify)
 
@@ -464,6 +544,7 @@ module GoodJob
 
     private
 
+    #: GoodJob::BatchRecord
     attr_accessor :record
   end
 end

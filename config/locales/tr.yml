@@ -326,10 +326,8 @@ tr:
         performance: Verim
         processes: Süreçler
         theme:
-          auto: Oto
-          dark: Karanlık
-          light: Işık
-          theme: Tema
+          dark: Karanlık mod
+          light: Aydınlık mod
       pending_migrations: GoodJob'ın bekleyen veritabanı güncellemeleri bulunuyor.
       secondary_navbar:
         inspiration: Unutmayın, siz de iyi bir iş yapıyorsunuz!

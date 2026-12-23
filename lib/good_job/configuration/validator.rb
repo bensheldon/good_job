@@ -1,4 +1,7 @@
+# typed: true
 # frozen_string_literal: true
+
+require "active_model"
 
 module GoodJob
   class Configuration
@@ -8,11 +11,14 @@ module GoodJob
     class Validator
       include ActiveModel::Model
 
-      # @return [Configuration]
+      # The configuration to validate.
+      #: GoodJob::Configuration
       attr_accessor :configuration
 
       validate :validate_cron_entries
 
+      # @param configuration The configuration to validate.
+      #: (GoodJob::Configuration configuration) -> void
       def initialize(configuration)
         super()
         @configuration = configuration
@@ -20,6 +26,8 @@ module GoodJob
 
       private
 
+      # Add an error for each invalid cron entry.
+      #: () -> void
       def validate_cron_entries
         cron_entries = begin
           configuration.cron_entries

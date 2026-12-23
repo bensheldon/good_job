@@ -7,3 +7,7 @@
 --suppress-payload-superclass-redefinition-for=RDoc::Markup::Raw
 --suppress-payload-superclass-redefinition-for=Net::IMAP::Literal
 --suppress-payload-superclass-redefinition-for=Net::IMAP::QuotedString
+--enable-experimental-requires-ancestor
+--parser=prism
+--enable-experimental-rbs-comments
+--ignore=.context/

@@ -1,7 +1,10 @@
+# typed: true
 # frozen_string_literal: true
 
 module GoodJob
   class CleanerController < ApplicationController
+    # Show discarded jobs grouped by exception and by job class.
+    #: () -> void
     def index
       @filter = JobsFilter.new(params)
 

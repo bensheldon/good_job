@@ -40,6 +40,33 @@ describe GoodJob do
       described_class.shutdown
     end
 
+    context 'when given a positive timeout' do
+      it 'starts capsules that have not been started' do
+        capsule = GoodJob::Capsule.new(configuration: configuration)
+        expect { described_class.restart(timeout: 5) }.to change(capsule, :shutdown?).from(true).to(false)
+
+        described_class.shutdown
+      end
+
+      it 'stops and starts running capsules again' do
+        capsules = Array.new(2) { GoodJob::Capsule.new(configuration: configuration) }
+        capsules.each(&:start)
+        original_schedulers = GoodJob::Scheduler.instances.dup
+        expect(original_schedulers).to be_present
+
+        described_class.restart(timeout: 5)
+
+        expect(capsules).to all(be_running)
+        expect(capsules.map(&:shutdown?)).to eq [false, false]
+        expect(original_schedulers).to all(be_shutdown)
+        expect(GoodJob::Scheduler.instances).to be_present
+        expect(GoodJob::Scheduler.instances & original_schedulers).to be_empty
+        expect(GoodJob::Scheduler.instances.map(&:shutdown?)).to all(be false)
+
+        described_class.shutdown
+      end
+    end
+
     context 'when in webserver but not in async mode' do
       before do
         allow(described_class.configuration).to receive_messages(execution_mode: :external, in_webserver?: true)
@@ -154,6 +181,61 @@ describe GoodJob do
       expect { old_finished_job_execution.reload }.to raise_error ActiveRecord::RecordNotFound
       expect { old_discarded_job.reload }.to raise_error ActiveRecord::RecordNotFound
       expect { old_batch.reload }.to raise_error ActiveRecord::RecordNotFound
+    end
+
+    context "when discarded jobs have their own retention period" do
+      let!(:older_discarded_job) { GoodJob::Job.create!(active_job_id: SecureRandom.uuid, finished_at: 40.days.ago, error: "Error") }
+      let!(:old_discarded_batch) { GoodJob::BatchRecord.create!(jobs_finished_at: 14.days.ago, finished_at: 15.days.ago, discarded_at: 15.days.ago) }
+      let!(:older_discarded_batch) { GoodJob::BatchRecord.create!(jobs_finished_at: 40.days.ago, finished_at: 40.days.ago, discarded_at: 40.days.ago) }
+
+      it "keeps discarded jobs and batches until that period passes" do
+        destroyed_records_count = described_class.cleanup_preserved_jobs(discarded_older_than: 30.days)
+
+        expect(destroyed_records_count).to eq 5
+
+        expect { old_finished_job.reload }.to raise_error ActiveRecord::RecordNotFound
+        expect { old_finished_job_execution.reload }.to raise_error ActiveRecord::RecordNotFound
+        expect { old_batch.reload }.to raise_error ActiveRecord::RecordNotFound
+        expect { old_discarded_job.reload }.not_to raise_error
+        expect { old_discarded_batch.reload }.not_to raise_error
+        expect { older_discarded_job.reload }.to raise_error ActiveRecord::RecordNotFound
+        expect { older_discarded_batch.reload }.to raise_error ActiveRecord::RecordNotFound
+      end
+
+      it "can destroy discarded jobs sooner than the others" do
+        described_class.cleanup_preserved_jobs(older_than: 20.days, discarded_older_than: 10.days)
+
+        expect { old_finished_job.reload }.not_to raise_error
+        expect { old_batch.reload }.not_to raise_error
+        expect { old_discarded_job.reload }.to raise_error ActiveRecord::RecordNotFound
+        expect { old_discarded_batch.reload }.to raise_error ActiveRecord::RecordNotFound
+      end
+
+      it "uses the cleanup_discarded_jobs_before_seconds_ago configuration" do
+        allow(described_class.configuration).to receive(:env).and_return ENV.to_hash.merge({ 'GOOD_JOB_CLEANUP_DISCARDED_JOBS_BEFORE_SECONDS_AGO' => 30.days.to_i.to_s })
+        described_class.cleanup_preserved_jobs
+
+        expect { old_discarded_job.reload }.not_to raise_error
+        expect { older_discarded_job.reload }.to raise_error ActiveRecord::RecordNotFound
+      end
+
+      it "keeps every discarded job when cleanup_discarded_jobs? is false" do
+        described_class.cleanup_preserved_jobs(include_discarded: false, discarded_older_than: 30.days)
+
+        expect { older_discarded_job.reload }.not_to raise_error
+        expect { older_discarded_batch.reload }.not_to raise_error
+      end
+
+      it "instruments the discarded retention period" do
+        payloads = []
+        callback = proc { |*args| payloads << args.last }
+
+        ActiveSupport::Notifications.subscribed(callback, "cleanup_preserved_jobs.good_job") do
+          described_class.cleanup_preserved_jobs(discarded_older_than: 30.days)
+        end
+
+        expect(payloads.first).to include(discarded_older_than: 30.days, discarded_timestamp: be_within(1.minute).of(30.days.ago))
+      end
     end
 
     it "does not delete batches until their callbacks have finished" do
@@ -317,6 +399,72 @@ describe GoodJob do
 
       allow(GoodJob::CLI).to receive(:within_exe?).and_return(true)
       expect(described_class.cli?).to be true
+    end
+  end
+
+  describe '._shutdown_all' do
+    def executable_double(calls, name, &on_call)
+      double(name).tap do |executable| # rubocop:disable RSpec/VerifiedDoubles
+        %i[shutdown restart].each do |method_name|
+          allow(executable).to receive(method_name) do |timeout:|
+            calls << [name, method_name, timeout]
+            on_call&.call(method_name, timeout)
+          end
+        end
+      end
+    end
+
+    context 'when restarting with a positive timeout' do
+      it 'begins shutting down every executable before restarting any of them' do
+        calls = []
+        executables = [executable_double(calls, :first), executable_double(calls, :second)]
+
+        described_class._shutdown_all(executables, :restart, timeout: 5)
+
+        expect(calls.map { |name, method_name, _| [name, method_name] }).to eq [
+          %i[first shutdown],
+          %i[second shutdown],
+          %i[first restart],
+          %i[second restart],
+        ]
+        expect(calls.first(2).map(&:last)).to eq [nil, nil]
+      end
+
+      it 'restarts each executable with the time remaining before a shared deadline' do
+        calls = []
+        now = Time.current
+        allow(Time).to receive(:current) { now }
+        slow = executable_double(calls, :slow) { |method_name, _| now += 3 if method_name == :restart }
+        fast = executable_double(calls, :fast)
+
+        described_class._shutdown_all([slow, fast], :restart, timeout: 5)
+
+        restart_timeouts = calls.select { |_, method_name, _| method_name == :restart }.map(&:last)
+        expect(restart_timeouts).to eq [5, 2]
+      end
+
+      it 'does not pass a negative timeout once the deadline has passed' do
+        calls = []
+        now = Time.current
+        allow(Time).to receive(:current) { now }
+        slow = executable_double(calls, :slow) { |method_name, _| now += 10 if method_name == :restart }
+        fast = executable_double(calls, :fast)
+
+        described_class._shutdown_all([slow, fast], :restart, timeout: 5)
+
+        expect(calls.last).to eq [:fast, :restart, 0]
+      end
+    end
+
+    context 'when restarting with a non-positive timeout' do
+      it 'restarts each executable once with that timeout' do
+        calls = []
+        executables = [executable_double(calls, :first), executable_double(calls, :second)]
+
+        described_class._shutdown_all(executables, :restart, timeout: -1)
+
+        expect(calls).to eq [[:first, :restart, -1], [:second, :restart, -1]]
+      end
     end
   end
 end

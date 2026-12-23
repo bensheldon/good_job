@@ -203,13 +203,16 @@ describe 'Jobs', :js, :without_executor do
       visit '/good_job'
       wait_for_turbo_load
 
+      # Compare with the time before and after, because the browser can take more than a second
+      before_discard = Time.current
       expect do
         within "##{dom_id(unfinished_job)}" do
           click_button 'Actions'
           accept_confirm { click_on 'Discard job' }
         end
         expect(page).to have_text :all, "Job has been discarded"
-      end.to change { unfinished_job.reload.finished_at }.from(nil).to within(1.second).of(Time.current)
+      end.to change { unfinished_job.reload.finished_at }.from(nil)
+      expect(unfinished_job.finished_at).to be_between(before_discard, Time.current)
     end
 
     it 'can force discard jobs' do
@@ -218,13 +221,16 @@ describe 'Jobs', :js, :without_executor do
       visit '/good_job'
       wait_for_turbo_load
 
+      # Compare with the time before and after, because the browser can take more than a second
+      before_discard = Time.current
       expect do
         within "##{dom_id(unfinished_job)}" do
           click_button 'Actions'
           accept_confirm { click_on 'Force discard' }
         end
         expect(page).to have_text :all, "Job has been force discarded"
-      end.to change { unfinished_job.reload.finished_at }.from(nil).to within(1.second).of(Time.current)
+      end.to change { unfinished_job.reload.finished_at }.from(nil)
+      expect(unfinished_job.finished_at).to be_between(before_discard, Time.current)
     end
 
     it 'can destroy jobs' do
@@ -251,11 +257,12 @@ describe 'Jobs', :js, :without_executor do
       uncheck "toggle_job_ids"
       expect(page).to have_field(checked: true, count: 0)
 
-      expect do
-        check "toggle_job_ids"
-        within("[role=table] header") { accept_confirm { click_button "Reschedule all" } }
-        expect(page).to have_field(checked: true, count: 0)
-      end.to change { unfinished_job.reload.scheduled_at }.to within(1.second).of(Time.current)
+      # Compare with the time before and after, because the browser can take more than a second
+      before_reschedule = Time.current
+      check "toggle_job_ids"
+      within("[role=table] header") { accept_confirm { click_button "Reschedule all" } }
+      expect(page).to have_field(checked: true, count: 0)
+      expect(unfinished_job.reload.scheduled_at).to be_between(before_reschedule, Time.current)
 
       expect do
         check "toggle_job_ids"
@@ -278,6 +285,8 @@ describe 'Jobs', :js, :without_executor do
       end.to change { GoodJob::Job.discarded.count }.from(0).to(2)
 
       click_link "Jobs"
+      # Wait for the unlimited page to replace the limit=1 page, or the checkboxes are checked on the old one
+      expect(page).to have_field("job_ids[]", count: 2)
 
       expect do
         check "toggle_job_ids"

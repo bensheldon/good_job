@@ -1,5 +1,156 @@
 # Changelog
 
+## [v4.24.3](https://github.com/bensheldon/good_job/tree/v4.24.3) (2026-12-23)
+
+[Full Changelog](https://github.com/bensheldon/good_job/compare/v4.24.2...v4.24.3)
+
+**Fixed bugs:**
+
+- Take the advisory lock once when claiming a job using `id = ANY(ARRAY(<locking subquery>))` instead of ` id IN ()` [\#1963](https://github.com/bensheldon/good_job/pull/1963) ([bensheldon](https://github.com/bensheldon))
+- Drop queued scheduler tasks when shutdown begins [\#1954](https://github.com/bensheldon/good_job/pull/1954) ([bensheldon](https://github.com/bensheldon))
+- Don't log an error when the probe server stops while waiting for a connection [\#1952](https://github.com/bensheldon/good_job/pull/1952) ([steveh](https://github.com/steveh))
+- Remove null bytes and invalid characters from stored error messages [\#1951](https://github.com/bensheldon/good_job/pull/1951) ([AnshulDesai](https://github.com/AnshulDesai))
+- Insert batch callback jobs inside the batch transaction instead of after commit [\#1945](https://github.com/bensheldon/good_job/pull/1945) ([bensheldon](https://github.com/bensheldon))
+- Finish a batch when Batch\#add moves its last unfinished job to another batch [\#1940](https://github.com/bensheldon/good_job/pull/1940) ([yppp](https://github.com/yppp))
+- Fix GoodJob.restart raising when given a positive timeout [\#1939](https://github.com/bensheldon/good_job/pull/1939) ([vsolano9](https://github.com/vsolano9))
+- Fix how `enqueue_after_transaction_commit` interacts with Batch callback jobs across different Rails versions [\#1936](https://github.com/bensheldon/good_job/pull/1936) ([bensheldon](https://github.com/bensheldon))
+
+**Closed issues:**
+
+- Error message strings containing a NUL cause jobs with limited retries to rerun forever [\#1950](https://github.com/bensheldon/good_job/issues/1950)
+- GoodJob.restart\(timeout: N\) raises ArgumentError for any positive timeout [\#1949](https://github.com/bensheldon/good_job/issues/1949)
+- GoodJob.restart raises ArgumentError when given a positive timeout [\#1935](https://github.com/bensheldon/good_job/issues/1935)
+- Param docs seem incorrect [\#1572](https://github.com/bensheldon/good_job/issues/1572)
+
+**Merged pull requests:**
+
+- Fix flaky rack-attack, dashboard jobs, capsule and cron manager specs [\#1961](https://github.com/bensheldon/good_job/pull/1961) ([bensheldon](https://github.com/bensheldon))
+- Print all failures at the end of parallel spec runs [\#1960](https://github.com/bensheldon/good_job/pull/1960) ([bensheldon](https://github.com/bensheldon))
+- Remove spec that mutates a batch inside the preserve\_job\_records callback [\#1948](https://github.com/bensheldon/good_job/pull/1948) ([bensheldon](https://github.com/bensheldon))
+- Fix the max\_threads param description in Scheduler docs [\#1946](https://github.com/bensheldon/good_job/pull/1946) ([robin11030o](https://github.com/robin11030o))
+- Remove scheduler registration-order spec [\#1944](https://github.com/bensheldon/good_job/pull/1944) ([bensheldon](https://github.com/bensheldon))
+- Register Scheduler instance only after its thread pool is created [\#1943](https://github.com/bensheldon/good_job/pull/1943) ([bensheldon](https://github.com/bensheldon))
+
+## [v4.24.2](https://github.com/bensheldon/good_job/tree/v4.24.2) (2026-12-06)
+
+[Full Changelog](https://github.com/bensheldon/good_job/compare/v4.24.1...v4.24.2)
+
+**Implemented enhancements:**
+
+- Replace theme dropdown with a single light/dark toggle [\#1933](https://github.com/bensheldon/good_job/pull/1933) ([bensheldon](https://github.com/bensheldon))
+
+**Fixed bugs:**
+
+- Fix `job.batch` to be available in job retention callbacks [\#1925](https://github.com/bensheldon/good_job/pull/1925) ([eidam](https://github.com/eidam))
+
+**Closed issues:**
+
+- Expose the Good Job record to preserve\_job\_records callbacks [\#1924](https://github.com/bensheldon/good_job/issues/1924)
+- Dashboard appears to be overwriting `I18n.available_locales` [\#1916](https://github.com/bensheldon/good_job/issues/1916)
+- Incompatibility between bulk enqueue and concurrency [\#1693](https://github.com/bensheldon/good_job/issues/1693)
+
+**Merged pull requests:**
+
+- Schedule Dependabot with an explicit cron [\#1931](https://github.com/bensheldon/good_job/pull/1931) ([bensheldon](https://github.com/bensheldon))
+- Group all Dependabot updates into a single PR [\#1930](https://github.com/bensheldon/good_job/pull/1930) ([bensheldon](https://github.com/bensheldon))
+- Bump github/codeql-action from 4.39.3 to 4.39.5 [\#1929](https://github.com/bensheldon/good_job/pull/1929) ([dependabot[bot]](https://github.com/apps/dependabot))
+- Add README note about queue-ordering \(+\) performance problems [\#1926](https://github.com/bensheldon/good_job/pull/1926) ([yppp](https://github.com/yppp))
+- Deprecate unset dequeue\_query\_sort; scheduled\_at ordering coming in v5 [\#1923](https://github.com/bensheldon/good_job/pull/1923) ([bensheldon](https://github.com/bensheldon))
+- Log when bulk enqueue falls back to enqueuing jobs individually [\#1921](https://github.com/bensheldon/good_job/pull/1921) ([rafayqayyum](https://github.com/rafayqayyum))
+- Update all dependencies [\#1920](https://github.com/bensheldon/good_job/pull/1920) ([bensheldon](https://github.com/bensheldon))
+- Update dependencies to resolve Dependabot security alerts [\#1919](https://github.com/bensheldon/good_job/pull/1919) ([bensheldon](https://github.com/bensheldon))
+- Fix French about\_x\_months showing hours instead of months [\#1917](https://github.com/bensheldon/good_job/pull/1917) ([owgreen-dev](https://github.com/owgreen-dev))
+- Follow the system theme by default and sync the theme across tabs [\#1915](https://github.com/bensheldon/good_job/pull/1915) ([janko](https://github.com/janko))
+
+## [v4.24.1](https://github.com/bensheldon/good_job/tree/v4.24.1) (2026-11-03)
+
+[Full Changelog](https://github.com/bensheldon/good_job/compare/v4.24.0...v4.24.1)
+
+**Fixed bugs:**
+
+- Look up cron settings once, not per entry, in the primary nav \(36 ms → 0.75 ms at 100 entries\) [\#1906](https://github.com/bensheldon/good_job/pull/1906) ([czj](https://github.com/czj))
+- Sort dashboard chart legends alphabetically [\#1903](https://github.com/bensheldon/good_job/pull/1903) ([6temes](https://github.com/6temes))
+
+**Closed issues:**
+
+- Unique constraint violation messages in postgres error logs [\#1536](https://github.com/bensheldon/good_job/issues/1536)
+
+**Merged pull requests:**
+
+- Document expected duplicate key errors from cron in Postgres logs [\#1908](https://github.com/bensheldon/good_job/pull/1908) ([rafayqayyum](https://github.com/rafayqayyum))
+- Bump github/codeql-action from 4.38.2 to 4.39.1 [\#1907](https://github.com/bensheldon/good_job/pull/1907) ([dependabot[bot]](https://github.com/apps/dependabot))
+
+## [v4.24.0](https://github.com/bensheldon/good_job/tree/v4.24.0) (2026-10-29)
+
+[Full Changelog](https://github.com/bensheldon/good_job/compare/v4.23.1...v4.24.0)
+
+**Implemented enhancements:**
+
+- Add a separate retention period for discarded jobs [\#1897](https://github.com/bensheldon/good_job/pull/1897) ([IslamElsayed](https://github.com/IslamElsayed))
+
+**Fixed bugs:**
+
+- Prevent idle or malformed connections from stalling or stopping the probe server [\#1902](https://github.com/bensheldon/good_job/pull/1902) ([bensheldon](https://github.com/bensheldon))
+- Validate advisory lock SQL identifiers and harden dashboard filter params [\#1901](https://github.com/bensheldon/good_job/pull/1901) ([bensheldon](https://github.com/bensheldon))
+- Don't retain or report schedulers replaced by a capsule restart [\#1894](https://github.com/bensheldon/good_job/pull/1894) ([bensheldon](https://github.com/bensheldon))
+
+**Closed issues:**
+
+- \[feature request\] Cleanup older discarded jobs [\#1597](https://github.com/bensheldon/good_job/issues/1597)
+
+**Merged pull requests:**
+
+- Restructure code so it type-checks under Sorbet without runtime assertions [\#1899](https://github.com/bensheldon/good_job/pull/1899) ([bensheldon](https://github.com/bensheldon))
+- Upgrade development/demo Ruby to 4.0.9 and update dependencies [\#1898](https://github.com/bensheldon/good_job/pull/1898) ([bensheldon](https://github.com/bensheldon))
+- Fix flaky JRuby FrozenError by preloading record schemas in specs [\#1896](https://github.com/bensheldon/good_job/pull/1896) ([bensheldon](https://github.com/bensheldon))
+- Demo: shorten database connection lifetimes [\#1895](https://github.com/bensheldon/good_job/pull/1895) ([bensheldon](https://github.com/bensheldon))
+
+## [v4.23.1](https://github.com/bensheldon/good_job/tree/v4.23.1) (2026-10-27)
+
+[Full Changelog](https://github.com/bensheldon/good_job/compare/v4.23.0...v4.23.1)
+
+**Fixed bugs:**
+
+- Release abandoned job claims after database failures [\#1887](https://github.com/bensheldon/good_job/pull/1887) ([ollym](https://github.com/ollym))
+
+## [v4.23.0](https://github.com/bensheldon/good_job/tree/v4.23.0) (2026-10-27)
+
+[Full Changelog](https://github.com/bensheldon/good_job/compare/v4.22.1...v4.23.0)
+
+**Implemented enhancements:**
+
+- Filter sensitive job arguments in the Dashboard [\#1881](https://github.com/bensheldon/good_job/pull/1881) ([bogdan](https://github.com/bogdan))
+
+**Fixed bugs:**
+
+- Respect enable\_listen\_notify when promoting concurrency claims [\#1892](https://github.com/bensheldon/good_job/pull/1892) ([eidam](https://github.com/eidam))
+- Downgrade lock\_type before releasing advisory lock [\#1883](https://github.com/bensheldon/good_job/pull/1883) ([jmsanders](https://github.com/jmsanders))
+
+**Closed issues:**
+
+- ConcurrencyClaim sends NOTIFY even when enable\_listen\_notify is false [\#1891](https://github.com/bensheldon/good_job/issues/1891)
+
+**Merged pull requests:**
+
+- Keep JRuby platform in Gemfile.lock when Bundler re-resolves [\#1893](https://github.com/bensheldon/good_job/pull/1893) ([bensheldon](https://github.com/bensheldon))
+- Make integration specs robust under database load; fix mixed lock strategy specs [\#1890](https://github.com/bensheldon/good_job/pull/1890) ([bensheldon](https://github.com/bensheldon))
+- Pin CI test runners to ubuntu-24.04 [\#1888](https://github.com/bensheldon/good_job/pull/1888) ([bensheldon](https://github.com/bensheldon))
+- Require the concurrent-ruby classes GoodJob uses [\#1885](https://github.com/bensheldon/good_job/pull/1885) ([czj](https://github.com/czj))
+- Add index\_good\_job\_executions\_on\_created\_at [\#1884](https://github.com/bensheldon/good_job/pull/1884) ([clinejj](https://github.com/clinejj))
+- Demo: cap YJIT memory and shrink the Rack::Attack store [\#1880](https://github.com/bensheldon/good_job/pull/1880) ([bensheldon](https://github.com/bensheldon))
+- Demo: enable rbtrace in Puma workers for heap dumps; add sheap [\#1879](https://github.com/bensheldon/good_job/pull/1879) ([bensheldon](https://github.com/bensheldon))
+- Demo: warm up Puma before forking, add Thruster, raise DB pool [\#1878](https://github.com/bensheldon/good_job/pull/1878) ([bensheldon](https://github.com/bensheldon))
+- Return 404 for GET /jobs/mass\_update instead of redirecting [\#1877](https://github.com/bensheldon/good_job/pull/1877) ([bensheldon](https://github.com/bensheldon))
+- Load execution full traces and serialized params on demand [\#1876](https://github.com/bensheldon/good_job/pull/1876) ([bensheldon](https://github.com/bensheldon))
+- Add specs for the demo's Rack::Attack rules [\#1875](https://github.com/bensheldon/good_job/pull/1875) ([bensheldon](https://github.com/bensheldon))
+- Fix demo boot: don't require rails/all in bin/rails [\#1874](https://github.com/bensheldon/good_job/pull/1874) ([bensheldon](https://github.com/bensheldon))
+- Reduce demo app memory and crawler load [\#1873](https://github.com/bensheldon/good_job/pull/1873) ([bensheldon](https://github.com/bensheldon))
+- Fix JRuby flake from inspect in wait\_until predicate expectations [\#1872](https://github.com/bensheldon/good_job/pull/1872) ([bensheldon](https://github.com/bensheldon))
+- Remove Adapter::RUNTIMES so adapters can be garbage collected [\#1870](https://github.com/bensheldon/good_job/pull/1870) ([bensheldon](https://github.com/bensheldon))
+- Add GoodJob.prune to release shut down capsules, schedulers, and notifiers [\#1869](https://github.com/bensheldon/good_job/pull/1869) ([bensheldon](https://github.com/bensheldon))
+- Use resolve\_\[property\] naming for CronEntry configuration resolvers [\#1868](https://github.com/bensheldon/good_job/pull/1868) ([bensheldon](https://github.com/bensheldon))
+- Fix inconsistencies in the Brazilian Portuguese locale [\#1867](https://github.com/bensheldon/good_job/pull/1867) ([tiagoamaro](https://github.com/tiagoamaro))
+
 ## [v4.22.1](https://github.com/bensheldon/good_job/tree/v4.22.1) (2026-10-13)
 
 [Full Changelog](https://github.com/bensheldon/good_job/compare/v4.22.0...v4.22.1)

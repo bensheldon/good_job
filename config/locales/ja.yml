@@ -326,10 +326,8 @@ ja:
         performance: パフォーマンス
         processes: プロセス
         theme:
-          auto: 自動
-          dark: 暗い
-          light: ライト
-          theme: テーマ
+          dark: ダークモード
+          light: ライトモード
       pending_migrations: GoodJobに保留中のデータベースマイグレーションがあります。
       secondary_navbar:
         inspiration: 覚えておいてください、あなたも良い仕事をしています！
