@@ -3,6 +3,7 @@
 
 require "concurrent/atomic/atomic_boolean"
 require "concurrent/future"
+require "socket"
 
 module GoodJob
   class ProbeServer

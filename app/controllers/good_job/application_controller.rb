@@ -1,6 +1,9 @@
 # typed: true
 # frozen_string_literal: true
 
+require "action_controller"
+require "securerandom"
+
 module GoodJob
   class ApplicationController < ActionController::Base
     protect_from_forgery with: :exception
