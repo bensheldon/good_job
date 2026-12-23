@@ -4,7 +4,7 @@ require 'rails_helper'
 require 'net/http'
 
 RSpec.describe GoodJob::ProbeServer::HealthcheckMiddleware do
-  let(:app) { instance_double(Proc, call: nil) }
+  let(:app) { instance_double(Proc, call: [404, {}, []]) }
   let(:healthcheck_middleware) { described_class.new(app) }
   let(:port) { 3434 }
 

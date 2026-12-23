@@ -287,7 +287,7 @@ module GoodJob # :nodoc:
     # Schedule a task that runs the performer's next job.
     # @param delay Seconds to wait before running the task.
     # @param fanout Whether to eagerly create a 2nd execution thread if a job is found.
-    #: (?Numeric delay, ?fanout: bool) -> void
+    #: (?Numeric delay, ?fanout: bool?) -> void
     def create_task(delay = 0, fanout: false)
       future = Concurrent::ScheduledTask.new(delay, args: [self, performer], executor: executor, timer_set: timer_set) do |thr_scheduler, thr_performer|
         Thread.current.name = Thread.current.name.sub("-worker-", "-thread-") if Thread.current.name

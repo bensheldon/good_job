@@ -82,7 +82,7 @@ module GoodJob # :nodoc:
     end
 
     # The unique key of the cron entry.
-    #: -> Symbol
+    #: -> (String | Symbol)
     def key
       params[:key]
     end
@@ -139,7 +139,7 @@ module GoodJob # :nodoc:
     # The times the cron entry will run within a period.
     # @param period The time range to search.
     # @param previously_at The time of the previous run. Defaults to the time of the last job.
-    #: (Range[Time] period, ?previously_at: (Time | ActiveSupport::TimeWithZone)?) -> Array[Time]
+    #: (Range[Time | ActiveSupport::TimeWithZone] period, ?previously_at: (Time | ActiveSupport::TimeWithZone)?) -> Array[Time]
     def within(period, previously_at: nil)
       if cron_proc?
         result = Rails.application.executor.wrap { cron.call(previously_at || last_job_at) }
@@ -239,7 +239,8 @@ module GoodJob # :nodoc:
     end
 
     # Whether the cron entry is enabled when no setting exists.
-    #: -> bool
+    # Returns the configured value, which can be +nil+.
+    #: -> bool?
     def enabled_by_default?
       value = params.fetch(:enabled_by_default, true)
       value.respond_to?(:call) ? value.call : value

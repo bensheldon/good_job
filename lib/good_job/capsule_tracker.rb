@@ -181,14 +181,14 @@ module GoodJob # :nodoc:
 
     private
 
-    # Seconds to wait before refreshing the process record.
-    #: -> Float
+    # How long to wait before refreshing the process record.
+    #: -> ActiveSupport::Duration
     def task_interval
       GoodJob::Process::STALE_INTERVAL + jitter
     end
 
     # Random extra delay that spreads out refreshes across processes.
-    #: -> Float
+    #: -> ActiveSupport::Duration
     def jitter
       GoodJob::Process::STALE_INTERVAL * 0.1 * Kernel.rand
     end

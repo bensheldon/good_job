@@ -2023,6 +2023,7 @@ Environment variables that may help with debugging:
 
 - `LOUD=1`: display all stdout/stderr output from all sources. This is helpful because GoodJob wraps some tests with `quiet { }` for cleaner test output, but it can hinder debugging.
 - `SHOW_BROWSER=1`: Run system tests headfully with Chrome/Cuprite. Use `binding.irb` in the system tests to pause.
+- `GOOD_JOB_TYPE_CHECK=1`: check every call to a GoodJob method against its RBS signature comment (`#:`), and fail the example when a value doesn't match. It makes the suite about 20% slower and needs MRI Ruby 3.2 or later. CI runs it in the Rails 8.1 / Ruby 4.0 job.
 
 The gemfiles in `gemfiles/` can be used to run tests against different rails versions:
 

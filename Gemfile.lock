@@ -434,6 +434,9 @@ GEM
       logger
       prism (>= 1.6.0)
       tsort
+    rbs-inline (0.14.0)
+      prism (>= 0.29)
+      rbs (~> 4.0)
     rdoc (8.1.0)
       erb
       prism (>= 1.6.0)
@@ -625,6 +628,7 @@ DEPENDENCIES
   rack-mini-profiler
   rails (~> 8.1.4)
   rbs (= 4.1.0.pre.2)
+  rbs-inline
   rbtrace!
   rdoc
   rspec-rails

@@ -112,7 +112,7 @@ module GoodJob
 
       # The lock counts for a connection, keyed by lock key.
       # @param conn The database connection.
-      #: (ActiveRecord::ConnectionAdapters::AbstractAdapter conn) -> Hash[(String | Symbol), untyped]?
+      #: (ActiveRecord::ConnectionAdapters::AbstractAdapter conn) -> Hash[(String | Symbol | Numeric | Date | Time | bool), untyped]?
       def [](conn)
         if @use_object_id
           entry = @map[oid(conn)]
@@ -131,7 +131,7 @@ module GoodJob
       # Set the lock counts for a connection.
       # @param conn The database connection.
       # @param value The lock counts, keyed by lock key.
-      #: (ActiveRecord::ConnectionAdapters::AbstractAdapter conn, Hash[(String | Symbol), untyped] value) -> Hash[(String | Symbol), untyped]
+      #: (ActiveRecord::ConnectionAdapters::AbstractAdapter conn, Hash[(String | Symbol | Numeric | Date | Time | bool), untyped] value) -> Hash[(String | Symbol | Numeric | Date | Time | bool), untyped]
       def []=(conn, value)
         if @use_object_id
           @map[oid(conn)] = [WeakRef.new(conn), value]
@@ -196,7 +196,7 @@ module GoodJob
       # @param key The lock key.
       # @param cte Whether the lock was acquired by a CTE query.
       # @param xact Whether the lock is transaction-scoped.
-      #: (ActiveRecord::ConnectionAdapters::AbstractAdapter conn, (String | Symbol) key, ?cte: bool, ?xact: bool) -> [Integer, Array[TransactionRef], bool]
+      #: (ActiveRecord::ConnectionAdapters::AbstractAdapter conn, (String | Symbol | Numeric | Date | Time | bool) key, ?cte: bool, ?xact: bool) -> [Integer, Array[TransactionRef], bool]
       def record_lock(conn, key, cte: false, xact: false)
         prune(conn)
         counts = self[conn] || (self[conn] = {})
@@ -214,7 +214,7 @@ module GoodJob
       # @param conn The database connection.
       # @param key The lock key.
       # @return The new session count, the active transaction lock count, and whether a CTE acquired the lock.
-      #: (ActiveRecord::ConnectionAdapters::AbstractAdapter conn, (String | Symbol) key) -> [Integer, Integer, bool]
+      #: (ActiveRecord::ConnectionAdapters::AbstractAdapter conn, (String | Symbol | Numeric | Date | Time | bool) key) -> [Integer, Integer, bool]
       def record_unlock(conn, key)
         prune(conn)
         counts = self[conn]
@@ -234,7 +234,7 @@ module GoodJob
       # @param conn The database connection.
       # @param key The lock key.
       # @return The session count, the active transaction lock count, and whether a CTE acquired the lock.
-      #: (ActiveRecord::ConnectionAdapters::AbstractAdapter conn, (String | Symbol) key) -> [Integer, Integer, bool]
+      #: (ActiveRecord::ConnectionAdapters::AbstractAdapter conn, (String | Symbol | Numeric | Date | Time | bool) key) -> [Integer, Integer, bool]
       def counts_for(conn, key)
         prune(conn)
         entry = self[conn]&.dig(key)
@@ -474,7 +474,7 @@ module GoodJob
       # @param connection Connection to lock with when no block is given.
       # @yield Runs while the lock is held.
       # @return The block result, or whether the lock was acquired when no block is given.
-      #: ((String | Symbol) key, ?function: String, ?connection: ActiveRecord::ConnectionAdapters::AbstractAdapter?) ?{ () -> untyped } -> untyped
+      #: ((String | Symbol | Numeric | Date | Time | bool) key, ?function: String, ?connection: ActiveRecord::ConnectionAdapters::AbstractAdapter?) ?{ () -> untyped } -> untyped
       def advisory_lock_key(key, function: advisory_lockable_function, connection: nil, &block)
         query = if function.include? "_try_"
                   <<~SQL.squish
@@ -526,7 +526,7 @@ module GoodJob
       # @param function Postgres Advisory Lock function name to use
       # @param connection Connection that holds the lock
       # @return whether the lock was released.
-      #: ((String | Symbol) key, ?function: String?, ?connection: ActiveRecord::ConnectionAdapters::AbstractAdapter?) -> bool?
+      #: ((String | Symbol | Numeric | Date | Time | bool) key, ?function: String?, ?connection: ActiveRecord::ConnectionAdapters::AbstractAdapter?) -> bool?
       def advisory_unlock_key(key, function: advisory_unlockable_function, connection: nil)
         conn = connection || lease_connection
         session_count, _xact_count, cte = AdvisoryLockable.advisory_lock_counts.counts_for(conn, key)
@@ -553,7 +553,7 @@ module GoodJob
       # @param key Key to unlock
       # @param function Postgres Advisory Lock function name to use
       # @param connection Connection that holds the lock
-      #: ((String | Symbol) key, ?function: String?, ?connection: ActiveRecord::ConnectionAdapters::AbstractAdapter?) -> nil
+      #: ((String | Symbol | Numeric | Date | Time | bool) key, ?function: String?, ?connection: ActiveRecord::ConnectionAdapters::AbstractAdapter?) -> nil
       def advisory_unlock_key!(key, function: advisory_unlockable_function, connection: nil)
         conn = connection || lease_connection
         _, xact_count, = AdvisoryLockable.advisory_lock_counts.counts_for(conn, key)
@@ -585,7 +585,7 @@ module GoodJob
       # @param function Postgres Advisory Lock unlock function name
       # @param connection Connection that holds the lock
       # @return whether the lock was released
-      #: ((String | Symbol) key, function: String?, connection: ActiveRecord::ConnectionAdapters::AbstractAdapter) -> bool
+      #: ((String | Symbol | Numeric | Date | Time | bool) key, function: String?, connection: ActiveRecord::ConnectionAdapters::AbstractAdapter) -> bool
       def _advisory_unlock_key_once(key, function:, connection:)
         raise ArgumentError, "Cannot unlock transactional locks" if function&.include? "_xact_"
         raise ArgumentError, "No unlock function provided" if function.blank?
@@ -605,7 +605,7 @@ module GoodJob
 
       # Tests whether the provided key has an advisory lock on it.
       # @param key Key to test lock against
-      #: ((String | Symbol) key) -> bool
+      #: ((String | Symbol | Numeric | Date | Time | bool) key) -> bool
       def advisory_locked_key?(key)
         query = <<~SQL.squish
           SELECT 1 AS one
@@ -626,7 +626,7 @@ module GoodJob
       # Tests whether this record is locked by the current database session.
       # @param key Key to test lock against
       # @param connection Connection to check
-      #: ((String | Symbol) key, ?connection: ActiveRecord::ConnectionAdapters::AbstractAdapter?) -> bool
+      #: ((String | Symbol | Numeric | Date | Time | bool) key, ?connection: ActiveRecord::ConnectionAdapters::AbstractAdapter?) -> bool
       def owns_advisory_lock_key?(key, connection: nil)
         query = <<~SQL.squish
           SELECT 1 AS one
@@ -735,7 +735,7 @@ module GoodJob
       # @param key The lock key.
       # @param cte Whether the lock was acquired by a CTE query.
       # @param xact Whether the lock is transaction-scoped.
-      #: (ActiveRecord::ConnectionAdapters::AbstractAdapter conn, (String | Symbol) key, ?cte: bool, ?xact: bool) -> void
+      #: (ActiveRecord::ConnectionAdapters::AbstractAdapter conn, (String | Symbol | Numeric | Date | Time | bool) key, ?cte: bool, ?xact: bool) -> void
       def record_advisory_lock(conn, key, cte: false, xact: false)
         AdvisoryLockable.advisory_lock_counts.record_lock(conn, key, cte: cte, xact: xact)
       end
@@ -743,7 +743,7 @@ module GoodJob
       # Record a lock release in the lock counter.
       # @param conn The database connection.
       # @param key The lock key.
-      #: (ActiveRecord::ConnectionAdapters::AbstractAdapter conn, (String | Symbol) key) -> void
+      #: (ActiveRecord::ConnectionAdapters::AbstractAdapter conn, (String | Symbol | Numeric | Date | Time | bool) key) -> void
       def record_advisory_unlock(conn, key)
         AdvisoryLockable.advisory_lock_counts.record_unlock(conn, key)
       end
@@ -841,8 +841,8 @@ module GoodJob
     # @param function Postgres Advisory Lock function name to use
     # @param connection Connection to lock with
     # @raise [RecordAlreadyAdvisoryLockedError]
-    # @return +true+
-    #: (?key: (String | Symbol), ?function: String, ?connection: ActiveRecord::ConnectionAdapters::AbstractAdapter?) -> bool
+    # @return +true+, or an empty string when +function+ is a blocking lock function such as +pg_advisory_lock+.
+    #: (?key: (String | Symbol), ?function: String, ?connection: ActiveRecord::ConnectionAdapters::AbstractAdapter?) -> (true | String)
     def advisory_lock!(key: lockable_key, function: advisory_lockable_function, connection: nil)
       advisory_lock(key: key, function: function, connection: connection) || raise(RecordAlreadyAdvisoryLockedError)
     end
