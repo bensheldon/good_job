@@ -663,6 +663,10 @@ module GoodJob
                                            ActiveJob::QueueAdapters::AbstractAdapter.method_defined?(:enqueue_after_transaction_commit?)
     private_constant :ADAPTER_DECIDES_ENQUEUE_AFTER_COMMIT
 
+    # Rails 8.1 dropped the deprecated :always/:never/:default symbols and checks truthiness.
+    SYMBOLS_ARE_TRUTHY = defined?(ActiveJob::EnqueueAfterTransactionCommit::ActiveJobMethods).present?
+    private_constant :SYMBOLS_ARE_TRUTHY
+
     # Mirrors ActiveJob::EnqueueAfterTransactionCommit#raw_enqueue.
     # @param active_job_class The job class to check.
     # @return Whether Active Job defers the job's enqueue until after the transaction commits.
@@ -670,18 +674,20 @@ module GoodJob
     def self.active_job_class_enqueues_after_commit?(active_job_class)
       return false unless active_job_class.respond_to?(:enqueue_after_transaction_commit)
 
-      case (value = active_job_class.enqueue_after_transaction_commit)
+      value = active_job_class.enqueue_after_transaction_commit
+      if ADAPTER_DECIDES_ENQUEUE_AFTER_COMMIT # Rails 7.2: only :always and :never are fixed
+        return true if value == :always
+        return false if value == :never
+
+        adapter = active_job_class.queue_adapter
+        return adapter.respond_to?(:enqueue_after_transaction_commit?) && adapter.enqueue_after_transaction_commit?
+      end
+      return value ? true : false if SYMBOLS_ARE_TRUTHY # Rails 8.1+: any truthy value defers
+
+      case value # Rails 8.0
       when :always then true
-      when :never then false
-      when :default
-        if ADAPTER_DECIDES_ENQUEUE_AFTER_COMMIT
-          adapter = active_job_class.queue_adapter
-          adapter.respond_to?(:enqueue_after_transaction_commit?) ? adapter.enqueue_after_transaction_commit? : false
-        else
-          false
-        end
-      else
-        value ? true : false
+      when :never, :default then false
+      else value ? true : false
       end
     end
     private_class_method :active_job_class_enqueues_after_commit?
@@ -792,22 +798,26 @@ module GoodJob
           # Populated by a block that may be deferred until after the transaction commits
           new_active_jobs = []
 
-          transaction do
-            self.error_event = :retried if error
-            save!
+          # Run an inline retry after the transaction commits, so the job doesn't run inside GoodJob's transaction
+          buffer = GoodJob::Adapter::InlineBuffer.capture do
+            transaction do
+              self.error_event = :retried if error
+              save!
 
-            Job.defer_after_commit_maybe(active_job.class) do
-              GoodJob::CurrentThread.within do |current_thread|
-                current_thread.job = self
-                current_thread.retry_now = true
+              Job.defer_after_commit_maybe(active_job.class) do
+                GoodJob::CurrentThread.within do |current_thread|
+                  current_thread.job = self
+                  current_thread.retry_now = true
 
-                # NOTE: I18n.with_locale necessary until fixed in rails https://github.com/rails/rails/pull/52121
-                I18n.with_locale(active_job.locale) do
-                  new_active_jobs << active_job.retry_job(wait: 0, error: error)
+                  # NOTE: I18n.with_locale necessary until fixed in rails https://github.com/rails/rails/pull/52121
+                  I18n.with_locale(active_job.locale) do
+                    new_active_jobs << active_job.retry_job(wait: 0, error: error)
+                  end
                 end
               end
             end
           end
+          buffer.call
 
           new_active_jobs.first
         end
