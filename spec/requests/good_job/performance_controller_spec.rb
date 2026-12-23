@@ -32,7 +32,7 @@ RSpec.describe GoodJob::PerformanceController do
 
         expect(response).to have_http_status(:ok)
         job_class_cell = Capybara.string(response.body).first(".performance-name")
-        expect(job_class_cell).to have_text(GoodJob::BaseFilter::EMPTY, exact: true, normalize_ws: true)
+        expect(job_class_cell.text.squish).to eq(GoodJob::BaseFilter::EMPTY)
         expect(job_class_cell).to have_no_link
       end
     end
