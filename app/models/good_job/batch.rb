@@ -264,7 +264,7 @@ module GoodJob
             record.jobs_finished_at_will_change! if GoodJob::BatchRecord.jobs_finished_at_migrated?
             record.finished_at_will_change!
 
-            update_attributes = { discarded_at: nil, finished_at: nil }
+            update_attributes = { enqueued_at: nil, discarded_at: nil, finished_at: nil }
             update_attributes[:jobs_finished_at] = nil if GoodJob::BatchRecord.jobs_finished_at_migrated?
             record.update!(**update_attributes)
           end
