@@ -67,16 +67,13 @@ module GoodJob
         type: "line",
         data: {
           labels: labels,
-          datasets: jobs_data.map do |job_class, data|
-            label = job_class || '(none)'
+          datasets: with_series_colors(jobs_data.map do |job_class, data|
             {
-              label: label,
+              label: job_class || '(none)',
               data: data,
-              backgroundColor: string_to_hsl(label),
-              borderColor: string_to_hsl(label),
               spanGaps: @metric.span_gaps?,
             }
-          end,
+          end),
         },
         options: {
           plugins: {
