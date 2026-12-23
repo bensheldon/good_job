@@ -17,7 +17,7 @@ module GoodJob
 
     # @param queue_string Queues to execute jobs from
     # @param capsule The capsule that owns this performer.
-    #: (String? queue_string, ?capsule: GoodJob::Capsule) -> void
+    #: (String queue_string, ?capsule: GoodJob::Capsule) -> void
     def initialize(queue_string, capsule: GoodJob.capsule)
       @queue_string = queue_string
       @capsule = capsule
@@ -26,7 +26,7 @@ module GoodJob
 
     # A meaningful name to identify the performer in logs and for debugging.
     # @return The queues from which Jobs are worked
-    #: -> String?
+    #: -> String
     def name
       @queue_string
     end
