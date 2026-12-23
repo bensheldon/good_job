@@ -562,7 +562,11 @@ module GoodJob
     def self.format_error(error)
       raise ArgumentError unless error.is_a?(Exception)
 
-      [error.class.to_s, ERROR_MESSAGE_SEPARATOR, error.message].join
+      [error.class.to_s, ERROR_MESSAGE_SEPARATOR, clean_string(error.message)].join
+    end
+
+    def self.clean_string(string)
+      string.to_s.encode(Encoding::UTF_8, invalid: :replace, undef: :replace, replace: "").scrub("").delete("\u0000")
     end
 
     # When code needs to optionally handle enqueue_after_transaction_commit
