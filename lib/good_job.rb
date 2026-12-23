@@ -283,7 +283,9 @@ module GoodJob
   #: (Array[untyped] executables, ?Symbol method_name, ?timeout: Numeric?, ?after: Array[untyped]) -> void
   def self._shutdown_all(executables, method_name = :shutdown, timeout: -1, after: [])
     if timeout.is_a?(Numeric) && timeout.positive?
-      executables.each { |executable| executable.send(method_name, timeout: nil) }
+      # Begin shutting down every executable without waiting, so they all wind down concurrently.
+      # This uses +shutdown+ even when restarting, because +restart+ does not accept a nil timeout.
+      executables.each { |executable| executable.shutdown(timeout: nil) }
 
       stop_at = Time.current + timeout
       executables.each { |executable| executable.send(method_name, timeout: [stop_at - Time.current, 0].max) }

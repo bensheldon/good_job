@@ -448,7 +448,9 @@ module GoodJob
           limit = original_query.arel.ast.limit
           query.limit = limit.value if limit.present?
 
-          unscoped.where(Arel::Nodes::InfixOperation.new("IN", arel_table[primary_key], query)).merge(original_query.only(:order))
+          # ARRAY() runs the locking subquery once; with IN, some query plans rerun it (and relock) for every row.
+          locked_ids = Arel::Nodes::NamedFunction.new("ARRAY", [query.ast])
+          unscoped.where(Arel::Nodes::InfixOperation.new("=", arel_table[primary_key], Arel::Nodes::NamedFunction.new("ANY", [locked_ids]))).merge(original_query.only(:order))
         end
       end
 

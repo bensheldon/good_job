@@ -99,8 +99,7 @@ module GoodJob
             SET locked_by_id = ?,
                 locked_at = ?,
                 lock_type = ?
-            FROM (SELECT id FROM candidate #{candidate_filter}) AS locked
-            WHERE #{quoted_table_name}.id = locked.id
+            WHERE #{quoted_table_name}.id = ANY(ARRAY(SELECT id FROM candidate #{candidate_filter}))
             RETURNING #{quoted_table_name}.*
           SQL
 

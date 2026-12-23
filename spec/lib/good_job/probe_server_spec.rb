@@ -230,6 +230,24 @@ RSpec.describe GoodJob::ProbeServer do
       end
     end
 
+    describe '#stop' do
+      let(:port) { 0 }
+      let(:logger) { instance_double(Logger, error: nil) }
+      let(:handler) { described_class.new(GoodJob::ProbeServer.default_app, port: port, logger: logger) }
+
+      it 'does not log an error when the server is waiting for a connection' do
+        handler.listen
+        allow(IO).to receive(:select).and_wrap_original do |original, *args|
+          handler.stop
+          original.call(*args)
+        end
+
+        handler.build_future.execute.wait(5)
+
+        expect(logger).not_to have_received(:error)
+      end
+    end
+
     describe 'serving requests' do
       # Use an unused port to avoid colliding with other parallel test processes
       let(:port) do

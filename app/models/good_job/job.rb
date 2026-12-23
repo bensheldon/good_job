@@ -612,7 +612,15 @@ module GoodJob
     def self.format_error(error)
       raise ArgumentError unless error.is_a?(Exception)
 
-      [error.class.to_s, ERROR_MESSAGE_SEPARATOR, error.message].join
+      [error.class.to_s, ERROR_MESSAGE_SEPARATOR, clean_string(error.message)].join
+    end
+
+    # Removes null bytes and invalid characters, which Postgres cannot store.
+    # @param string The value to clean. It is converted to a String.
+    # @return The cleaned string, encoded as UTF-8.
+    #: (untyped string) -> String
+    def self.clean_string(string)
+      string.to_s.encode(Encoding::UTF_8, invalid: :replace, undef: :replace, replace: "").scrub("").delete("\u0000")
     end
 
     # Supports jobs that use +enqueue_after_transaction_commit+.
@@ -656,6 +664,9 @@ module GoodJob
     private_constant :ADAPTER_DECIDES_ENQUEUE_AFTER_COMMIT
 
     # Mirrors ActiveJob::EnqueueAfterTransactionCommit#raw_enqueue.
+    # @param active_job_class The job class to check.
+    # @return Whether Active Job defers the job's enqueue until after the transaction commits.
+    #: (untyped active_job_class) -> bool
     def self.active_job_class_enqueues_after_commit?(active_job_class)
       return false unless active_job_class.respond_to?(:enqueue_after_transaction_commit)
 

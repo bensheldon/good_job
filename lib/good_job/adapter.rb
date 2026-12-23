@@ -44,6 +44,28 @@ module GoodJob
       enqueue_at(active_job, nil)
     end
 
+    # @!visibility private
+    # Enqueues an Active Job inside the current transaction, even if its class has enqueue_after_transaction_commit,
+    # e.g. for batch callback jobs, whose deferred insert would race. Enqueue callbacks still run.
+    # Active Job's raw_enqueue calls the job's own adapter's #enqueue or #enqueue_at, never this method.
+    # @param active_job the job to enqueue
+    # @param options the options ActiveJob::Base#enqueue takes, e.g. +queue:+ and +priority:+
+    # @return the job, or +false+ if it was not enqueued, like ActiveJob::Base#enqueue
+    #: (ActiveJob::Base active_job, ?Hash[Symbol, untyped] options) -> (ActiveJob::Base | false)
+    def self._immediate_enqueue(active_job, options = {})
+      return active_job.enqueue(options) unless GoodJob::Job.enqueue_after_commit?(active_job.class)
+
+      active_job.set(options)
+      # Skip EnqueueAfterTransactionCommit#raw_enqueue, which defers the insert, by calling Active Job's own.
+      raw_enqueue = ActiveJob::Enqueuing.instance_method(:raw_enqueue)
+      if ActiveJob::Enqueuing.private_method_defined?(:_raw_enqueue) # Rails 8.1+: raw_enqueue runs the enqueue callbacks
+        raw_enqueue.bind_call(active_job)
+      else # Rails 7.2, 8.0: enqueue runs the callbacks around raw_enqueue
+        active_job.run_callbacks(:enqueue) { raw_enqueue.bind_call(active_job) }
+      end
+      active_job.successfully_enqueued? ? active_job : false
+    end
+
     # Defines if enqueueing this job from inside an Active Record transaction
     # automatically defers the enqueue to after the transaction commit.
     #: -> bool

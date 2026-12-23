@@ -30,7 +30,6 @@ For gem development and debugging information, please review the [README's Gem D
   - If the signature has a block, the method must name it, for example `def capture(&block)`, even if the method only calls `yield`.
   - Don't put types in YARD tags. Write `@param name description` and `@return description`. `.yard_support.rb` copies the types from the signature into the docs, and `bin/lint` fails if a tag has its own type.
   - In an `ActiveSupport::Concern`, put `# @requires_ancestor: ActiveRecord::Base` above the module so that Sorbet knows which class includes it. Start each `included do` block with a comment that tells Sorbet what `self` is, for example `#: self as singleton(GoodJob::BaseRecord) & GoodJob::MyConcern::ClassMethods`. Use a plain `module ClassMethods` instead of `class_methods do`, and put `# @requires_ancestor: singleton(ActiveRecord::Base)` above it.
-  - A few concerns are still `# typed: false` because Sorbet can't follow them yet. They still have signatures.
   - Some methods are generated at runtime, for example by `mattr_accessor`. Put their signatures in `sorbet/rbi/shims/good_job.rbi`.
   - Fix type errors by changing the code a little, without changing behavior. For example, copy a nilable attribute into a local variable before you check it for `nil`, or assign the result of a block instead of reassigning a variable inside it.
   - Regenerate DSL RBIs with `bin/tapioca_dsl`. It runs Tapioca against the demo app and keeps only the `GoodJob` RBIs.

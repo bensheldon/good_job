@@ -82,7 +82,7 @@ module GoodJob
             handle_client(client)
           rescue IO::WaitReadable, Errno::EINTR
             retry # on transient errors
-          rescue Errno::EBADF
+          rescue Errno::EBADF, IOError
             break if @server&.closed? # Server shut down - stop
 
             raise

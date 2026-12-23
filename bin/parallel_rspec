@@ -10,4 +10,19 @@ if File.size?(runtime_log) && ARGV.none? { |arg| arg.start_with?('--group-by') }
   ARGV.unshift('--group-by', 'runtime', '--runtime-log', runtime_log, '--allowed-missing', '100')
 end
 
+# Reprint every worker's failures at the very end; otherwise they are buried above the output of whichever workers finish later
+failures_log = File.expand_path('../tmp/failing_specs.log', __dir__) # written by ParallelTests::RSpec::FailuresLogger in .rspec_parallel
+File.delete(failures_log) if File.exist?(failures_log)
+at_exit do
+  next unless $!.is_a?(SystemExit) && !$!.success? && File.size?(failures_log)
+
+  rerun_command = /^(?:\e\[\d+m)?rspec .*\n/
+  log = File.read(failures_log)
+  details = log.gsub(rerun_command, '')
+               .gsub(/^Pending: .*?(?=^Failures:|^Randomized with seed|\z)/m, '')
+               .gsub(/^(?:Failed examples:|Randomized with seed \d+)\n/, '')
+               .gsub(/\n{3,}/, "\n\n").strip
+  puts "\n==== Failures from all processes ====\n\n", details, "\nFailed examples:\n\n", log.scan(rerun_command)
+end
+
 load Gem.bin_path('parallel_tests', 'parallel_rspec')
