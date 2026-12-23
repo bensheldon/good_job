@@ -49,13 +49,16 @@ describe GoodJob::Capsule do
         cron_graceful_restart_period: 5.minutes,
       }
       capsule = described_class.new(configuration: GoodJob::Configuration.new(options))
-      started_at = Time.current
-      capsule.start
+      # Start in the middle of a minute so the restart period covers the same 5 times that the spec counts
+      Timecop.travel(Time.current.at_beginning_of_minute + 30.seconds) do
+        started_at = Time.current
+        capsule.start
 
-      wait_until(max: 5) do
-        expect(GoodJob::Job.where(cron_key: 'example', cron_at: ...started_at).count).to eq 5
+        wait_until(max: 5) do
+          expect(GoodJob::Job.where(cron_key: 'example', cron_at: ...started_at).count).to eq 5
+        end
+        capsule.shutdown
       end
-      capsule.shutdown
     end
 
     it 'is safe to call from multiple threads' do

@@ -112,6 +112,57 @@ RSpec.describe GoodJob::Adapter do
     end
   end
 
+  describe '._immediate_enqueue' do
+    before do
+      ActiveJob::Base.queue_adapter = described_class.new(execution_mode: :external)
+      stub_const 'ENQUEUE_CALLBACKS', []
+      stub_const 'ImmediateTestJob', (Class.new(ActiveJob::Base) do
+        before_enqueue { |job| throw :abort if job.arguments.first == :abort }
+        around_enqueue do |job, block|
+          ENQUEUE_CALLBACKS << job.arguments.first
+          block.call
+        end
+        def perform(*)
+        end
+      end)
+    end
+
+    shared_examples 'an immediate enqueue' do
+      it 'inserts the job inside the transaction with its queue and priority, running enqueue callbacks' do
+        GoodJob::Job.transaction do
+          expect(described_class._immediate_enqueue(ImmediateTestJob.new(:ok), queue: 'callbacks', priority: 7)).to be_a ImmediateTestJob
+          expect(GoodJob::Job.where(job_class: 'ImmediateTestJob').pluck(:queue_name, :priority)).to eq [['callbacks', 7]]
+        end
+        expect(ENQUEUE_CALLBACKS).to eq [:ok]
+      end
+
+      it 'treats nil queue and priority like set(...).perform_later does' do
+        described_class._immediate_enqueue(ImmediateTestJob.new(:ok), queue: nil, priority: nil)
+        ImmediateTestJob.set(queue: nil, priority: nil).perform_later(:ok)
+        rows = GoodJob::Job.where(job_class: 'ImmediateTestJob').pluck(:queue_name, :priority)
+        expect(rows.size).to eq 2
+        expect(rows.uniq.size).to eq 1
+      end
+
+      it 'returns false and inserts nothing when an enqueue callback aborts' do
+        GoodJob::Job.transaction do
+          expect(described_class._immediate_enqueue(ImmediateTestJob.new(:abort))).to be false
+        end
+        expect(GoodJob::Job.where(job_class: 'ImmediateTestJob').count).to eq 0
+      end
+    end
+
+    context 'when the job class does not enqueue after transaction commit' do
+      it_behaves_like 'an immediate enqueue'
+    end
+
+    context 'when the job class enqueues after transaction commit', skip: !ActiveRecord.respond_to?(:after_all_transactions_commit) do
+      before { ImmediateTestJob.enqueue_after_transaction_commit = Rails.gem_version < Gem::Version.new('8.0.0.alpha') ? :always : true }
+
+      it_behaves_like 'an immediate enqueue'
+    end
+  end
+
   describe '#enqueue_at' do
     it 'calls GoodJob::Job.enqueue with parameters' do
       allow(GoodJob::Job).to receive(:enqueue).and_return(good_job)
