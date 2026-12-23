@@ -87,32 +87,6 @@ RSpec.describe GoodJob::Job do
     end
   end
 
-  describe '.direct_enqueue', skip: !ActiveRecord.respond_to?(:after_all_transactions_commit) do
-    before do
-      ActiveJob::Base.queue_adapter = GoodJob::Adapter.new(execution_mode: :external)
-      stub_const 'DeferredJob', (Class.new(ActiveJob::Base) do
-        self.enqueue_after_transaction_commit = Rails.gem_version < Gem::Version.new('8.0.0.alpha') ? :always : true
-        before_enqueue { |job| throw :abort if job.arguments.first == :abort }
-        def perform(*)
-        end
-      end)
-    end
-
-    it 'inserts the job inside the transaction and runs its enqueue callbacks' do
-      described_class.transaction do
-        expect(described_class.direct_enqueue(DeferredJob.new)).to be_a DeferredJob
-        expect(described_class.where(job_class: 'DeferredJob').count).to eq 1
-      end
-    end
-
-    it 'returns false and inserts nothing when an enqueue callback aborts' do
-      described_class.transaction do
-        expect(described_class.direct_enqueue(DeferredJob.new(:abort))).to be false
-      end
-      expect(described_class.where(job_class: 'DeferredJob').count).to eq 0
-    end
-  end
-
   describe '#id' do
     it 'is the ActiveJob ID' do
       expect(job.id).to eq job.active_job_id

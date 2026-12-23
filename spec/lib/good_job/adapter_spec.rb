@@ -112,6 +112,32 @@ RSpec.describe GoodJob::Adapter do
     end
   end
 
+  describe '._immediate_enqueue', skip: !ActiveRecord.respond_to?(:after_all_transactions_commit) do
+    before do
+      ActiveJob::Base.queue_adapter = described_class.new(execution_mode: :external)
+      stub_const 'DeferredJob', (Class.new(ActiveJob::Base) do
+        self.enqueue_after_transaction_commit = Rails.gem_version < Gem::Version.new('8.0.0.alpha') ? :always : true
+        before_enqueue { |job| throw :abort if job.arguments.first == :abort }
+        def perform(*)
+        end
+      end)
+    end
+
+    it 'inserts the job inside the transaction and runs its enqueue callbacks' do
+      GoodJob::Job.transaction do
+        expect(described_class._immediate_enqueue(DeferredJob.new)).to be_a DeferredJob
+        expect(GoodJob::Job.where(job_class: 'DeferredJob').count).to eq 1
+      end
+    end
+
+    it 'returns false and inserts nothing when an enqueue callback aborts' do
+      GoodJob::Job.transaction do
+        expect(described_class._immediate_enqueue(DeferredJob.new(:abort))).to be false
+      end
+      expect(GoodJob::Job.where(job_class: 'DeferredJob').count).to eq 0
+    end
+  end
+
   describe '#enqueue_at' do
     it 'calls GoodJob::Job.enqueue with parameters' do
       allow(GoodJob::Job).to receive(:enqueue).and_return(good_job)

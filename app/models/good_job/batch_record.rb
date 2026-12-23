@@ -126,7 +126,7 @@ module GoodJob
         next job_class.set(priority: callback_priority, queue: callback_queue_name).perform_later(to_batch, { event: event }) unless Job.enqueue_after_commit?(job_class)
 
         # Rails 7.2+ from here, where ActiveJob::Base#set exists and returns the job
-        Job.direct_enqueue(job_class.new(to_batch, { event: event }).set(priority: callback_priority, queue: callback_queue_name))
+        GoodJob::Adapter._immediate_enqueue(job_class.new(to_batch, { event: event }).set(priority: callback_priority, queue: callback_queue_name))
       end
     end
 

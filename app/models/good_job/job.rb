@@ -565,23 +565,6 @@ module GoodJob
       [error.class.to_s, ERROR_MESSAGE_SEPARATOR, error.message].join
     end
 
-    # @!visibility private
-    # Enqueues an Active Job right away, even if its class has enqueue_after_transaction_commit,
-    # so the job's row is inserted in the current transaction. Its enqueue callbacks still run.
-    # Used where a deferred insert would race, e.g. batch callback jobs. Rails 7.2+ only.
-    # @param active_job [ActiveJob::Base]
-    # @return [ActiveJob::Base, false] like ActiveJob::Base#enqueue
-    def self.direct_enqueue(active_job)
-      # Skip EnqueueAfterTransactionCommit#raw_enqueue, which defers the insert, by calling Active Job's own.
-      raw_enqueue = ActiveJob::Enqueuing.instance_method(:raw_enqueue)
-      if ActiveJob::Enqueuing.private_method_defined?(:_raw_enqueue) # Rails 8.1+: raw_enqueue runs the enqueue callbacks
-        raw_enqueue.bind_call(active_job)
-      else # Rails 7.2, 8.0: enqueue runs the callbacks around raw_enqueue
-        active_job.run_callbacks(:enqueue) { raw_enqueue.bind_call(active_job) }
-      end
-      active_job.successfully_enqueued? ? active_job : false
-    end
-
     # When code needs to optionally handle enqueue_after_transaction_commit
     def self.defer_after_commit_maybe(good_job_or_active_job_classes)
       if enqueue_after_commit?(good_job_or_active_job_classes)
