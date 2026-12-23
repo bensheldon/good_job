@@ -195,14 +195,24 @@ module GoodJob
       and this command is not required to be used.
 
     DESCRIPTION
+    method_option :cleanup_succeeded_jobs_after,
+                  type: :numeric,
+                  banner: 'SECONDS',
+                  desc: "Destroy succeeded records finished more than this many seconds ago (env var: GOOD_JOB_CLEANUP_SUCCEEDED_JOBS_AFTER, default: 1209600 (14 days))"
+    method_option :cleanup_discarded_jobs_after,
+                  type: :numeric,
+                  banner: 'SECONDS',
+                  desc: "Destroy discarded records finished more than this many seconds ago (env var: GOOD_JOB_CLEANUP_DISCARDED_JOBS_AFTER, default: same as --cleanup-succeeded-jobs-after)"
     method_option :before_seconds_ago,
                   type: :numeric,
                   banner: 'SECONDS',
-                  desc: "Destroy records finished more than this many seconds ago (env var: GOOD_JOB_CLEANUP_PRESERVED_JOBS_BEFORE_SECONDS_AGO, default: 1209600 (14 days))"
+                  hide: true,
+                  desc: "Deprecated: use --cleanup-succeeded-jobs-after"
     method_option :discarded_before_seconds_ago,
                   type: :numeric,
                   banner: 'SECONDS',
-                  desc: "Destroy discarded records finished more than this many seconds ago (env var: GOOD_JOB_CLEANUP_DISCARDED_JOBS_BEFORE_SECONDS_AGO, default: same as --before-seconds-ago)"
+                  hide: true,
+                  desc: "Deprecated: use --cleanup-discarded-jobs-after"
 
     # Destroys preserved job records that finished before the given time.
     #: -> void
@@ -210,7 +220,13 @@ module GoodJob
       set_up_application!
       GoodJob.configuration.options.merge!(options.symbolize_keys)
 
-      GoodJob.cleanup_preserved_jobs(older_than: GoodJob.configuration.cleanup_preserved_jobs_before_seconds_ago)
+      { before_seconds_ago: :cleanup_succeeded_jobs_after, discarded_before_seconds_ago: :cleanup_discarded_jobs_after }.each do |deprecated, replacement|
+        next if options[deprecated].nil?
+
+        GoodJob.deprecator.warn("The `--#{deprecated.to_s.dasherize}` option is deprecated and will be removed in the next major version. Use `--#{replacement.to_s.dasherize}` instead.")
+      end
+
+      GoodJob.cleanup_preserved_jobs
     end
 
     no_commands do

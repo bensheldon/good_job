@@ -308,19 +308,30 @@ module GoodJob
   # analyze or inspect job performance.
   # If you are preserving job records this way, use this method regularly to
   # destroy old records and preserve space in your database.
-  # @param older_than Jobs older than this will be destroyed. Defaults to +86400+.
+  # @param older_than Succeeded jobs finished longer ago than this will be destroyed; +false+ keeps them.
+  #   Defaults to the +cleanup_succeeded_jobs_after+ config option.
   # @param in_batches_of Number of records to delete in each query.
-  # @param include_discarded Whether to destroy discarded jobs. Defaults to the +cleanup_discarded_jobs+ config option.
-  # @param discarded_older_than Discarded jobs older than this will be destroyed.
-  #   Defaults to the +cleanup_discarded_jobs_before_seconds_ago+ config option, or to +older_than+ when that is not set.
+  # @param include_discarded Whether to destroy discarded jobs. +true+ destroys them even when they are configured to be kept forever.
+  #   Defaults to +false+ when +cleanup_discarded_jobs_after+ is configured to keep them, otherwise +true+.
+  # @param discarded_older_than Discarded jobs finished longer ago than this will be destroyed; +false+ keeps them.
+  #   Has no effect when +include_discarded+ is +false+.
+  #   Defaults to the +cleanup_discarded_jobs_after+ config option, or to +older_than+ when that is not set.
   # @return Number of job execution records and batches that were destroyed.
-  #: (?older_than: (Numeric | ActiveSupport::Duration)?, ?in_batches_of: Integer, ?include_discarded: bool,
-  #|  ?discarded_older_than: (Numeric | ActiveSupport::Duration)?) -> Integer
+  #: (?older_than: (Numeric | ActiveSupport::Duration | false)?, ?in_batches_of: Integer, ?include_discarded: bool,
+  #|  ?discarded_older_than: (Numeric | ActiveSupport::Duration | false)?) -> Integer
   def self.cleanup_preserved_jobs(older_than: nil, in_batches_of: 1_000, include_discarded: GoodJob.configuration.cleanup_discarded_jobs?, discarded_older_than: nil)
-    older_than ||= GoodJob.configuration.cleanup_preserved_jobs_before_seconds_ago
-    timestamp = Time.current - older_than
-    discarded_older_than ||= GoodJob.configuration.cleanup_discarded_jobs_before_seconds_ago
-    discarded_timestamp = discarded_older_than ? Time.current - discarded_older_than : timestamp
+    older_than = GoodJob.configuration.cleanup_succeeded_jobs_after if older_than.nil?
+    discarded_older_than = GoodJob.configuration.cleanup_discarded_jobs_before_seconds_ago if discarded_older_than.nil?
+
+    now = Time.current
+    timestamp = older_than ? now - older_than : nil
+    discarded_timestamp = if !include_discarded || discarded_older_than == false
+                            nil
+                          elsif discarded_older_than
+                            now - discarded_older_than
+                          else
+                            timestamp
+                          end
 
     instrument_payload = { older_than: older_than, timestamp: timestamp }
     if include_discarded && discarded_older_than
@@ -333,7 +344,7 @@ module GoodJob
       deleted_batches_count = 0
       deleted_executions_count = 0
 
-      jobs_queries = cleanup_queries(GoodJob::Job, timestamp, include_discarded, discarded_timestamp)
+      jobs_queries = cleanup_queries(GoodJob::Job, timestamp, discarded_timestamp)
       jobs_queries.each do |jobs_query|
         jobs_query = jobs_query.order(finished_at: :asc).limit(in_batches_of)
         loop do
@@ -352,7 +363,7 @@ module GoodJob
 
       GoodJob::ConcurrencyClaim.cleanup_orphaned if GoodJob::ConcurrencyClaim.table_exists?
 
-      batches_queries = cleanup_queries(GoodJob::BatchRecord, timestamp, include_discarded, discarded_timestamp)
+      batches_queries = cleanup_queries(GoodJob::BatchRecord, timestamp, discarded_timestamp)
       batches_queries.each do |batches_query|
         batches_query = batches_query.limit(in_batches_of)
         loop do
@@ -377,19 +388,20 @@ module GoodJob
   end
 
   # The queries for the finished records of +model+ that {.cleanup_preserved_jobs} destroys:
-  # succeeded records finished before +timestamp+, and discarded records finished before
-  # +discarded_timestamp+ when +include_discarded+.
+  # succeeded records finished before +timestamp+ and discarded records finished before
+  # +discarded_timestamp+. A +nil+ timestamp keeps those records.
   # @param model The model to query.
   # @param timestamp Destroy succeeded records finished before this time.
-  # @param include_discarded Whether to include discarded records.
   # @param discarded_timestamp Destroy discarded records finished before this time.
-  #: (singleton(GoodJob::Job) | singleton(GoodJob::BatchRecord) model, ActiveSupport::TimeWithZone timestamp, bool include_discarded,
-  #|  ActiveSupport::TimeWithZone discarded_timestamp) -> Array[ActiveRecord::Relation]
-  def self.cleanup_queries(model, timestamp, include_discarded, discarded_timestamp)
-    return [model.finished_before(timestamp).succeeded] unless include_discarded
-    return [model.finished_before(timestamp)] if discarded_timestamp == timestamp
+  #: (singleton(GoodJob::Job) | singleton(GoodJob::BatchRecord) model, ActiveSupport::TimeWithZone? timestamp,
+  #|  ActiveSupport::TimeWithZone? discarded_timestamp) -> Array[ActiveRecord::Relation]
+  def self.cleanup_queries(model, timestamp, discarded_timestamp)
+    return [model.finished_before(timestamp)] if timestamp && timestamp == discarded_timestamp
 
-    [model.finished_before(timestamp).succeeded, model.finished_before(discarded_timestamp).discarded]
+    [
+      (model.finished_before(timestamp).succeeded if timestamp),
+      (model.finished_before(discarded_timestamp).discarded if discarded_timestamp),
+    ].compact
   end
   private_class_method :cleanup_queries
 

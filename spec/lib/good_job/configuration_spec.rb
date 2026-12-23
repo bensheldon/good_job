@@ -122,6 +122,140 @@ RSpec.describe GoodJob::Configuration do
     end
   end
 
+  describe '#cleanup_succeeded_jobs_after' do
+    it 'defaults to 14 days' do
+      expect(described_class.new({}).cleanup_succeeded_jobs_after).to eq 14.days.to_i
+    end
+
+    it 'uses the rails config, where nil or false keeps jobs forever' do
+      allow(Rails.application.config).to receive(:good_job).and_return({ cleanup_succeeded_jobs_after: 7.days })
+      expect(described_class.new({}).cleanup_succeeded_jobs_after).to eq 7.days.to_i
+
+      allow(Rails.application.config).to receive(:good_job).and_return({ cleanup_succeeded_jobs_after: nil })
+      expect(described_class.new({}).cleanup_succeeded_jobs_after).to be false
+
+      allow(Rails.application.config).to receive(:good_job).and_return({ cleanup_succeeded_jobs_after: false })
+      expect(described_class.new({}).cleanup_succeeded_jobs_after).to be false
+    end
+
+    it 'uses the environment variable' do
+      expect(described_class.new({}, env: { 'GOOD_JOB_CLEANUP_SUCCEEDED_JOBS_AFTER' => '3600' }).cleanup_succeeded_jobs_after).to eq 3600
+      expect(described_class.new({}, env: { 'GOOD_JOB_CLEANUP_SUCCEEDED_JOBS_AFTER' => 'false' }).cleanup_succeeded_jobs_after).to be false
+    end
+
+    it 'uses the CLI option over the rails config and environment variable' do
+      allow(Rails.application.config).to receive(:good_job).and_return({ cleanup_succeeded_jobs_after: 7.days })
+      configuration = described_class.new({ cleanup_succeeded_jobs_after: 60 }, env: { 'GOOD_JOB_CLEANUP_SUCCEEDED_JOBS_AFTER' => '3600' })
+      expect(configuration.cleanup_succeeded_jobs_after).to eq 60
+    end
+
+    it 'raises for an environment variable that is not a number' do
+      configuration = described_class.new({}, env: { 'GOOD_JOB_CLEANUP_SUCCEEDED_JOBS_AFTER' => 'forever' })
+      expect { configuration.cleanup_succeeded_jobs_after }.to raise_error(ArgumentError)
+    end
+
+    it 'treats a blank environment variable as unset' do
+      expect(described_class.new({}, env: { 'GOOD_JOB_CLEANUP_SUCCEEDED_JOBS_AFTER' => '' }).cleanup_succeeded_jobs_after).to eq 14.days.to_i
+    end
+
+    it 'lets a deprecated option override the new rails config' do
+      allow(Rails.application.config).to receive(:good_job).and_return({ cleanup_succeeded_jobs_after: 7.days })
+      expect(described_class.new({ before_seconds_ago: 100 }).cleanup_succeeded_jobs_after).to eq 100
+    end
+
+    it 'falls back to the legacy settings' do
+      allow(Rails.application.config).to receive(:good_job).and_return({ cleanup_preserved_jobs_before_seconds_ago: 5.days })
+      expect(described_class.new({}).cleanup_succeeded_jobs_after).to eq 5.days.to_i
+      expect(described_class.new({ before_seconds_ago: 100 }).cleanup_succeeded_jobs_after).to eq 100
+    end
+
+    it 'prefers the new settings over the legacy settings' do
+      allow(Rails.application.config).to receive(:good_job).and_return({ cleanup_preserved_jobs_before_seconds_ago: 5.days })
+      configuration = described_class.new({}, env: { 'GOOD_JOB_CLEANUP_SUCCEEDED_JOBS_AFTER' => 'false' })
+      expect(configuration.cleanup_succeeded_jobs_after).to be false
+    end
+  end
+
+  describe '#cleanup_discarded_jobs_after' do
+    it 'defaults to the succeeded retention' do
+      allow(Rails.application.config).to receive(:good_job).and_return({ cleanup_succeeded_jobs_after: 7.days })
+      expect(described_class.new({}).cleanup_discarded_jobs_after).to eq 7.days.to_i
+    end
+
+    it 'uses the rails config, where nil or false keeps jobs forever' do
+      allow(Rails.application.config).to receive(:good_job).and_return({ cleanup_discarded_jobs_after: 90.days })
+      expect(described_class.new({}).cleanup_discarded_jobs_after).to eq 90.days.to_i
+
+      allow(Rails.application.config).to receive(:good_job).and_return({ cleanup_discarded_jobs_after: nil })
+      expect(described_class.new({}).cleanup_discarded_jobs_after).to be false
+    end
+
+    it 'uses the environment variable and CLI option' do
+      expect(described_class.new({}, env: { 'GOOD_JOB_CLEANUP_DISCARDED_JOBS_AFTER' => 'never' }).cleanup_discarded_jobs_after).to be false
+      expect(described_class.new({ cleanup_discarded_jobs_after: 60 }, env: { 'GOOD_JOB_CLEANUP_DISCARDED_JOBS_AFTER' => 'false' }).cleanup_discarded_jobs_after).to eq 60
+    end
+
+    it 'maps the legacy settings' do
+      allow(Rails.application.config).to receive(:good_job).and_return({ cleanup_discarded_jobs: false, cleanup_discarded_jobs_before_seconds_ago: 90.days })
+      expect(described_class.new({}).cleanup_discarded_jobs_after).to be false
+
+      allow(Rails.application.config).to receive(:good_job).and_return({ cleanup_discarded_jobs_before_seconds_ago: 90.days })
+      expect(described_class.new({}).cleanup_discarded_jobs_after).to eq 90.days.to_i
+      expect(described_class.new({ discarded_before_seconds_ago: 100 }).cleanup_discarded_jobs_after).to eq 100
+    end
+
+    it 'prefers the new settings over the legacy settings' do
+      allow(Rails.application.config).to receive(:good_job).and_return({ cleanup_discarded_jobs: false, cleanup_discarded_jobs_after: 30.days })
+      expect(described_class.new({}).cleanup_discarded_jobs_after).to eq 30.days.to_i
+    end
+
+    it 'combines a new succeeded setting with a deprecated discarded setting' do
+      allow(Rails.application.config).to receive(:good_job).and_return({ cleanup_succeeded_jobs_after: false, cleanup_discarded_jobs_before_seconds_ago: 90.days })
+      expect(described_class.new({}).cleanup_succeeded_jobs_after).to be false
+      expect(described_class.new({}).cleanup_discarded_jobs_after).to eq 90.days.to_i
+    end
+
+    it 'lets a deprecated option override the new rails config, but not a new option' do
+      allow(Rails.application.config).to receive(:good_job).and_return({ cleanup_discarded_jobs_after: false })
+      expect(described_class.new({ discarded_before_seconds_ago: 100 }).cleanup_discarded_jobs_after).to eq 100
+      expect(described_class.new({ discarded_before_seconds_ago: 100, cleanup_discarded_jobs_after: 60 }).cleanup_discarded_jobs_after).to eq 60
+    end
+
+    it 'keeps discarded jobs when cleanup_discarded_jobs is false, even with a deprecated option' do
+      allow(Rails.application.config).to receive(:good_job).and_return({ cleanup_discarded_jobs: false })
+      expect(described_class.new({ discarded_before_seconds_ago: 100 }).cleanup_discarded_jobs_after).to be false
+    end
+  end
+
+  describe '#warn_deprecated_cleanup_options' do
+    before { allow(GoodJob.deprecator).to receive(:warn) }
+
+    it 'does not warn for blank environment variables' do
+      described_class.new({}, env: {
+                            'GOOD_JOB_CLEANUP_PRESERVED_JOBS_BEFORE_SECONDS_AGO' => '',
+                            'GOOD_JOB_CLEANUP_DISCARDED_JOBS_BEFORE_SECONDS_AGO' => '  ',
+                            'GOOD_JOB_CLEANUP_DISCARDED_JOBS' => '',
+                          }).warn_deprecated_cleanup_options
+      expect(GoodJob.deprecator).not_to have_received(:warn)
+    end
+
+    it 'warns for each deprecated rails config and environment variable' do
+      allow(Rails.application.config).to receive(:good_job).and_return({ cleanup_discarded_jobs: false, cleanup_preserved_jobs_before_seconds_ago: 5.days })
+      described_class.new({}, env: { 'GOOD_JOB_CLEANUP_DISCARDED_JOBS_BEFORE_SECONDS_AGO' => '100' }).warn_deprecated_cleanup_options
+
+      expect(GoodJob.deprecator).to have_received(:warn).exactly(3).times
+      expect(GoodJob.deprecator).to have_received(:warn).with(/`config.good_job.cleanup_discarded_jobs` is deprecated.*`cleanup_discarded_jobs_after`/)
+      expect(GoodJob.deprecator).to have_received(:warn).with(/`config.good_job.cleanup_preserved_jobs_before_seconds_ago` is deprecated.*`cleanup_succeeded_jobs_after`/)
+      expect(GoodJob.deprecator).to have_received(:warn).with(/`GOOD_JOB_CLEANUP_DISCARDED_JOBS_BEFORE_SECONDS_AGO` environment variable is deprecated.*`cleanup_discarded_jobs_after`/)
+    end
+
+    it 'does not warn for the new settings' do
+      allow(Rails.application.config).to receive(:good_job).and_return({ cleanup_succeeded_jobs_after: 5.days })
+      described_class.new({}, env: { 'GOOD_JOB_CLEANUP_DISCARDED_JOBS_AFTER' => 'false' }).warn_deprecated_cleanup_options
+      expect(GoodJob.deprecator).not_to have_received(:warn)
+    end
+  end
+
   describe '#cleanup_discarded_jobs?' do
     it 'defaults to true' do
       configuration = described_class.new({})
