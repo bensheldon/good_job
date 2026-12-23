@@ -1,6 +1,9 @@
 # typed: true
 # frozen_string_literal: true
 
+require "i18n"
+require "set"
+
 module GoodJob
   # I18n configuration used while the Dashboard renders.
   class I18nConfig < ::I18n::Config

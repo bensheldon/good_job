@@ -1,6 +1,7 @@
 # typed: true
 # frozen_string_literal: true
 
+require "active_model"
 require "concurrent/hash"
 require "concurrent/scheduled_task"
 require "fugit"
