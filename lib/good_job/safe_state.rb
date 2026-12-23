@@ -7,14 +7,26 @@ module GoodJob
   # config.active_support.isolation_level = :fiber for Fiber-aware servers).
   # Falls back to Thread.current on older Rails.
   module SafeState
+    # Read a value from execution-local storage.
+    # @param key The storage key.
+    # @return The stored value, or +nil+.
+    #: (Symbol key) -> untyped
     def self.[](key)
       state[key]
     end
 
+    # Write a value to execution-local storage.
+    # @param key The storage key.
+    # @param value The value to store.
+    # @return The stored value.
+    #: (Symbol key, untyped value) -> untyped
     def self.[]=(key, value)
       state[key] = value
     end
 
+    # Remove a value from execution-local storage.
+    # @param key The storage key.
+    #: (Symbol key) -> void
     def self.delete(key)
       if defined?(ActiveSupport::IsolatedExecutionState)
         ActiveSupport::IsolatedExecutionState.delete(key)
@@ -23,6 +35,9 @@ module GoodJob
       end
     end
 
+    # The storage backend for the current Rails version.
+    # @return The isolated execution state or the current thread.
+    #: -> untyped
     def self.state
       if defined?(ActiveSupport::IsolatedExecutionState)
         ActiveSupport::IsolatedExecutionState

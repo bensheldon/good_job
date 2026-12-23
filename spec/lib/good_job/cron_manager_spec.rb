@@ -174,19 +174,22 @@ RSpec.describe GoodJob::CronManager do
     end
 
     it "ignores jobs enqueued after starting when finding the last job" do
-      current_minute = Time.current.at_beginning_of_minute
-      GoodJob::CurrentThread.within do |current_thread|
-        current_thread.cron_key = 'example'
-        current_thread.cron_at = current_minute + 1.minute
-        TestJob.perform_later
-      end
+      # Start in the middle of a minute so `current_minute` is still the current minute when the cron manager starts
+      Timecop.travel(Time.current.at_beginning_of_minute + 30.seconds) do
+        current_minute = Time.current.at_beginning_of_minute
+        GoodJob::CurrentThread.within do |current_thread|
+          current_thread.cron_key = 'example'
+          current_thread.cron_at = current_minute + 1.minute
+          TestJob.perform_later
+        end
 
-      cron_manager = described_class.new(cron_entries, start_on_initialize: true, graceful_restart_period: 5.minutes)
+        cron_manager = described_class.new(cron_entries, start_on_initialize: true, graceful_restart_period: 5.minutes)
 
-      wait_until(max: 5) do
-        expect(GoodJob::Job.where(cron_at: ...(current_minute + 1.minute)).count).to eq 5
+        wait_until(max: 5) do
+          expect(GoodJob::Job.where(cron_at: ...(current_minute + 1.minute)).count).to eq 5
+        end
+        cron_manager.shutdown
       end
-      cron_manager.shutdown
     end
 
     it "does not reenqueue jobs when job records are not preserved" do

@@ -11,11 +11,18 @@ module GoodJob
     # from whether each subprocess has recently reported itself ready (its
     # scheduler running and notifier connected) over its readiness heartbeat.
     class ClusterHealthcheckMiddleware
+      # @param app The Rack app to call for paths this middleware does not handle.
+      # @param supervisor The supervisor to report on.
+      #: (untyped app, GoodJob::Supervisor supervisor) -> void
       def initialize(app, supervisor)
         @app = app
         @supervisor = supervisor
       end
 
+      # Answer a Rack request.
+      # @param env Rack environment.
+      # @return Rack response.
+      #: (Hash[String, untyped] env) -> [Integer, Hash[String, String], Array[String]]
       def call(env)
         case Rack::Request.new(env).path
         when '/', '/status'

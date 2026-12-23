@@ -1,5 +1,36 @@
 # Changelog
 
+## [v4.24.3](https://github.com/bensheldon/good_job/tree/v4.24.3) (2026-12-23)
+
+[Full Changelog](https://github.com/bensheldon/good_job/compare/v4.24.2...v4.24.3)
+
+**Fixed bugs:**
+
+- Take the advisory lock once when claiming a job using `id = ANY(ARRAY(<locking subquery>))` instead of ` id IN ()` [\#1963](https://github.com/bensheldon/good_job/pull/1963) ([bensheldon](https://github.com/bensheldon))
+- Drop queued scheduler tasks when shutdown begins [\#1954](https://github.com/bensheldon/good_job/pull/1954) ([bensheldon](https://github.com/bensheldon))
+- Don't log an error when the probe server stops while waiting for a connection [\#1952](https://github.com/bensheldon/good_job/pull/1952) ([steveh](https://github.com/steveh))
+- Remove null bytes and invalid characters from stored error messages [\#1951](https://github.com/bensheldon/good_job/pull/1951) ([AnshulDesai](https://github.com/AnshulDesai))
+- Insert batch callback jobs inside the batch transaction instead of after commit [\#1945](https://github.com/bensheldon/good_job/pull/1945) ([bensheldon](https://github.com/bensheldon))
+- Finish a batch when Batch\#add moves its last unfinished job to another batch [\#1940](https://github.com/bensheldon/good_job/pull/1940) ([yppp](https://github.com/yppp))
+- Fix GoodJob.restart raising when given a positive timeout [\#1939](https://github.com/bensheldon/good_job/pull/1939) ([vsolano9](https://github.com/vsolano9))
+- Fix how `enqueue_after_transaction_commit` interacts with Batch callback jobs across different Rails versions [\#1936](https://github.com/bensheldon/good_job/pull/1936) ([bensheldon](https://github.com/bensheldon))
+
+**Closed issues:**
+
+- Error message strings containing a NUL cause jobs with limited retries to rerun forever [\#1950](https://github.com/bensheldon/good_job/issues/1950)
+- GoodJob.restart\(timeout: N\) raises ArgumentError for any positive timeout [\#1949](https://github.com/bensheldon/good_job/issues/1949)
+- GoodJob.restart raises ArgumentError when given a positive timeout [\#1935](https://github.com/bensheldon/good_job/issues/1935)
+- Param docs seem incorrect [\#1572](https://github.com/bensheldon/good_job/issues/1572)
+
+**Merged pull requests:**
+
+- Fix flaky rack-attack, dashboard jobs, capsule and cron manager specs [\#1961](https://github.com/bensheldon/good_job/pull/1961) ([bensheldon](https://github.com/bensheldon))
+- Print all failures at the end of parallel spec runs [\#1960](https://github.com/bensheldon/good_job/pull/1960) ([bensheldon](https://github.com/bensheldon))
+- Remove spec that mutates a batch inside the preserve\_job\_records callback [\#1948](https://github.com/bensheldon/good_job/pull/1948) ([bensheldon](https://github.com/bensheldon))
+- Fix the max\_threads param description in Scheduler docs [\#1946](https://github.com/bensheldon/good_job/pull/1946) ([robin11030o](https://github.com/robin11030o))
+- Remove scheduler registration-order spec [\#1944](https://github.com/bensheldon/good_job/pull/1944) ([bensheldon](https://github.com/bensheldon))
+- Register Scheduler instance only after its thread pool is created [\#1943](https://github.com/bensheldon/good_job/pull/1943) ([bensheldon](https://github.com/bensheldon))
+
 ## [v4.24.2](https://github.com/bensheldon/good_job/tree/v4.24.2) (2026-12-06)
 
 [Full Changelog](https://github.com/bensheldon/good_job/compare/v4.24.1...v4.24.2)
@@ -25,7 +56,6 @@
 - Bump github/codeql-action from 4.39.3 to 4.39.5 [\#1929](https://github.com/bensheldon/good_job/pull/1929) ([dependabot[bot]](https://github.com/apps/dependabot))
 - Add README note about queue-ordering \(+\) performance problems [\#1926](https://github.com/bensheldon/good_job/pull/1926) ([yppp](https://github.com/yppp))
 - Deprecate unset dequeue\_query\_sort; scheduled\_at ordering coming in v5 [\#1923](https://github.com/bensheldon/good_job/pull/1923) ([bensheldon](https://github.com/bensheldon))
-- Keep Dashboard locale writes from leaking into the application's I18n config [\#1922](https://github.com/bensheldon/good_job/pull/1922) ([theluckystrike](https://github.com/theluckystrike))
 - Log when bulk enqueue falls back to enqueuing jobs individually [\#1921](https://github.com/bensheldon/good_job/pull/1921) ([rafayqayyum](https://github.com/rafayqayyum))
 - Update all dependencies [\#1920](https://github.com/bensheldon/good_job/pull/1920) ([bensheldon](https://github.com/bensheldon))
 - Update dependencies to resolve Dependabot security alerts [\#1919](https://github.com/bensheldon/good_job/pull/1919) ([bensheldon](https://github.com/bensheldon))

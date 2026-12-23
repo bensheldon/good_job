@@ -81,6 +81,75 @@ RSpec.describe GoodJob::Scheduler do
         .to change(scheduler, :running?).from(true).to(false)
     end
 
+    context 'when a task is waiting in the queue' do
+      let(:running) { Concurrent::Event.new }
+      let(:release) { Concurrent::Event.new }
+      let(:started_count) { Concurrent::AtomicFixnum.new(0) }
+      let(:finished_count) { Concurrent::AtomicFixnum.new(0) }
+      let(:scheduler) { described_class.new(performer, max_threads: 1) }
+
+      before do
+        allow(performer).to receive(:next) do
+          started_count.increment
+          running.set
+          release.wait(10)
+          finished_count.increment
+          nil
+        end
+
+        # Occupy the only thread, so that anything created next has to wait in the queue
+        scheduler.create_thread
+        running.wait(10) || raise("The first task did not start")
+      end
+
+      after do
+        release.set
+        scheduler.shutdown
+      end
+
+      it 'finishes the running task without starting the queued task' do
+        scheduler.send(:create_task)
+        expect(scheduler.send(:executor).queue_length).to eq 1
+
+        scheduler.shutdown(timeout: nil)
+        expect(scheduler).not_to be_shutdown
+        release.set
+        scheduler.shutdown(timeout: -1)
+
+        expect(scheduler).to be_shutdown
+        expect(started_count.value).to eq 1
+        expect(finished_count.value).to eq 1
+        expect(scheduler.stats).to include(active_threads: 0, available_threads: 1)
+      end
+
+      it 'does not start a queued cleanup' do
+        allow(performer).to receive(:cleanup)
+        scheduler.cleanup
+        expect(scheduler.send(:executor).queue_length).to eq 1
+
+        scheduler.shutdown(timeout: nil)
+        release.set
+        scheduler.shutdown(timeout: -1)
+
+        expect(performer).not_to have_received(:cleanup)
+      end
+
+      it 'starts new tasks after a restart' do
+        scheduler.send(:create_task)
+        scheduler.shutdown(timeout: nil)
+        release.set
+        scheduler.restart
+        expect(started_count.value).to eq 1
+
+        running.reset
+        expect(scheduler.create_thread).to be true
+        expect(running.wait(10)).to be true
+        scheduler.shutdown
+
+        expect(started_count.value).to eq 2
+      end
+    end
+
     context 'when threads are killed' do
       before do
         allow(performer).to receive(:performing_active_job_ids).and_return Concurrent::Set.new(%w[fake-id-1 fake-id-2])

@@ -20,14 +20,17 @@ describe "Demo Rack::Attack rules" do
 
   describe "job pages throttle" do
     it "limits each IP to 10 job page requests per minute" do
-      10.times { get_as("/good_job/jobs/#{job_id}", ip: "1.1.1.1") }
-      expect(response).not_to have_http_status(:too_many_requests)
+      # Counts reset at the top of each minute, so start there to keep every request in the same window
+      Timecop.travel(Time.current.at_beginning_of_minute) do
+        10.times { get_as("/good_job/jobs/#{job_id}", ip: "1.1.1.1") }
+        expect(response).not_to have_http_status(:too_many_requests)
 
-      get_as("/good_job/jobs/#{job_id}", ip: "1.1.1.1")
-      expect(response).to have_http_status(:too_many_requests)
+        get_as("/good_job/jobs/#{job_id}", ip: "1.1.1.1")
+        expect(response).to have_http_status(:too_many_requests)
 
-      get_as("/good_job/jobs/#{job_id}", ip: "2.2.2.2")
-      expect(response).not_to have_http_status(:too_many_requests)
+        get_as("/good_job/jobs/#{job_id}", ip: "2.2.2.2")
+        expect(response).not_to have_http_status(:too_many_requests)
+      end
     end
 
     it "does not throttle the jobs index" do

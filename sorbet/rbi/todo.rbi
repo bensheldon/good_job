@@ -66,7 +66,12 @@ module ::HoldingJob; end
 module ::LimitedJob; end
 module ::MOVE_JOB; end
 module ::JOBS_SEEN; end
+module ::AfterCommitCallbackJob; end
+module ::ImmediateTestJob; end
+module ::ENQUEUE_CALLBACKS; end
 module ::AdapterDefaultJob; end
 module ::DeferredJob; end
 module ::ImmediateJob; end
 module ::MovingJob; end
+module ::LateCallbackJob; end
+module ::ProbeJob; end
