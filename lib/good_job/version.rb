@@ -3,7 +3,7 @@
 
 module GoodJob
   # GoodJob gem version.
-  VERSION = '4.24.2'
+  VERSION = '4.24.3'
 
   # GoodJob version as Gem::Version object
   GEM_VERSION = Gem::Version.new(VERSION)

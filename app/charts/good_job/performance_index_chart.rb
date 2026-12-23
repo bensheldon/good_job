@@ -2,13 +2,19 @@
 # frozen_string_literal: true
 
 module GoodJob
+  # Chart of job latencies over time, grouped by job class.
   class PerformanceIndexChart < BaseChart
+    # @param range The time range to chart.
+    # @param metric The latency metric to chart.
+    #: (?GoodJob::PerformanceRange range, ?GoodJob::LatencyMetric::Base metric) -> void
     def initialize(range = GoodJob::PerformanceRange.new, metric = GoodJob::LatencyMetric.default)
       super()
       @range = range
       @metric = metric
     end
 
+    # Chart.js configuration for job latencies by job class.
+    #: -> Hash[Symbol, untyped]
     def data
       binds = @range.time_series_binds
       bucket_sql = @range.time_series_bucket_sql(

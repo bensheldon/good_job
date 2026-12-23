@@ -6,6 +6,8 @@ module GoodJob
   module LatencyMetric
     PARAMETER_KEY = :chart
 
+    # All available latency metrics.
+    #: -> Array[GoodJob::LatencyMetric::Base]
     def self.options
       [
         GoodJob::LatencyMetric::Execution.new,
@@ -14,8 +16,12 @@ module GoodJob
       ]
     end
 
-    def self.default = options.first
+    # The metric to use when none is selected.
+    #: -> GoodJob::LatencyMetric::Base
+    def self.default = options.fetch(0)
 
+    # SQL select expressions that aggregate every latency metric for the index tables.
+    #: -> String
     def self.table_aggregates_sql
       <<~SQL.squish
         COUNT(DISTINCT active_job_id) AS jobs_count,
@@ -34,6 +40,9 @@ module GoodJob
 
     # Compare as strings: the value is whatever the query string held, so array- and
     # hash-valued input has to fall through to the default rather than be coerced.
+    # @param params The request parameters.
+    # @return The selected metric, or the default metric.
+    #: (ActionController::Parameters params) -> GoodJob::LatencyMetric::Base
     def self.from_params(params)
       key = params[PARAMETER_KEY]
 

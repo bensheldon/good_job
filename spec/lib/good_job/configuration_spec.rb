@@ -227,33 +227,6 @@ RSpec.describe GoodJob::Configuration do
     end
   end
 
-  describe 'deprecated cleanup environment variables' do
-    ['', '  '].each do |blank|
-      it "treats #{blank.inspect} as unset" do
-        configuration = described_class.new({}, env: {
-                                              'GOOD_JOB_CLEANUP_PRESERVED_JOBS_BEFORE_SECONDS_AGO' => blank,
-                                              'GOOD_JOB_CLEANUP_DISCARDED_JOBS_BEFORE_SECONDS_AGO' => blank,
-                                              'GOOD_JOB_CLEANUP_DISCARDED_JOBS' => blank,
-                                            })
-
-        expect(configuration).to have_attributes(
-          cleanup_succeeded_jobs_after: 14.days.to_i,
-          cleanup_discarded_jobs_after: 14.days.to_i,
-          cleanup_discarded_jobs_before_seconds_ago: nil,
-          cleanup_discarded_jobs?: true
-        )
-      end
-    end
-
-    it 'treats 0 as zero seconds' do
-      configuration = described_class.new({}, env: {
-                                            'GOOD_JOB_CLEANUP_PRESERVED_JOBS_BEFORE_SECONDS_AGO' => '0',
-                                            'GOOD_JOB_CLEANUP_DISCARDED_JOBS_BEFORE_SECONDS_AGO' => '0',
-                                          })
-      expect(configuration).to have_attributes(cleanup_succeeded_jobs_after: 0, cleanup_discarded_jobs_after: 0)
-    end
-  end
-
   describe '#warn_deprecated_cleanup_options' do
     before { allow(GoodJob.deprecator).to receive(:warn) }
 
@@ -310,6 +283,13 @@ RSpec.describe GoodJob::Configuration do
         expect(configuration.cleanup_discarded_jobs?).to be false
       end
     end
+
+    ['', '  '].each do |blank|
+      it "treats #{blank.inspect} in the environment variable as unset" do
+        stub_const 'ENV', ENV.to_hash.merge({ 'GOOD_JOB_CLEANUP_DISCARDED_JOBS' => blank })
+        expect(described_class.new({}).cleanup_discarded_jobs?).to be true
+      end
+    end
   end
 
   describe '#cleanup_preserved_jobs_before_seconds_ago' do
@@ -336,6 +316,18 @@ RSpec.describe GoodJob::Configuration do
           expect(configuration.cleanup_preserved_jobs_before_seconds_ago).to eq 36000
         end
       end
+    end
+
+    ['', '  '].each do |blank|
+      it "treats #{blank.inspect} in the environment variable as unset" do
+        stub_const 'ENV', ENV.to_hash.merge({ 'GOOD_JOB_CLEANUP_PRESERVED_JOBS_BEFORE_SECONDS_AGO' => blank })
+        expect(described_class.new({}).cleanup_preserved_jobs_before_seconds_ago).to eq 14.days.to_i
+      end
+    end
+
+    it 'treats 0 in the environment variable as 0 seconds' do
+      stub_const 'ENV', ENV.to_hash.merge({ 'GOOD_JOB_CLEANUP_PRESERVED_JOBS_BEFORE_SECONDS_AGO' => '0' })
+      expect(described_class.new({}).cleanup_preserved_jobs_before_seconds_ago).to eq 0
     end
   end
 
@@ -369,6 +361,18 @@ RSpec.describe GoodJob::Configuration do
           expect(configuration.cleanup_discarded_jobs_before_seconds_ago).to eq 72000
         end
       end
+    end
+
+    ['', '  '].each do |blank|
+      it "treats #{blank.inspect} in the environment variable as unset" do
+        stub_const 'ENV', ENV.to_hash.merge({ 'GOOD_JOB_CLEANUP_DISCARDED_JOBS_BEFORE_SECONDS_AGO' => blank })
+        expect(described_class.new({}).cleanup_discarded_jobs_before_seconds_ago).to be_nil
+      end
+    end
+
+    it 'treats 0 in the environment variable as 0 seconds' do
+      stub_const 'ENV', ENV.to_hash.merge({ 'GOOD_JOB_CLEANUP_DISCARDED_JOBS_BEFORE_SECONDS_AGO' => '0' })
+      expect(described_class.new({}).cleanup_discarded_jobs_before_seconds_ago).to eq 0
     end
   end
 

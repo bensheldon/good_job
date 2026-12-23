@@ -52,28 +52,36 @@ module GoodJob
     # Valid lock strategies
     LOCK_STRATEGIES = [:advisory, :skiplocked, :hybrid].freeze
 
+    # Checks that the execution mode is valid.
+    # @param execution_mode The execution mode to check.
+    # @raise [ArgumentError] if the execution mode is not one of {EXECUTION_MODES}.
+    #: (Symbol? execution_mode) -> void
     def self.validate_execution_mode(execution_mode)
       raise ArgumentError, "GoodJob execution mode must be one of #{EXECUTION_MODES.join(', ')}. It was '#{execution_mode}' which is not valid." unless execution_mode.in?(EXECUTION_MODES)
     end
 
+    # Checks that the dequeue query sort is valid.
+    # @param dequeue_query_sort The sort to check.
+    # @raise [ArgumentError] if the sort is not one of {DEQUEUE_QUERY_SORTS}.
+    #: (Symbol? dequeue_query_sort) -> void
     def self.validate_dequeue_query_sort(dequeue_query_sort)
       raise ArgumentError, "GoodJob dequeue query sortmust be one of #{DEQUEUE_QUERY_SORTS.join(', ')}. It was '#{dequeue_query_sort}' which is not valid." unless dequeue_query_sort.in?(DEQUEUE_QUERY_SORTS)
     end
 
     # The options that were explicitly set when initializing +Configuration+.
     # It is safe to modify this hash in place; be sure to symbolize keys.
-    # @return [Hash]
+    #: Hash[Symbol, untyped]
     attr_reader :options
 
     # The environment from which to read GoodJob's environment variables. By
     # default, this is the current process's environment, but it can be set
     # to something else in {#initialize}.
-    # @return [Hash]
+    #: Hash[String, String] | Sorbet::Private::Static::ENVClass
     attr_reader :env
 
     # Returns the maximum number of threads GoodJob might consume
-    # @param warn [Boolean] whether to print a warning when over the limit
-    # @return [Integer]
+    # @param warn whether to print a warning when over the limit
+    #: (?warn: bool) -> Integer
     def self.total_estimated_threads(warn: false)
       utility_threads = GoodJob::SharedExecutor::MAX_THREADS
       scheduler_threads = GoodJob::Scheduler.instances.sum { |scheduler| scheduler.stats[:max_threads] }
@@ -96,10 +104,11 @@ module GoodJob
       good_job_threads
     end
 
-    # @param options [Hash] Any explicitly specified configuration options to
+    # @param options Any explicitly specified configuration options to
     #   use. Keys are symbols that match the various methods on this class.
-    # @param env [Hash] A +Hash+ from which to read environment variables that
+    # @param env A +Hash+ from which to read environment variables that
     #   might specify additional configuration values.
+    #: (Hash[Symbol, untyped] options, ?env: Hash[String, String] | Sorbet::Private::Static::ENVClass) -> void
     def initialize(options, env: ENV)
       @options = options
       @env = env
@@ -107,6 +116,9 @@ module GoodJob
       @_in_webserver = nil
     end
 
+    # Checks that the execution mode and dequeue query sort are valid.
+    # @raise [ArgumentError] if either value is invalid.
+    #: () -> void
     def validate!
       self.class.validate_execution_mode(execution_mode)
       self.class.validate_dequeue_query_sort(dequeue_query_sort)
@@ -120,7 +132,7 @@ module GoodJob
 
     # Specifies how and where jobs should be executed. See {Adapter#initialize}
     # for more details on possible values.
-    # @return [Symbol]
+    #: () -> Symbol
     def execution_mode
       mode = options[:execution_mode] ||
              rails_config[:execution_mode] ||
@@ -147,7 +159,7 @@ module GoodJob
     # Indicates the default number of threads to use per {Scheduler}. Note that
     # {#queue_string} may provide more specific thread counts to use with
     # individual schedulers.
-    # @return [Integer]
+    #: () -> Integer
     def threads
       (
         options[:threads] ||
@@ -165,7 +177,7 @@ module GoodJob
     end
 
     # @deprecated Use {#threads} instead.
-    # @return [Integer]
+    #: () -> Integer
     def max_threads
       threads
     end
@@ -180,7 +192,7 @@ module GoodJob
     # When {#queue_string} contains pipe-delimited pools (e.g.
     # +"elephant:2|mice:2"+), the count is instead derived from the number of
     # pools (one subprocess per pool) and any configured count is ignored.
-    # @return [Integer]
+    #: () -> Integer
     def subprocesses
       pools = queue_pools
       return pools.size if pools.size > 1
@@ -191,7 +203,7 @@ module GoodJob
     # Whether GoodJob should run in cluster mode, forking and supervising
     # subprocesses. Requires a positive {#subprocesses} count and a platform
     # that supports +Process.fork+ (i.e. not JRuby or Windows).
-    # @return [Boolean]
+    #: () -> bool
     def cluster?
       # +::Process+ must be fully qualified: inside the +GoodJob+ namespace a
       # bare +Process+ resolves to the +GoodJob::Process+ ActiveRecord model.
@@ -204,7 +216,7 @@ module GoodJob
     # that pool (still parsed with the usual +;+/+:+/+,+ syntax), and the count
     # comes from the number of pools. Without a pipe, {#subprocesses} identical
     # configurations are returned. The +|+ is never passed to the queue parser.
-    # @return [Array<GoodJob::Configuration>]
+    #: () -> Array[GoodJob::Configuration]
     def subprocess_configs
       pools = queue_pools
       if pools.size > 1
@@ -223,7 +235,7 @@ module GoodJob
     # a +;+-delimited scheduler group, so that a single process can serve every pool.
     # A +|+ means nothing to the queue parser, so {MultiScheduler} builds its
     # schedulers from this rather than from {#queue_string}.
-    # @return [String]
+    #: () -> String
     def flattened_queue_string
       queue_pools.join(';')
     end
@@ -232,7 +244,7 @@ module GoodJob
     # be grouped into {Scheduler} instances. See
     # {file:README.md#optimize-queues-threads-and-processes} for more details
     # on the format of this string.
-    # @return [String]
+    #: () -> String
     def queue_string
       options[:queues].presence ||
         rails_config[:queues].presence ||
@@ -243,7 +255,7 @@ module GoodJob
     # The number of seconds between polls for jobs. GoodJob will execute jobs
     # on queues continuously until a queue is empty, at which point it will
     # poll (using this interval) for new queued jobs to execute.
-    # @return [Integer]
+    #: () -> Integer
     def poll_interval
       interval =
         options[:poll_interval] ||
@@ -262,7 +274,7 @@ module GoodJob
     # The maximum number of future-scheduled jobs to store in memory.
     # Storing future-scheduled jobs in memory reduces execution latency
     # at the cost of increased memory usage. 10,000 stored jobs = ~20MB.
-    # @return [Integer]
+    #: () -> Integer
     def max_cache
       (
         options[:max_cache] ||
@@ -274,7 +286,7 @@ module GoodJob
 
     # The number of seconds to wait for jobs to finish when shutting down
     # before stopping the thread. +-1+ is forever.
-    # @return [Float]
+    #: () -> Float
     def shutdown_timeout
       (
         options[:shutdown_timeout] ||
@@ -285,7 +297,7 @@ module GoodJob
     end
 
     # Whether to run cron
-    # @return [Boolean]
+    #: () -> bool?
     def enable_cron
       value = ActiveModel::Type::Boolean.new.cast(
         options[:enable_cron] ||
@@ -298,6 +310,8 @@ module GoodJob
 
     alias enable_cron? enable_cron
 
+    # The cron entries to schedule, keyed by cron key.
+    #: () -> Hash[Symbol, Hash[Symbol, untyped]]
     def cron
       env_cron = JSON.parse(ENV.fetch('GOOD_JOB_CRON'), symbolize_names: true) if ENV['GOOD_JOB_CRON'].present?
       rails_config_cron = rails_config[:cron].presence
@@ -308,12 +322,14 @@ module GoodJob
         {}
     end
 
+    # The cron entries built from {#cron}.
+    #: () -> Array[GoodJob::CronEntry]
     def cron_entries
       cron.map { |cron_key, params| GoodJob::CronEntry.new(params.merge(key: cron_key)) }
     end
 
     # When the cron manager starts, enqueue cron jobs that were scheduled within this period of time.
-    # @return [ActiveSupport::Duration, nil]
+    #: () -> ActiveSupport::Duration?
     def cron_graceful_restart_period
       value = (
         options[:cron_graceful_restart_period] ||
@@ -327,7 +343,7 @@ module GoodJob
     # This limit is intended to avoid locking a large number of rows when selecting eligible jobs
     # from the queue. This value should be higher than the total number of threads across all good_job
     # processes to ensure a thread can retrieve an eligible and unlocked job.
-    # @return [Integer]
+    #: () -> Integer
     def queue_select_limit
       (
         options[:queue_select_limit] ||
@@ -338,7 +354,8 @@ module GoodJob
     end
 
     # The number of seconds that a good_job process will idle with out running a job before exiting
-    # @return [Integer, nil] Number of seconds or nil means do not idle out.
+    # @return Number of seconds, or +nil+ to never idle out.
+    #: () -> Integer?
     def idle_timeout
       (
         options[:idle_timeout] ||
@@ -349,12 +366,39 @@ module GoodJob
 
     # Number of seconds after finishing that a succeeded job record is kept before
     # {GoodJob.cleanup_preserved_jobs} destroys it. +false+ keeps succeeded jobs forever.
-    #
-    # Set with +config.good_job.cleanup_succeeded_jobs_after+ (+nil+ or +false+ keeps forever),
-    # +GOOD_JOB_CLEANUP_SUCCEEDED_JOBS_AFTER+ (+false+ keeps forever), or the CLI's +--cleanup-succeeded-jobs-after+.
     # When unset, falls back to the deprecated +cleanup_preserved_jobs_before_seconds_ago+ settings, then 14 days.
-    # @return [Integer, false]
+    #: () -> (Integer | false)
     def cleanup_succeeded_jobs_after
+      cleanup_preserved_jobs_before_seconds_ago
+    end
+
+    # Number of seconds after finishing that a discarded job record is kept before
+    # {GoodJob.cleanup_preserved_jobs} destroys it. +false+ keeps discarded jobs forever.
+    # When unset, falls back to the deprecated +cleanup_discarded_jobs+ and
+    # +cleanup_discarded_jobs_before_seconds_ago+ settings, then to {#cleanup_succeeded_jobs_after}.
+    #: () -> (Integer | false)
+    def cleanup_discarded_jobs_after
+      return false unless cleanup_discarded_jobs?
+
+      cleanup_discarded_jobs_before_seconds_ago || cleanup_succeeded_jobs_after
+    end
+
+    # Whether to automatically destroy discarded jobs that have been preserved.
+    # @deprecated Use {#cleanup_discarded_jobs_after}; +false+ means discarded jobs are kept forever.
+    #: () -> bool
+    def cleanup_discarded_jobs?
+      configured = configured_discarded_retention
+      return configured != false unless configured.nil?
+      return rails_config[:cleanup_discarded_jobs] unless rails_config[:cleanup_discarded_jobs].nil?
+      return ActiveModel::Type::Boolean.new.cast(env['GOOD_JOB_CLEANUP_DISCARDED_JOBS']) if env['GOOD_JOB_CLEANUP_DISCARDED_JOBS'].present?
+
+      true
+    end
+
+    # Number of seconds to preserve jobs before automatic destruction.
+    # @deprecated Use {#cleanup_succeeded_jobs_after}.
+    #: () -> (Integer | false)
+    def cleanup_preserved_jobs_before_seconds_ago
       configured = configured_succeeded_retention
       return configured unless configured.nil?
 
@@ -366,44 +410,11 @@ module GoodJob
       ).to_i
     end
 
-    # Number of seconds after finishing that a discarded job record is kept before
-    # {GoodJob.cleanup_preserved_jobs} destroys it. +false+ keeps discarded jobs forever.
-    #
-    # Set with +config.good_job.cleanup_discarded_jobs_after+ (+nil+ or +false+ keeps forever),
-    # +GOOD_JOB_CLEANUP_DISCARDED_JOBS_AFTER+ (+false+ keeps forever), or the CLI's +--cleanup-discarded-jobs-after+.
-    # When unset, falls back to the deprecated +cleanup_discarded_jobs+ and
-    # +cleanup_discarded_jobs_before_seconds_ago+ settings, then to {#cleanup_succeeded_jobs_after}.
-    # @return [Integer, false]
-    def cleanup_discarded_jobs_after
-      return false unless cleanup_discarded_jobs?
-
-      cleanup_discarded_jobs_before_seconds_ago || cleanup_succeeded_jobs_after
-    end
-
-    # Whether discarded jobs may be destroyed. +false+ only when discarded jobs
-    # are themselves configured to be kept forever.
-    # @deprecated Use {#cleanup_discarded_jobs_after}; +false+ means discarded jobs are kept forever.
-    # @return [Boolean]
-    def cleanup_discarded_jobs?
-      configured = configured_discarded_retention
-      return configured != false unless configured.nil?
-      return rails_config[:cleanup_discarded_jobs] unless rails_config[:cleanup_discarded_jobs].nil?
-      return ActiveModel::Type::Boolean.new.cast(env['GOOD_JOB_CLEANUP_DISCARDED_JOBS']) if env['GOOD_JOB_CLEANUP_DISCARDED_JOBS'].present?
-
-      true
-    end
-
-    # Number of seconds to preserve succeeded jobs before automatic destruction.
-    # @deprecated Use {#cleanup_succeeded_jobs_after}.
-    # @return [Integer, false]
-    def cleanup_preserved_jobs_before_seconds_ago
-      cleanup_succeeded_jobs_after
-    end
-
-    # Number of seconds to preserve discarded jobs before automatic destruction,
-    # or +nil+ when no duration is configured separately from succeeded jobs.
+    # Number of seconds to preserve discarded jobs before automatic destruction.
+    # When not set, discarded jobs are destroyed after {#cleanup_preserved_jobs_before_seconds_ago}
+    # like any other finished job.
     # @deprecated Use {#cleanup_discarded_jobs_after}.
-    # @return [Integer, nil]
+    #: () -> Integer?
     def cleanup_discarded_jobs_before_seconds_ago
       configured = configured_discarded_retention
       return configured || nil unless configured.nil?
@@ -417,7 +428,7 @@ module GoodJob
 
     # Number of jobs a {Scheduler} will execute before automatically cleaning up preserved jobs.
     # Positive values will clean up after that many jobs have run, false or 0 will disable, and -1 will clean up after every job.
-    # @return [Integer, Boolean, nil]
+    #: () -> (Integer | false)
     def cleanup_interval_jobs
       value = if rails_config.key?(:cleanup_interval_jobs)
                 rails_config[:cleanup_interval_jobs]
@@ -436,7 +447,7 @@ module GoodJob
 
     # Number of seconds a {Scheduler} will wait before automatically cleaning up preserved jobs.
     # Positive values will clean up after that many jobs have run, false or 0 will disable, and -1 will clean up after every job.
-    # @return [Integer, Boolean, nil]
+    #: () -> (Integer | false)
     def cleanup_interval_seconds
       value = if rails_config.key?(:cleanup_interval_seconds)
                 rails_config[:cleanup_interval_seconds]
@@ -454,13 +465,13 @@ module GoodJob
     end
 
     # Tests whether to daemonize the process.
-    # @return [Boolean]
+    #: () -> bool
     def daemonize?
       options[:daemonize] || false
     end
 
     # Path of the pidfile to create when running as a daemon.
-    # @return [Pathname,String]
+    #: () -> (Pathname | String)
     def pidfile
       options[:pidfile] ||
         env['GOOD_JOB_PIDFILE'] ||
@@ -468,7 +479,7 @@ module GoodJob
     end
 
     # Port of the probe server
-    # @return [nil, Integer]
+    #: () -> Integer?
     def probe_port
       (options[:probe_port] ||
         env['GOOD_JOB_PROBE_PORT']
@@ -476,7 +487,7 @@ module GoodJob
     end
 
     # Probe server handler
-    # @return [nil, Symbol]
+    #: () -> Symbol?
     def probe_handler
       (options[:probe_handler] ||
         rails_config[:probe_handler] ||
@@ -485,11 +496,13 @@ module GoodJob
     end
 
     # Rack compliant application to be run on the ProbeServer
-    # @return [nil, Class]
+    #: () -> untyped
     def probe_app
       rails_config[:probe_app]
     end
 
+    # Whether to use Postgres LISTEN/NOTIFY to learn about new jobs.
+    #: () -> bool
     def enable_listen_notify
       return options[:enable_listen_notify] unless options[:enable_listen_notify].nil?
       return rails_config[:enable_listen_notify] unless rails_config[:enable_listen_notify].nil?
@@ -498,10 +511,14 @@ module GoodJob
       DEFAULT_ENABLE_LISTEN_NOTIFY
     end
 
+    # The default locale of the Dashboard.
+    #: () -> (Symbol | String)
     def dashboard_default_locale
       rails_config[:dashboard_default_locale] || DEFAULT_DASHBOARD_DEFAULT_LOCALE
     end
 
+    # Whether the Dashboard shows the live poll button.
+    #: () -> bool
     def dashboard_live_poll_enabled
       return rails_config[:dashboard_live_poll_enabled] unless rails_config[:dashboard_live_poll_enabled].nil?
 
@@ -509,7 +526,7 @@ module GoodJob
     end
 
     # Whether the Adapter should have Active Job enqueue jobs after the transaction has committed.
-    # @return [Boolean]
+    #: () -> bool
     def enqueue_after_transaction_commit
       return options[:enqueue_after_transaction_commit] unless options[:enqueue_after_transaction_commit].nil?
       return rails_config[:enqueue_after_transaction_commit] unless rails_config[:enqueue_after_transaction_commit].nil?
@@ -518,7 +535,7 @@ module GoodJob
     end
 
     # Whether the job processing can be paused.
-    # @return [Boolean]
+    #: () -> bool
     def enable_pauses
       return options[:enable_pauses] unless options[:enable_pauses].nil?
       return rails_config[:enable_pauses] unless rails_config[:enable_pauses].nil?
@@ -528,7 +545,7 @@ module GoodJob
     end
 
     # Strategy for locking jobs during dequeue.
-    # @return [Symbol]
+    #: () -> Symbol
     def lock_strategy
       (
         options[:lock_strategy] ||
@@ -539,7 +556,7 @@ module GoodJob
     end
 
     # Whether running in a web server process.
-    # @return [Boolean, nil]
+    #: () -> bool
     def in_webserver?
       return @_in_webserver unless @_in_webserver.nil?
 
@@ -554,6 +571,9 @@ module GoodJob
       end || false
     end
 
+    # Whether to lower the priority of job execution threads.
+    # @return Whether to lower thread priority, or +nil+ to use the default.
+    #: () -> bool?
     def lower_thread_priority
       return options[:lower_thread_priority] unless options[:lower_thread_priority].nil?
       return rails_config[:lower_thread_priority] unless rails_config[:lower_thread_priority].nil?
@@ -563,7 +583,7 @@ module GoodJob
     end
 
     # Whether to take an advisory lock on the process record in the notifier reactor.
-    # @return [Boolean]
+    #: () -> bool
     def advisory_lock_heartbeat
       return options[:advisory_lock_heartbeat] unless options[:advisory_lock_heartbeat].nil?
       return rails_config[:advisory_lock_heartbeat] unless rails_config[:advisory_lock_heartbeat].nil?
@@ -573,6 +593,8 @@ module GoodJob
     end
 
     # TODO: Remove :created_at and this option entirely in the next major version; :scheduled_at will become the only behavior.
+    # The column used to order jobs when dequeuing them.
+    #: () -> Symbol
     def dequeue_query_sort
       (options[:dequeue_query_sort] || rails_config[:dequeue_query_sort] || :created_at).to_sym
     end
@@ -580,7 +602,7 @@ module GoodJob
     # Emits a deprecation warning when +dequeue_query_sort+ has not been
     # explicitly configured, because the default will change from +:created_at+
     # to +:scheduled_at+ (and the option will be removed) in the next major version.
-    # @return [void]
+    #: () -> void
     def warn_dequeue_query_sort_default
       return unless options[:dequeue_query_sort].nil? && rails_config[:dequeue_query_sort].nil?
 
@@ -594,7 +616,7 @@ module GoodJob
     # Emits a deprecation warning for each cleanup setting that has been replaced by
     # +cleanup_succeeded_jobs_after+ or +cleanup_discarded_jobs_after+ and is still
     # set in the Rails config or environment.
-    # @return [void]
+    #: () -> void
     def warn_deprecated_cleanup_options
       {
         cleanup_preserved_jobs_before_seconds_ago: "`cleanup_succeeded_jobs_after`",
@@ -616,7 +638,7 @@ module GoodJob
     end
 
     # Resolves lazily memoized values so the configuration can be frozen.
-    # @return [self]
+    #: () -> self
     def prepare_for_sharing
       in_webserver?
       validator
@@ -626,7 +648,8 @@ module GoodJob
 
     private
 
-    # @return [Integer, false, nil] see {#configured_retention}
+    # The retention period for succeeded jobs from the current settings; see {#configured_retention}.
+    #: () -> (Integer | false)?
     def configured_succeeded_retention
       configured_retention(
         options_key: :cleanup_succeeded_jobs_after,
@@ -636,7 +659,8 @@ module GoodJob
       )
     end
 
-    # @return [Integer, false, nil] see {#configured_retention}
+    # The retention period for discarded jobs from the current settings; see {#configured_retention}.
+    #: () -> (Integer | false)?
     def configured_discarded_retention
       configured_retention(
         options_key: :cleanup_discarded_jobs_after,
@@ -649,7 +673,12 @@ module GoodJob
     # Reads a retention period from the current (not deprecated) settings: options,
     # then Rails config, then environment variable. A deprecated option given
     # explicitly, such as a CLI flag, still overrides the Rails config and environment.
-    # @return [Integer, false, nil] seconds, +false+ to keep forever, or +nil+ when none are set
+    # @param options_key key in {#options}
+    # @param deprecated_options_key deprecated key in {#options}
+    # @param rails_config_key key in +config.good_job+
+    # @param env_var environment variable name
+    # @return seconds, +false+ to keep forever, or +nil+ when none are set
+    #: (options_key: Symbol, deprecated_options_key: Symbol, rails_config_key: Symbol, env_var: String) -> (Integer | false)?
     def configured_retention(options_key:, deprecated_options_key:, rails_config_key:, env_var:)
       return cast_retention(options[options_key]) unless options[options_key].nil?
       return unless rails_config.key?(rails_config_key) || env[env_var].present?
@@ -658,9 +687,11 @@ module GoodJob
       cast_retention(rails_config.key?(rails_config_key) ? rails_config[rails_config_key] : env[env_var])
     end
 
-    # @return [Integer, false]
-    # @raise [ArgumentError] when a string is not a number, because +to_i+ would turn it
-    #   into +0+ and destroy every finished job.
+    # Converts a configured retention period to seconds, or +false+ to keep forever. Raises
+    # +ArgumentError+ when a string is not a number, because +to_i+ would turn it into +0+
+    # and destroy every finished job.
+    # @param value the configured value
+    #: (untyped value) -> (Integer | false)
     def cast_retention(value)
       return false if value.nil? || value == false
       return value.to_i unless value.is_a?(String)
@@ -677,11 +708,12 @@ module GoodJob
     # Deprecated sources are checked in the same precedence order as live
     # configuration: options, then Rails config, then environment variable.
     #
-    # @param replacement [String] human-readable description of what to use instead
-    # @param options_key [Symbol, nil] deprecated key in {#options}
-    # @param rails_config_key [Symbol, nil] deprecated key in +config.good_job+
-    # @param env_var [String, nil] deprecated environment variable name
+    # @param replacement human-readable description of what to use instead
+    # @param options_key deprecated key in {#options}
+    # @param rails_config_key deprecated key in +config.good_job+
+    # @param env_var deprecated environment variable name
     # @return the found value, or +nil+ if none of the deprecated sources are set
+    #: (replacement: String, ?options_key: Symbol?, ?rails_config_key: Symbol?, ?env_var: String?) -> untyped
     def deprecated_value(replacement:, options_key: nil, rails_config_key: nil, env_var: nil)
       source, value = if options_key && !options[options_key].nil?
                         ["the `#{options_key}:` option", options[options_key]]
@@ -697,13 +729,13 @@ module GoodJob
     end
 
     # The pipe-delimited subprocess pools within the queue configuration, if any.
-    # @return [Array<String>]
+    #: () -> Array[String]
     def queue_pools
       queue_string.split('|').map(&:strip).reject(&:empty?)
     end
 
     # The explicitly configured subprocess count (before pipe-pool derivation).
-    # @return [Integer]
+    #: () -> Integer
     def configured_subprocesses
       (
         options[:subprocesses] ||
@@ -714,16 +746,20 @@ module GoodJob
     end
 
     # Builds a per-subprocess configuration that runs the given queue pool.
-    # @param queues [String]
-    # @return [GoodJob::Configuration]
+    # @param queues
+    #: (String queues) -> GoodJob::Configuration
     def subprocess_config(queues)
       self.class.new(options.merge(queues: queues), env: env)
     end
 
+    # The validator that checks this configuration.
+    #: () -> GoodJob::Configuration::Validator
     def validator
       @_validator ||= Validator.new(self)
     end
 
+    # The +config.good_job+ settings of the Rails application.
+    #: () -> untyped
     def rails_config
       @_rails_config || Rails.application.config.good_job
     end

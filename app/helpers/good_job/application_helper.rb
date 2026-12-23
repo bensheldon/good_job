@@ -2,6 +2,7 @@
 # frozen_string_literal: true
 
 module GoodJob
+  # View helpers for the GoodJob dashboard.
   module ApplicationHelper
     # Explicit helper inclusion because ApplicationController inherits from the host app.
     #
@@ -29,6 +30,12 @@ module GoodJob
     # are colored and prefixed with an icon for the claim's state.
     # Claims are only shown when the job's +concurrency_claims+ are already loaded.
     # With +full: true+, the badge shows the full label and CSS clips it at the container width.
+    # @param job The job that has the label.
+    # @param label The label to render.
+    # @param url The URL to link the badge to, if any.
+    # @param full Whether to show the full label instead of truncating it.
+    # @return The badge HTML.
+    #: (GoodJob::Job job, String label, ?url: String?, ?full: bool) -> ActiveSupport::SafeBuffer
     def job_label_badge(job, label, url: nil, full: false)
       claim = job.concurrency_claims.find { |job_claim| job_claim.label == label } if job.association(:concurrency_claims).loaded?
       state_name = claim&.state_name
@@ -51,10 +58,16 @@ module GoodJob
       url ? link_to(content, url, **options) : tag.span(content, **options)
     end
 
+    # Renders the icon for a concurrency claim state.
+    # @param state_name The name of the claim state.
+    # @return The icon HTML.
+    #: (Symbol state_name) -> ActiveSupport::SafeBuffer
     def concurrency_claim_icon(state_name)
       render_icon(CONCURRENCY_CLAIM_ICONS.fetch(state_name), class: "badge-icon me-1", aria: { hidden: true })
     end
 
+    # The job states in which each job action is available.
+    #: () -> Hash[Symbol, Array[String]]
     def job_action_states
       {
         reschedule: %w[scheduled retried queued],
@@ -66,6 +79,10 @@ module GoodJob
     end
 
     # Truncates long strings within a JSON-like structure for dashboard display.
+    # @param value The value to truncate. Arrays and hashes are truncated recursively.
+    # @param limit The maximum length of each string.
+    # @return A copy of the value with long strings truncated.
+    #: (untyped value, ?limit: Integer) -> untyped
     def truncate_display_value(value, limit: MAX_DISPLAY_STRING_LENGTH)
       case value
       when String
@@ -79,6 +96,10 @@ module GoodJob
       end
     end
 
+    # Formats a duration for display.
+    # @param sec The duration in seconds.
+    # @return The formatted duration, or +nil+ if there is no duration.
+    #: (Numeric | String | nil sec) -> String?
     def format_duration(sec)
       return unless sec
       return "" if sec.is_a?(String) # pg interval support added in Rails 6.1
@@ -96,6 +117,9 @@ module GoodJob
       end
     end
 
+    # Formats a chart bucket size in the largest unit that divides it evenly.
+    # @param seconds The bucket size in seconds.
+    #: (Integer seconds) -> String
     def format_performance_bucket_size(seconds)
       if seconds >= 365.days && (seconds % 365.days.to_i).zero?
         t "good_job.performance.range.bucket_size.years", count: seconds / 365.days.to_i
@@ -112,24 +136,43 @@ module GoodJob
       end
     end
 
+    # Renders a time element that shows how long ago or how far ahead a timestamp is.
+    # @param timestamp The time to show.
+    # @param options Options passed to +time_ago_in_words+.
+    #: (ActiveSupport::TimeWithZone | Time timestamp, **untyped options) -> ActiveSupport::SafeBuffer
     def relative_time(timestamp, **options)
       options = options.reverse_merge({ scope: "good_job.datetime.distance_in_words" })
       text = t("good_job.helpers.relative_time.#{timestamp.future? ? 'future' : 'past'}", time: time_ago_in_words(timestamp, **options))
       tag.time(text, datetime: timestamp, title: timestamp)
     end
 
+    # Formats a number with GoodJob's translated units.
+    # @param count The number to format.
+    #: (Numeric count) -> String?
     def number_to_human(count)
       super(count, **translate_hash("good_job.number.human.decimal_units"))
     end
 
+    # Formats a number with GoodJob's translated delimiters.
+    # @param count The number to format.
+    #: (Numeric count) -> String?
     def number_with_delimiter(count)
       super(count, **translate_hash('good_job.number.format'))
     end
 
+    # Looks up a translation that is a hash.
+    # @param key The translation key.
+    # @param options Options passed to the translation lookup.
+    # @return The translation, or an empty hash if it does not exist.
+    #: (String key, **untyped options) -> Hash[Symbol, untyped]
     def translate_hash(key, **options)
       translation_exists?(key, **options) ? translate(key, **options) : {}
     end
 
+    # Whether a translation exists for the key.
+    # @param key The translation key.
+    # @param options Options passed to the translation lookup.
+    #: (String key, **untyped options) -> bool
     def translation_exists?(key, **options)
       I18n.exists?(scope_key_by_partial(key), **options)
     end
