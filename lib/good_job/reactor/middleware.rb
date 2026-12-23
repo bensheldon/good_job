@@ -1,3 +1,4 @@
+# typed: true
 # frozen_string_literal: true
 
 module GoodJob
@@ -6,8 +7,9 @@ module GoodJob
     # each receives the next layer as a callable followed by `args`.
     module Middleware
       # Returns whether the innermost layer (`core`) was reached.
+      #: (Array[untyped] hooks, Array[untyped] args) ?{ () -> untyped } -> bool
       def self.call(hooks, args, &core)
-        reached = false
+        reached = false #: bool
         innermost = lambda do
           reached = true
           core&.call
