@@ -16,7 +16,7 @@ require_relative "reactor/outcome"
 require_relative "reactor/resource"
 
 module GoodJob
-  # Vendored from https://github.com/bensheldon/pebble_bed at commit b21cd602.
+  # Vendored from https://github.com/bensheldon/pebble_bed at commit 010b7606.
   #
   # A set of `Resource`s sharing one loop and one thread, started and stopped
   # together.

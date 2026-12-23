@@ -6,7 +6,7 @@ module GoodJob
     # Manages a resource, for example a database connection: opens it, replaces
     # it, and closes it. Each time, it starts a new generation. One generation
     # is current, and retiring ones finish when they are drained. Lifecycle
-    # methods run only on the reactor thread.
+    # methods run only on the reactor thread, one step at a time: see `step`.
     class Resource
       # Starts a new generation immediately after each fault.
       DEFAULT_ON_FAULT = ->(_generation, _faults) { 0 }
@@ -46,6 +46,9 @@ module GoodJob
         @stop_reason = :stop
         @stop_error = nil
         @last_promoted = nil
+        @steps = []
+        @stepping = false
+        @failure = nil
       end
 
       #: () -> bool
@@ -62,18 +65,21 @@ module GoodJob
 
       # Fails the `Resource`: finishes all its generations regardless of claims,
       # skips its waiting tasks, stops it, and calls the failure handlers of the
-      # reactor. The other `Resource`s continue.
+      # reactor. The other `Resource`s continue. In a callback of the `Resource`,
+      # for example around_start or on_fault, the failure occurs after the step
+      # that called the callback.
       #: (Exception error) -> void
       def fail!(error)
-        @loop.dispatch { fail_now(error) }
+        @loop.dispatch { step { fail_now(error) } }
         nil
       end
 
       # Starts a failed `Resource` again. It does nothing if the `Resource` did not
-      # fail, or if the reactor is stopping.
+      # fail, or if the reactor is stopping. In an `around_*` hook or on_fault, the
+      # start occurs after the current step, and the Result does not wait for it.
       #: () -> Result
       def restart
-        @loop.post { start! if @failed }
+        @loop.post { step { start_running if @failed } }
       end
 
       #: () { (^() -> untyped start, Generation generation) -> untyped } -> self
@@ -176,13 +182,7 @@ module GoodJob
       # @!visibility private
       #: () -> void
       def start!
-        @stop_reason = :stop
-        @stop_error = nil
-        @running = true
-        @failed = false
-        @last_promoted = nil
-        @recurring.each { |(seconds, jitter, block)| start_recurring(seconds, jitter, block) }
-        start_next(nil)
+        step { start_running }
       end
 
       # @!visibility private
@@ -208,6 +208,72 @@ module GoodJob
       # they drain.
       #: () -> void
       def begin_stop!
+        step { stop_running }
+      end
+
+      # @!visibility private
+      # Finishes every generation, regardless of claims, and skips tasks
+      # waiting for one, at the timeout of a stop.
+      #: () -> void
+      def finish_all!
+        step { finish_all(:stop) }
+      end
+
+      # @!visibility private
+      # Finishes a generation with a fault, then starts a new one if it was
+      # current.
+      #: (Generation generation) -> void
+      def handle_fault(generation)
+        step { finish_faulted(generation) }
+      end
+
+      # @!visibility private
+      # Finishes a retiring generation once it is drained.
+      #: (Generation generation) -> void
+      def check_drain(generation)
+        step { finish_drained(generation) }
+      end
+
+      private
+
+      # Runs one step in the life of the `Resource`: a start, a rotation, the
+      # handling of a fault, a finish, a stop, or a failure. A step calls hooks and
+      # on_fault, and these can request another step, for example with `fail!`. That
+      # step runs after the current one. Thus the state does not change while a step
+      # waits for a callback, except as the step itself changes it.
+      #
+      # Failure handlers and waiting tasks run between steps. Thus a `restart` in a
+      # failure handler runs immediately.
+      #: () { () -> void } -> void
+      def step(&block)
+        @steps << block
+        return if @stepping
+
+        while (current_step = @steps.shift)
+          begin
+            @stepping = true
+            current_step.call
+          ensure
+            @stepping = false
+          end
+          report_failure
+        end
+        flush_pending
+      end
+
+      #: () -> void
+      def start_running
+        @stop_reason = :stop
+        @stop_error = nil
+        @running = true
+        @failed = false
+        @last_promoted = nil
+        @recurring.each { |(seconds, jitter, block)| start_recurring(seconds, jitter, block) }
+        start_next(nil)
+      end
+
+      #: () -> void
+      def stop_running
         # A stop ends the failure. Thus restart does nothing during a stop.
         @failed = false
         return unless @running
@@ -227,20 +293,17 @@ module GoodJob
           end
         end
         @current = nil
-        @retiring.dup.each { |generation| check_drain(generation) }
+        @retiring.dup.each { |generation| finish_drained(generation) }
         @reactor.check_finished
       end
 
-      # @!visibility private
-      # Finishes every generation, regardless of claims, and skips tasks
-      # waiting for one.
       # `reason` is the reason of the outcomes: :stop at the timeout of a stop,
       # or :failure with its error.
-      #: (?Symbol reason, ?Exception? error) -> void
-      def finish_all!(reason = :stop, error = nil)
+      #: (Symbol reason, ?Exception? error) -> void
+      def finish_all(reason, error = nil)
         @stop_reason = reason
         @stop_error = error
-        begin_stop!
+        stop_running
         cancel_add
         skip_pending
         [@current, *@retiring].compact.each { |generation| finish(generation, reason, error) }
@@ -248,9 +311,8 @@ module GoodJob
         @retiring.clear
       end
 
-      # @!visibility private
       #: (Generation generation) -> void
-      def handle_fault(generation)
+      def finish_faulted(generation)
         return if generation.state == :finished
 
         was_current = generation.equal?(@current)
@@ -262,10 +324,8 @@ module GoodJob
         after_fault(generation, generation) if @running && (was_current || awaited)
       end
 
-      # @!visibility private
-      # Finishes a retiring generation once it is drained.
       #: (Generation generation) -> void
-      def check_drain(generation)
+      def finish_drained(generation)
         return unless generation.state == :retiring
         return unless generation.claims_count.zero? && generation.queued_count.zero?
 
@@ -277,14 +337,21 @@ module GoodJob
         start_next(generation) if @running
       end
 
-      private
-
       #: (Exception error) -> void
       def fail_now(error)
         return unless @running
 
-        finish_all!(:failure, error)
+        finish_all(:failure, error)
         @failed = true
+        @failure = error
+      end
+
+      # Calls the failure handlers if the last step was a failure.
+      #: () -> void
+      def report_failure
+        error = @failure or return
+
+        @failure = nil
         @failure_handlers.each do |handler|
           handler.call(error)
         rescue Exception => e # rubocop:disable Lint/RescueException
@@ -337,14 +404,14 @@ module GoodJob
         cancel_add
         @faults += 1
         delay = @on_fault.call(faulted, @faults)
-        return unless delay && @running
+        return unless delay
 
         @add_timer = @loop.after(delay) do
           @add_timer = nil
-          start_next(old) if @running
+          step { start_next(old) if @running }
         end
       rescue Exception => e # rubocop:disable Lint/RescueException
-        fail_now(e) if @running
+        fail!(e)
       end
 
       # Returns the started generation, which has faulted if its start failed.
@@ -380,14 +447,13 @@ module GoodJob
         finish(next_generation, :failure, e) if next_generation && !next_generation.equal?(@current)
         raise unless @running
 
-        fail_now(e)
+        fail!(e)
       else
         return unless next_generation
 
         @faults = 0
-        flush_pending
         schedule_rotation(next_generation)
-        check_drain(previous_generation) if previous_generation
+        finish_drained(previous_generation) if previous_generation
       end
 
       #: (Generation generation, Symbol reason, ?Exception? error) -> void
@@ -410,6 +476,7 @@ module GoodJob
         @reactor.check_finished unless @running
       end
 
+      # Runs the tasks that waited for a generation, after a promotion.
       #: () -> void
       def flush_pending
         current = @current or return
@@ -423,7 +490,7 @@ module GoodJob
         retirement_age = @retirement_age or return
 
         @timers.reject!(&:canceled?)
-        @timers << @loop.after(retirement_age) { rotate(generation) }
+        @timers << @loop.after(retirement_age) { step { rotate(generation) } }
       end
 
       #: (Generation generation) -> void
@@ -435,7 +502,7 @@ module GoodJob
           generation.state = :retiring
           @retiring << generation
           @awaiting_finish = generation
-          check_drain(generation)
+          finish_drained(generation)
         else
           start_next(generation)
         end
