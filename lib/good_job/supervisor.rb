@@ -55,9 +55,9 @@ module GoodJob # :nodoc:
 
     # Monotonic time in seconds, used for internal timeouts so a wall-clock
     # change can't skew them.
-    # @return [Float]
+    #: -> Float
     def self.monotonic
-      ::Process.clock_gettime(::Process::CLOCK_MONOTONIC)
+      ::Process.clock_gettime(::Process::CLOCK_MONOTONIC).to_f
     end
 
     # The supervisor's record of a single forked subprocess: enough to monitor
@@ -69,8 +69,32 @@ module GoodJob # :nodoc:
     # +readiness_reader+ is the read end of the pipe the subprocess heartbeats its
     # readiness on.
     class SubprocessHandle
-      attr_reader :pid, :index, :recipe, :restart_count, :readiness_reader
+      # @return Process ID of the subprocess.
+      #: Integer
+      attr_reader :pid
 
+      # @return Stable zero-based slot of the subprocess.
+      #: Integer
+      attr_reader :index
+
+      # @return Configuration that the subprocess runs.
+      #: GoodJob::Configuration
+      attr_reader :recipe
+
+      # @return Number of consecutive fast exits before this subprocess was forked.
+      #: Integer
+      attr_reader :restart_count
+
+      # @return Read end of the subprocess's readiness pipe.
+      #: IO?
+      attr_reader :readiness_reader
+
+      # @param pid Process ID of the subprocess.
+      # @param recipe Configuration that the subprocess runs.
+      # @param index Stable zero-based slot of the subprocess.
+      # @param restart_count Number of consecutive fast exits before this subprocess was forked.
+      # @param readiness_reader Read end of the subprocess's readiness pipe.
+      #: (pid: Integer, recipe: GoodJob::Configuration, ?index: Integer, ?restart_count: Integer, ?readiness_reader: IO?) -> void
       def initialize(pid:, recipe:, index: 0, restart_count: 0, readiness_reader: nil)
         @pid = pid
         @index = index
@@ -83,14 +107,14 @@ module GoodJob # :nodoc:
       end
 
       # Seconds since this subprocess was forked (monotonic, immune to wall-clock changes).
-      # @return [Float]
+      #: -> Float
       def uptime
         Supervisor.monotonic - @started_at
       end
 
       # Records that the subprocess reported itself ready at the given monotonic time.
-      # @param at [Float]
-      # @return [void]
+      # @param at Monotonic time of the readiness report.
+      #: (Float at) -> void
       def mark_ready(at)
         @last_ready_at.set(at)
       end
@@ -98,16 +122,19 @@ module GoodJob # :nodoc:
       # Whether the subprocess has reported itself ready recently enough to be
       # considered connected. A subprocess that stops heartbeating (hung, or lost
       # its notifier connection) goes stale and is no longer connected.
-      # @param now [Float] the current monotonic time
-      # @param timeout [Numeric] seconds after which a readiness report is stale
-      # @return [Boolean]
+      # @param now The current monotonic time.
+      # @param timeout Seconds after which a readiness report is stale.
+      #: (Float now, Integer | Float timeout) -> bool
       def connected?(now, timeout)
         last_ready_at = @last_ready_at.get
-        !last_ready_at.nil? && (now - last_ready_at) <= timeout
+        return false if last_ready_at.nil?
+
+        (now - last_ready_at) <= timeout
       end
     end
 
-    # @param configuration [GoodJob::Configuration] Configuration shared by every subprocess.
+    # @param configuration Configuration shared by every subprocess.
+    #: (?GoodJob::Configuration configuration) -> void
     def initialize(configuration = GoodJob.configuration)
       @configuration = configuration
       # pid => SubprocessHandle. Mutated only from the main thread, but read from
@@ -122,12 +149,12 @@ module GoodJob # :nodoc:
     # Forks the configured number of subprocesses and blocks, supervising them,
     # until a shutdown signal (+SIGINT+/+SIGTERM+ for graceful, +SIGQUIT+ for
     # immediate) is received. When it returns, all subprocesses have exited.
-    # @param on_shutdown [#call, nil] Called once, after a shutdown signal is
+    # @param on_shutdown Called once, after a shutdown signal is
     #   received and immediately before the subprocesses are told to drain, so a
     #   caller can act on the start of the shutdown rather than only its
     #   completion. An error raised by it is reported and does not prevent the
     #   shutdown.
-    # @return [void]
+    #: (?on_shutdown: (^() -> void)?) -> void
     def start(on_shutdown: nil)
       @supervisor_pid = ::Process.pid
       $PROGRAM_NAME = "good_job supervisor [#{@configuration.subprocesses} subprocesses]"
@@ -153,14 +180,15 @@ module GoodJob # :nodoc:
       @self_pipe_writer.close unless @self_pipe_writer.closed?
     end
 
-    # @return [Boolean] Whether the supervisor is currently supervising subprocesses.
+    # Whether the supervisor is currently supervising subprocesses.
+    #: -> bool
     def running?
       !@stopped && @supervisor_pid == ::Process.pid
     end
 
     # Whether the cluster is ready: the supervisor is running and every
     # configured subprocess is currently alive. Used by the cluster health check.
-    # @return [Boolean]
+    #: -> bool
     def started?
       running? && @subprocesses.size >= @configuration.subprocesses
     end
@@ -170,7 +198,7 @@ module GoodJob # :nodoc:
     # connected). This mirrors the single-process +connected+ health check, but
     # aggregated across subprocesses via their readiness heartbeats. Read from the
     # probe server thread. Used by the cluster health check.
-    # @return [Boolean]
+    #: -> bool
     def connected?
       return false unless started?
 
@@ -182,14 +210,15 @@ module GoodJob # :nodoc:
     private
 
     # Read through a method because {#process_signals} sets @stopped while the supervise loop is checking it.
+    #: -> bool
     def stopped?
       @stopped
     end
 
     # The main supervise loop. Runs on the calling (main) thread so that all
     # forking happens on the main thread.
-    # @param on_shutdown [#call, nil] See {#start}.
-    # @return [void]
+    # @param on_shutdown See {#start}.
+    #: (?on_shutdown: (^() -> void)?) -> void
     def supervise(on_shutdown: nil)
       until stopped?
         process_signals
@@ -220,11 +249,12 @@ module GoodJob # :nodoc:
     # Each subprocess gets a private pipe: the child writes readiness heartbeats to
     # the write end (see {GoodJob::Subprocess}) and the supervisor reads them from
     # the {SubprocessHandle}'s read end to answer the cluster +connected+ health check.
-    # @param recipe [GoodJob::Configuration]
-    # @param index [Integer] The subprocess's stable zero-based slot, used in its
-    #   process title; a replacement is forked with the same index.
-    # @param restart_count [Integer] Consecutive fast-exit count carried to the new subprocess.
-    # @return [Integer] The forked process's PID.
+    # @param recipe Configuration that the subprocess runs.
+    # @param index The subprocess's stable zero-based slot, used in its
+    #   process title. A replacement subprocess is forked with the same index.
+    # @param restart_count Consecutive fast-exit count carried to the new subprocess.
+    # @return The forked process's PID.
+    #: (?GoodJob::Configuration recipe, ?index: Integer, ?restart_count: Integer) -> Integer
     def spawn_subprocess(recipe = @configuration, index: 0, restart_count: 0)
       GoodJob.run_lifecycle_hooks(:before_supervisor_fork)
 
@@ -265,7 +295,7 @@ module GoodJob # :nodoc:
     # shutting down, forks a replacement for each from its original recipe. A
     # subprocess that exited too quickly to be considered healthy is replaced
     # with exponential backoff to avoid a hot crash-restart loop.
-    # @return [void]
+    #: -> void
     def reap_and_replace
       loop do
         pid, status = ::Process.wait2(-1, ::Process::WNOHANG)
@@ -288,8 +318,8 @@ module GoodJob # :nodoc:
     # The consecutive-fast-exit count to assign a subprocess's replacement: it
     # grows while a subprocess keeps exiting before {MIN_HEALTHY_UPTIME}, and
     # resets once a subprocess has run long enough to be considered healthy.
-    # @param handle [SubprocessHandle]
-    # @return [Integer]
+    # @param handle The subprocess that exited.
+    #: (SubprocessHandle handle) -> Integer
     def restart_count_after(handle)
       handle.uptime < MIN_HEALTHY_UPTIME ? handle.restart_count + 1 : 0
     end
@@ -297,8 +327,8 @@ module GoodJob # :nodoc:
     # Waits (interruptibly) for the backoff delay appropriate to +restart_count+
     # before replacing a crash-looping subprocess. A shutdown signal cuts the
     # wait short and sets @stopped via {#process_signals}.
-    # @param restart_count [Integer]
-    # @return [void]
+    # @param restart_count Consecutive fast-exit count.
+    #: (Integer restart_count) -> void
     def backoff(restart_count)
       delay = backoff_delay(restart_count)
       return if delay.zero?
@@ -319,20 +349,20 @@ module GoodJob # :nodoc:
     # Exponential backoff (seconds) between replacements of a crash-looping
     # subprocess: 0 for a first fast exit, then MIN_BACKOFF_DELAY doubling up to
     # MAX_BACKOFF_DELAY.
-    # @param restart_count [Integer]
-    # @return [Integer]
+    # @param restart_count Consecutive fast-exit count.
+    #: (Integer restart_count) -> Integer
     def backoff_delay(restart_count)
       return 0 if restart_count < 2
 
-      [MIN_BACKOFF_DELAY * (2**(restart_count - 2)), MAX_BACKOFF_DELAY].min
+      [MIN_BACKOFF_DELAY << (restart_count - 2), MAX_BACKOFF_DELAY].min
     end
 
     # Signals all subprocesses to shut down and waits for them to exit,
     # escalating to +SIGKILL+ if a positive +timeout+ elapses.
-    # @param timeout [nil, Numeric] +nil+ triggers but does not wait; a negative
-    #   value waits forever; +0+ or a positive value waits that many seconds
-    #   before killing survivors.
-    # @return [void]
+    # @param timeout +nil+ sends the signal but does not wait. A negative
+    #   value waits forever. +0+ or a positive value waits that many seconds
+    #   before killing the remaining subprocesses.
+    #: (Integer | Float | nil timeout) -> void
     def terminate_subprocesses(timeout)
       signal_subprocesses("TERM")
 
@@ -350,14 +380,15 @@ module GoodJob # :nodoc:
     # subprocess drains for +timeout+, so the supervisor waits that long plus
     # {SHUTDOWN_GRACE} for it to actually exit; it never kills a subprocess that
     # is still within its own drain budget. Immediate shutdown (+0+) gets no grace.
-    # @param timeout [Numeric] a non-negative drain timeout
-    # @return [Numeric]
+    # @param timeout A non-negative drain timeout.
+    #: (Integer | Float timeout) -> (Integer | Float)
     def escalation_timeout(timeout)
       timeout.positive? ? timeout + SHUTDOWN_GRACE : timeout
     end
 
-    # @param signal [String]
-    # @return [void]
+    # Sends a signal to every recorded subprocess.
+    # @param signal Name of the signal to send.
+    #: (String signal) -> void
     def signal_subprocesses(signal)
       @subprocesses.each_key do |pid|
         ::Process.kill(signal, pid)
@@ -369,8 +400,9 @@ module GoodJob # :nodoc:
     # Removes the subprocess's handle from the registry and closes the read end of
     # its readiness pipe, so the supervisor never leaks a descriptor for a
     # subprocess it is no longer tracking.
-    # @param pid [Integer]
-    # @return [SubprocessHandle, nil] the handle that was removed, if any.
+    # @param pid Process ID of the subprocess.
+    # @return The handle that was removed, if any.
+    #: (Integer? pid) -> SubprocessHandle?
     def forget_subprocess(pid)
       handle = @subprocesses.delete(pid)
       reader = handle&.readiness_reader
@@ -379,7 +411,7 @@ module GoodJob # :nodoc:
     end
 
     # Blocks until every recorded subprocess has been reaped.
-    # @return [void]
+    #: -> void
     def reap_all_blocking
       until @subprocesses.empty?
         begin
@@ -392,8 +424,9 @@ module GoodJob # :nodoc:
     end
 
     # Polls (non-blocking) until every subprocess is reaped or the deadline passes.
-    # @param deadline [Time]
-    # @return [Boolean] Whether all subprocesses exited before the deadline.
+    # @param deadline Monotonic time at which to stop waiting.
+    # @return Whether all subprocesses exited before the deadline.
+    #: (Float deadline) -> bool
     def reap_all_until(deadline)
       loop do
         return true if @subprocesses.empty?
@@ -416,7 +449,7 @@ module GoodJob # :nodoc:
 
     # Drains signals received since the last iteration, updating shutdown state.
     # Ruby runs +trap+ blocks at VM safe points, so mutating state here is safe.
-    # @return [void]
+    #: -> void
     def process_signals
       until @received_signals.empty?
         signal = @received_signals.shift
@@ -434,24 +467,27 @@ module GoodJob # :nodoc:
     # cluster-aware Rack app. A configured +probe_app+ replaces it entirely, just
     # as it replaces the single-process health-check app. No-op unless a probe
     # port is configured.
-    # @return [void]
+    #: -> void
     def start_probe_server
-      return unless @configuration.probe_port
+      port = @configuration.probe_port
+      return unless port
 
       @probe_server = GoodJob::ProbeServer.new(
-        port: @configuration.probe_port,
+        port: port,
         handler: @configuration.probe_handler,
         app: @configuration.probe_app || GoodJob::ProbeServer.cluster_app(self)
       )
       @probe_server.start
     end
 
-    # @return [void]
+    # Stops the probe server if it is running.
+    #: -> void
     def stop_probe_server
       @probe_server&.stop
     end
 
-    # @return [void]
+    # Traps shutdown signals and +SIGCHLD+ to wake the supervise loop.
+    #: -> void
     def install_signal_handlers
       (GRACEFUL_SIGNALS + IMMEDIATE_SIGNALS).each do |signal|
         trap(signal) do
@@ -466,7 +502,7 @@ module GoodJob # :nodoc:
     # Wakes the supervise loop by writing to the self-pipe. Safe to call from a
     # +trap+ handler: a bare +IO#write_nonblock+ acquires no Ruby mutex, unlike
     # +Concurrent::Event#set+ (which raises "can't be called from trap context").
-    # @return [void]
+    #: -> void
     def wake
       @self_pipe_writer.write_nonblock(".", exception: false)
     rescue IOError
@@ -475,7 +511,7 @@ module GoodJob # :nodoc:
 
     # Blocks until the self-pipe becomes readable (a signal arrived) or the poll
     # interval elapses, then drains anything buffered in the pipe.
-    # @return [void]
+    #: -> void
     def wait_for_wakeup
       # Wake on a signal (self-pipe) or a subprocess readiness heartbeat, so the
       # connected health check reflects readiness changes promptly rather than only
@@ -490,7 +526,7 @@ module GoodJob # :nodoc:
     # any readiness heartbeat, so {#connected?} can tell which subprocesses are
     # currently ready. Runs on the main thread; only mutates the thread-safe
     # per-handle readiness timestamp.
-    # @return [void]
+    #: -> void
     def refresh_readiness
       now = Supervisor.monotonic
       @subprocesses.each_value do |handle|
@@ -499,8 +535,9 @@ module GoodJob # :nodoc:
     end
 
     # Drains a subprocess's readiness pipe without blocking.
-    # @param reader [IO, nil]
-    # @return [Boolean] Whether a readiness heartbeat was read.
+    # @param reader Read end of a subprocess's readiness pipe.
+    # @return Whether a readiness heartbeat was read.
+    #: (IO? reader) -> bool
     def drain_readiness(reader)
       return false if reader.nil? || reader.closed?
 
@@ -519,7 +556,7 @@ module GoodJob # :nodoc:
     end
 
     # Discards any bytes buffered in the self-pipe by signal handlers.
-    # @return [void]
+    #: -> void
     def drain_self_pipe
       # read_nonblock raises IO::WaitReadable once the pipe is drained; IOError
       # (a superclass of EOFError) covers a closed pipe during shutdown.
@@ -531,7 +568,7 @@ module GoodJob # :nodoc:
     # Resets every signal the supervisor traps back to its default disposition.
     # Used both when the supervisor exits and immediately after a +fork+, so that
     # a child never inherits and runs the supervisor's handlers.
-    # @return [void]
+    #: -> void
     def reset_signal_handlers
       (GRACEFUL_SIGNALS + IMMEDIATE_SIGNALS + %w[CHLD]).each do |signal|
         trap(signal, "DEFAULT")

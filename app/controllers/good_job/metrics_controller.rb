@@ -3,6 +3,8 @@
 
 module GoodJob
   class MetricsController < ApplicationController
+    # Renders the record counts shown in the primary navigation as JSON.
+    #: () -> void
     def primary_nav
       jobs_count = GoodJob::Job.count
       batches_count = GoodJob::BatchRecord.all.size
@@ -28,6 +30,8 @@ module GoodJob
       }
     end
 
+    # Renders the count of jobs in each state as JSON.
+    #: () -> void
     def job_status
       @filter = JobsFilter.new(params)
 

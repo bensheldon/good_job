@@ -506,6 +506,29 @@ RSpec.describe 'Batches' do
     end
   end
 
+  describe 'callback job that Active Job enqueues after commit while GoodJob expects it not to', skip: !ActiveRecord.respond_to?(:after_all_transactions_commit) do
+    before do
+      stub_const 'LateCallbackJob', Class.new(ActiveJob::Base) { def perform(*) = nil }
+      if Rails.gem_version < Gem::Version.new('8.0.0.alpha')
+        # Rails 7.2 lets the queue adapter decide for any value other than :always or :never
+        LateCallbackJob.enqueue_after_transaction_commit = false
+        allow(GoodJob.configuration).to receive(:enqueue_after_transaction_commit).and_return(true)
+      elsif Rails.gem_version >= Gem::Version.new('8.1.0.alpha')
+        # Rails 8.1 defers for any truthy value, including :never
+        LateCallbackJob.enqueue_after_transaction_commit = :never
+      end
+    end
+
+    it 'keeps the batch_callback_id on the callback job', skip: !ActiveRecord.respond_to?(:after_all_transactions_commit) || Rails.gem_version.between?(Gem::Version.new('8.0.0.alpha'), Gem::Version.new('8.1.0.alpha')) do
+      batch = GoodJob::Batch.new(on_finish: 'LateCallbackJob', callback_queue_name: 'callbacks')
+      batch.enqueue { TestJob.perform_later }
+
+      GoodJob.perform_inline('default')
+
+      expect(GoodJob::Job.where(job_class: 'LateCallbackJob').pluck(:batch_callback_id)).to eq [batch.id]
+    end
+  end
+
   describe 'Batch.enqueue_all' do
     it 'executes jobs and fires callbacks for all batches' do
       batch_1 = GoodJob::Batch.new(on_finish: "BatchCallbackJob")
@@ -573,6 +596,74 @@ RSpec.describe 'Batches' do
       reloaded = GoodJob::Batch.find(batch.id)
       expect(reloaded.properties).to eq({ user: 'Alice' })
       expect(reloaded).to be_finished
+    end
+  end
+
+  describe 'callback job class that enqueues after transaction commit', skip: !ActiveRecord.respond_to?(:after_all_transactions_commit) do
+    before do
+      stub_const 'ENQUEUE_CALLBACKS', []
+      stub_const 'AfterCommitCallbackJob', (Class.new(ActiveJob::Base) do
+        self.enqueue_after_transaction_commit = Rails.gem_version < Gem::Version.new('8.0.0.alpha') ? :always : true
+
+        before_enqueue { |job| ENQUEUE_CALLBACKS << [:before, job.arguments.last[:event], GoodJob::Batch.current_batch_callback_id] }
+        around_enqueue do |job, block|
+          ENQUEUE_CALLBACKS << [:around, job.arguments.last[:event]]
+          block.call
+        end
+        after_enqueue { |job| ENQUEUE_CALLBACKS << [:after, job.arguments.last[:event], job.provider_job_id.present?] }
+
+        def perform(_batch, _options)
+          nil
+        end
+      end)
+    end
+
+    it 'inserts the callback jobs before the batch can be marked finished' do
+      batch = GoodJob::Batch.new(on_finish: "AfterCommitCallbackJob", on_success: "AfterCommitCallbackJob", callback_queue_name: "callbacks", callback_priority: 10)
+      batch.enqueue { TestJob.perform_later }
+
+      GoodJob.perform_inline("default")
+
+      callback_jobs = GoodJob::Job.where(batch_callback_id: batch.id)
+      expect(callback_jobs.map(&:queue_name)).to eq %w[callbacks callbacks]
+      expect(callback_jobs.map(&:priority)).to eq [10, 10]
+      expect(callback_jobs.map(&:batch_id)).to eq [nil, nil]
+      expect(batch.reload).to have_attributes(jobs_finished_at: be_present, finished_at: nil)
+      expect(ENQUEUE_CALLBACKS).to eq [
+        [:before, :success, batch.id], [:around, :success], [:after, :success, true],
+        [:before, :finish, batch.id], [:around, :finish], [:after, :finish, true]
+      ]
+
+      GoodJob.perform_inline("callbacks")
+
+      expect(callback_jobs.reload.map(&:finished_at)).to all(be_present)
+      expect(batch.reload).to be_finished
+    end
+
+    it 'inserts the discard callback job before the batch can be marked finished' do
+      batch = GoodJob::Batch.new(on_discard: "AfterCommitCallbackJob", callback_queue_name: "callbacks")
+      batch.enqueue { TestJob.perform_later(error: true) }
+
+      GoodJob.perform_inline("default")
+
+      expect(GoodJob::Job.where(batch_callback_id: batch.id, finished_at: nil).count).to eq 1
+      expect(batch.reload).to have_attributes(discarded_at: be_present, finished_at: nil)
+
+      GoodJob.perform_inline("callbacks")
+
+      expect(batch.reload).to be_finished
+    end
+
+    context 'when running inline' do
+      let(:adapter) { GoodJob::Adapter.new(execution_mode: :inline) }
+
+      it 'runs the callback job after the batch transaction commits' do
+        batch = GoodJob::Batch.new(on_finish: "AfterCommitCallbackJob")
+        batch.enqueue { TestJob.perform_later }
+
+        expect(GoodJob::Job.where(batch_callback_id: batch.id).map(&:finished_at)).to contain_exactly(be_present)
+        expect(batch.reload).to be_finished
+      end
     end
   end
 end

@@ -511,6 +511,25 @@ RSpec.describe GoodJob::ActiveJobExtensions::Concurrency do
 
         expect(GoodJob::Job.finished.count).to eq 3
       end
+
+      it 'does not take or release a claim when throttled' do
+        TestJob.good_job_concurrency_rule(label: "throttled", perform_limit: 1, perform_throttle: [1, 1.minute])
+
+        TestJob.set(good_job_labels: "throttled").perform_later(name: nil)
+        GoodJob.perform_inline
+        expect(GoodJob::Job.finished.count).to eq 1
+
+        waiter = TestJob.set(good_job_labels: "throttled", wait: 1.hour).perform_later(name: nil)
+        GoodJob::ConcurrencyClaim.create!(key: "label:throttled", job_id: waiter.job_id, state: GoodJob::ConcurrencyClaim::WAITING)
+
+        throttled = TestJob.set(good_job_labels: "throttled").perform_later(name: nil)
+        GoodJob.perform_inline
+
+        expect(GoodJob::Job.find_by(active_job_id: throttled.job_id).executions.last.error).to include("ThrottleExceededError")
+        expect(GoodJob::ConcurrencyClaim.where(job_id: throttled.job_id)).to be_empty
+        expect(GoodJob::ConcurrencyClaim.where(job_id: waiter.job_id).pluck(:state)).to eq [GoodJob::ConcurrencyClaim::WAITING]
+        expect(GoodJob::Job.find_by(active_job_id: waiter.job_id).scheduled_at).to be > 30.minutes.from_now
+      end
     end
   end
 
