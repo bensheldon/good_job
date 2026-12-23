@@ -251,11 +251,12 @@ describe 'Jobs', :js, :without_executor do
       uncheck "toggle_job_ids"
       expect(page).to have_field(checked: true, count: 0)
 
-      expect do
-        check "toggle_job_ids"
-        within("[role=table] header") { accept_confirm { click_button "Reschedule all" } }
-        expect(page).to have_field(checked: true, count: 0)
-      end.to change { unfinished_job.reload.scheduled_at }.to within(1.second).of(Time.current)
+      # Compare with the time before and after, because the browser can take more than a second
+      before_reschedule = Time.current
+      check "toggle_job_ids"
+      within("[role=table] header") { accept_confirm { click_button "Reschedule all" } }
+      expect(page).to have_field(checked: true, count: 0)
+      expect(unfinished_job.reload.scheduled_at).to be_between(before_reschedule, Time.current)
 
       expect do
         check "toggle_job_ids"
