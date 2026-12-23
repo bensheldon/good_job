@@ -211,8 +211,8 @@ describe GoodJob::Capsule do
       capsule = described_class.new(configuration: configuration)
       capsule.start
 
-      connection = capsule.instance_variable_get(:@connection)
-      expect(connection.instance_variable_get(:@resource).retirement_age).to be_nil
+      dedicated_connection = capsule.instance_variable_get(:@dedicated_connection)
+      expect(dedicated_connection.instance_variable_get(:@connection_resource).retirement_age).to be_nil
       expect(capsule.instance_variable_get(:@process_heartbeat).instance_variable_get(:@advisory_lock_heartbeat)).to be true
       capsule.shutdown
     end

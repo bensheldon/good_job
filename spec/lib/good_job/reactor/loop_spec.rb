@@ -80,6 +80,16 @@ RSpec.describe GoodJob::Reactor::Loop do
     expect(fired).to be_empty
   end
 
+  it 'does not fire a timer canceled by an earlier timer in the same pass' do
+    fired = []
+    later = [reactor_loop.after(2) { fired << :after }, reactor_loop.every(2) { fired << :every }]
+    reactor_loop.after(1) { later.each(&:cancel) }
+    clock.advance(2)
+    reactor_loop.post { reactor_loop.send(:run_due_timers) }.value!
+
+    expect(fired).to be_empty
+  end
+
   it 'sends watcher and timer errors to on_error' do
     errors = Queue.new
     reactor_loop.on_error { |error| errors << error }

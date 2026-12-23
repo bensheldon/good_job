@@ -5,24 +5,24 @@ require 'rails_helper'
 RSpec.describe GoodJob::Reactor do # rubocop:disable RSpec/SpecFilePathFormat
   include ReactorSpecHelpers
 
-  def claim_lock(resource, key)
-    resource.post do |r|
+  def claim_lock(connection_resource, key)
+    connection_resource.post do |r|
       r.value.lock(key)
       r.claim
     end.value!
   end
 
-  def wait_until_stopping(resource)
-    sleep 0.001 until on_loop { !resource.running? }
+  def wait_until_stopping(connection_resource)
+    sleep 0.001 until on_loop { !connection_resource.running? }
   end
 
   describe '#stop' do
     it 'waits for claims to be released' do
-      resource = fake_resource
+      connection_resource = fake_resource
       reactor.start
-      claim = claim_lock(resource, :job_1)
+      claim = claim_lock(connection_resource, :job_1)
       stopper = Thread.new { reactor.stop(timeout: -1) }
-      wait_until_stopping(resource)
+      wait_until_stopping(connection_resource)
 
       expect(connections.first).to be_open
       unlocked = claim.post { |generation| generation.value.unlock(:job_1) }
@@ -34,20 +34,20 @@ RSpec.describe GoodJob::Reactor do # rubocop:disable RSpec/SpecFilePathFormat
       expect(reactor).not_to be_started
     end
 
-    it 'forces remove after the timeout' do
-      resource = fake_resource
+    it 'forces finish after the timeout' do
+      connection_resource = fake_resource
       reactor.start
-      claim_lock(resource, :job_1)
+      claim_lock(connection_resource, :job_1)
 
       expect(reactor.stop(timeout: 0.05)).to be_falsey
       expect(connections.first).not_to be_open
       expect(reactor).not_to be_started
     end
 
-    it 'removes immediately with a zero timeout' do
-      resource = fake_resource
+    it 'finishes immediately with a zero timeout' do
+      connection_resource = fake_resource
       reactor.start
-      claim_lock(resource, :job_1)
+      claim_lock(connection_resource, :job_1)
 
       expect(reactor.stop(timeout: 0)).to be_falsey
       expect(connections.first).not_to be_open
@@ -61,10 +61,10 @@ RSpec.describe GoodJob::Reactor do # rubocop:disable RSpec/SpecFilePathFormat
       expect(reactor).to be_stopped
     end
 
-    it 'returns with a nil timeout and stops once drained' do
-      resource = fake_resource
+    it 'returns with a nil timeout and stops once finished' do
+      connection_resource = fake_resource
       reactor.start
-      claim = claim_lock(resource, :job_1)
+      claim = claim_lock(connection_resource, :job_1)
 
       expect(reactor.stop(timeout: nil)).to be_nil
       expect(reactor).to be_started
@@ -74,14 +74,14 @@ RSpec.describe GoodJob::Reactor do # rubocop:disable RSpec/SpecFilePathFormat
       expect(connections.first).not_to be_open
     end
 
-    it 'allows no new claims or unpinned work while stopping' do
-      resource = fake_resource
+    it 'allows no new claims or unpinned tasks while stopping' do
+      connection_resource = fake_resource
       reactor.start
-      claim = claim_lock(resource, :job_1)
+      claim = claim_lock(connection_resource, :job_1)
       stopper = Thread.new { reactor.stop(timeout: -1) }
-      wait_until_stopping(resource)
+      wait_until_stopping(connection_resource)
 
-      expect(resource.post { :never }).to be_skipped
+      expect(connection_resource.post { :never }).to be_skipped
       expect { on_loop { claim.generation.claim } }.to raise_error(GoodJob::Reactor::ClaimRefusedError)
 
       claim.release
@@ -89,13 +89,13 @@ RSpec.describe GoodJob::Reactor do # rubocop:disable RSpec/SpecFilePathFormat
     end
 
     it 'waits for claims when a start block stops' do
-      resource = fake_resource
+      connection_resource = fake_resource
       claim = nil
       releaser = nil
       reactor.start do
-        claim = claim_lock(resource, :job_1)
+        claim = claim_lock(connection_resource, :job_1)
         releaser = Thread.new do
-          wait_until_stopping(resource)
+          wait_until_stopping(connection_resource)
           claim.release
         end
       end
@@ -105,12 +105,12 @@ RSpec.describe GoodJob::Reactor do # rubocop:disable RSpec/SpecFilePathFormat
       expect(reactor).not_to be_started
     end
 
-    it 'skips work waiting after a fault when stopping' do
-      resource = fake_resource(on_fault: ->(*_args) { 5 })
+    it 'skips a task waiting after a fault when stopping' do
+      connection_resource = fake_resource(on_fault: ->(*_args) { 5 })
       reactor.start
-      on_loop { resource.current_generation.fault(IOError.new("connection lost")) }
+      on_loop { connection_resource.current_generation.fault(IOError.new("connection lost")) }
       settle
-      waiting = resource.post { :never }
+      waiting = connection_resource.post { :never }
       log.clear
 
       expect(reactor.stop(timeout: -1)).to be_truthy
@@ -119,39 +119,39 @@ RSpec.describe GoodJob::Reactor do # rubocop:disable RSpec/SpecFilePathFormat
       expect(connections.size).to eq 1
     end
 
-    it 'adds no generation after stop during an exclusive rotation' do
-      resource = fake_resource(retirement_age: 60, exclusive: true)
+    it 'starts no generation after stop during an exclusive rotation' do
+      connection_resource = fake_resource(retirement_age: 60, exclusive: true)
       reactor.start
-      claim = on_loop { resource.claim }
+      claim = on_loop { connection_resource.claim }
       advance(60)
-      waiting = resource.post { :never }
+      waiting = connection_resource.post { :never }
       log.clear
 
       stopper = Thread.new { reactor.stop(timeout: -1) }
-      wait_until_stopping(resource)
+      wait_until_stopping(connection_resource)
       expect(waiting).to be_skipped
       claim.release
 
       expect(stopper.value).to be_truthy
-      expect(log).to eq [[:promotion, 1, nil], [:remove, 1]]
+      expect(log).to eq [[:promotion, 1, nil], [:finish, 1]]
       expect(connections.size).to eq 1
     end
 
     it 'promotes nothing with the faulted generation when stopping in a fault gap' do
-      resource = fake_resource(on_fault: ->(*_args) { 5 })
+      connection_resource = fake_resource(on_fault: ->(*_args) { 5 })
       promotions = []
-      resource.around_promotion do |promotion, old_gen, new_gen|
+      connection_resource.around_promotion do |promotion, old_gen, new_gen|
         promotions << [old_gen, new_gen]
         promotion.call
       end
       reactor.start
-      on_loop { resource.current_generation.fault(IOError.new("connection lost")) }
+      on_loop { connection_resource.current_generation.fault(IOError.new("connection lost")) }
       settle
       reactor.stop
 
       old_gen, new_gen = promotions.last
       expect(old_gen).to be_fault
-      expect(old_gen).not_to be_alive
+      expect(old_gen).not_to be_active
       expect(new_gen).to be_nil
     end
   end

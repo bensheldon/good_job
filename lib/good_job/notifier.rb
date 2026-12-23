@@ -41,38 +41,36 @@ module GoodJob # :nodoc:
     # @param recipients Callables, or pairs of an object and a method name, that receive each message.
     # @param enable_listening Whether to LISTEN for messages.
     # @param capsule The capsule whose process is registered when the notifier creates its own connection.
-    # @param connection Connection to listen on, which the caller starts and shuts down.
+    # @param dedicated_connection Connection to listen on, which the caller starts and shuts down.
     #   When nil, the notifier creates, starts, and shuts down its own connection, and registers the process on it.
-    #: (*untyped recipients, ?enable_listening: bool, ?capsule: GoodJob::Capsule, ?connection: GoodJob::DedicatedConnection?) -> void
-    def initialize(*recipients, enable_listening: true, capsule: GoodJob.capsule, connection: nil)
+    #: (*untyped recipients, ?enable_listening: bool, ?capsule: GoodJob::Capsule, ?dedicated_connection: GoodJob::DedicatedConnection?) -> void
+    def initialize(*recipients, enable_listening: true, capsule: GoodJob.capsule, dedicated_connection: nil)
       @recipients = Concurrent::Array.new(recipients)
       @enable_listening = enable_listening
       @listening = Concurrent::Event.new
-      @owns_connection = connection.nil?
-      @connection = connection || GoodJob::DedicatedConnection.new(reactor: GoodJob::Reactor.new(name: "good_job-notifier"), name: self.class.name)
-      GoodJob::ProcessHeartbeat.new(connection: @connection, capsule: capsule) if @owns_connection
+      @owns_connection = dedicated_connection.nil?
+      @dedicated_connection = dedicated_connection || GoodJob::DedicatedConnection.new(reactor: GoodJob::Reactor.new(name: "good_job-notifier", forced_finish_timeout: GoodJob::DedicatedConnection::FORCED_FINISH_TIMEOUT), name: self.class.name.to_s)
+      GoodJob::ProcessHeartbeat.new(dedicated_connection: @dedicated_connection, capsule: capsule) if @owns_connection
 
       if @enable_listening
-        @connection.on_connect { |generation| listen(generation) }
-        @connection.on_disconnect { |generation, replaced| unlisten(generation) unless replaced }
+        @dedicated_connection.on_connect { |generation| listen(generation) }
+        @dedicated_connection.on_disconnect { |generation, replaced| unlisten(generation) unless replaced }
         # Other queries on the connection (e.g. the keepalive) can read messages into libpq's buffer without waking the socket watcher.
-        @connection.after_task { |generation| receive_buffered_notifications(generation) }
+        @dedicated_connection.after_task { |generation| receive_buffered_notifications(generation) }
       end
 
       start
     end
 
     # Whether the notifier's connection is running.
-    #: -> bool
-    def running?
-      @connection.running?
-    end
+    # @return [Boolean]
+    delegate :running?, to: :@dedicated_connection
 
     # Tests whether the notifier is active and has acquired a dedicated database connection.
     # @param timeout Seconds to wait for the condition to be true, or -1 to wait forever.
     #: (?timeout: Numeric?) -> bool?
     def connected?(timeout: nil)
-      @connection.connected?(timeout: timeout)
+      @dedicated_connection.connected?(timeout: timeout)
     end
 
     # Tests whether the notifier is listening for new messages.
@@ -87,12 +85,10 @@ module GoodJob # :nodoc:
     end
 
     # Whether the notifier's connection has stopped.
-    #: -> bool
-    def shutdown?
-      @connection.shutdown?
-    end
+    # @return [Boolean]
+    delegate :shutdown?, to: :@dedicated_connection
 
-    # Shut down the notifier, when it owns its connection. A notifier given a +connection:+ (e.g. by a {GoodJob::Capsule})
+    # Shut down the notifier, when it owns its connection. A notifier given a +dedicated_connection:+ (e.g. by a {GoodJob::Capsule})
     # doesn't shut it down: the connection's owner does, and {#shutdown?} reports the connection's state.
     # Use {#shutdown?} to determine whether threads have stopped.
     # @param timeout Seconds to wait for active threads.
@@ -101,11 +97,11 @@ module GoodJob # :nodoc:
     #   * A positive number will wait that many seconds before stopping any remaining active threads.
     #: (?timeout: Numeric?) -> void
     def shutdown(timeout: -1)
-      @connection.shutdown(timeout: timeout) if @owns_connection
+      @dedicated_connection.shutdown(timeout: timeout) if @owns_connection
       shutdown?
     end
 
-    # Restart the notifier, when it owns its connection. A notifier given a +connection:+ is restarted by restarting
+    # Restart the notifier, when it owns its connection. A notifier given a +dedicated_connection:+ is restarted by restarting
     # the connection's owner (e.g. {GoodJob::Capsule#restart}); this does not restart it.
     # When shutdown, start; or shutdown and start.
     # @param timeout Seconds to wait; shares same values as {#shutdown}.
@@ -121,7 +117,7 @@ module GoodJob # :nodoc:
     #: -> void
     def start
       register_instance
-      @connection.start if @owns_connection
+      @dedicated_connection.start if @owns_connection
     end
 
     # Send LISTEN on a new connection and receive its messages.

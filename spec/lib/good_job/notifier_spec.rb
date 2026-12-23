@@ -66,10 +66,10 @@ RSpec.describe GoodJob::Notifier do
       event = Concurrent::Event.new
       notifier = described_class.new(proc { |_payload| event.set }, enable_listening: true)
       expect(notifier.listening?(timeout: 5)).to be true
-      connection = notifier.instance_variable_get(:@connection)
+      dedicated_connection = notifier.instance_variable_get(:@dedicated_connection)
 
       # Hold the reactor thread so the message arrives while a query is running, not while waiting on the socket.
-      connection.post do |conn|
+      dedicated_connection.post do |conn|
         described_class.notify(true)
         conn.raw_connection.async_exec("SELECT pg_sleep(0.2)")
       end.value!
@@ -201,12 +201,12 @@ RSpec.describe GoodJob::Notifier do
       recipient = proc { |_payload| event.set }
       notifier = described_class.new(recipient, enable_listening: true)
       expect(notifier.listening?(timeout: 5)).to be true
-      first_pid = notifier.instance_variable_get(:@connection).post { |connection| connection.select_value("SELECT pg_backend_pid()") }.value!
+      first_pid = notifier.instance_variable_get(:@dedicated_connection).post { |connection| connection.select_value("SELECT pg_backend_pid()") }.value!
 
       GoodJob::Job.connection_pool.with_connection { |connection| connection.execute("SELECT pg_terminate_backend(#{first_pid})") }
 
       wait_until(max: 5) do
-        pid = notifier.instance_variable_get(:@connection).post { |connection| connection.select_value("SELECT pg_backend_pid()") }.value
+        pid = notifier.instance_variable_get(:@dedicated_connection).post { |connection| connection.select_value("SELECT pg_backend_pid()") }.value
         expect(pid).to be_present
         expect(pid).not_to eq first_pid
       end

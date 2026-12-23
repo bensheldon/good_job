@@ -4,28 +4,28 @@ require 'rails_helper'
 
 RSpec.describe GoodJob::ProcessHeartbeat do
   it 'keeps the process registered when the connection is replaced' do
-    connection = GoodJob::DedicatedConnection.new(retirement_age: 0.5)
-    described_class.new(connection: connection)
-    notifier = GoodJob::Notifier.new(connection: connection)
-    connection.start
+    dedicated_connection = GoodJob::DedicatedConnection.new(retirement_age: 0.5)
+    described_class.new(dedicated_connection: dedicated_connection)
+    notifier = GoodJob::Notifier.new(dedicated_connection: dedicated_connection)
+    dedicated_connection.start
     expect(notifier.listening?(timeout: 5)).to be true
     wait_until { expect(GoodJob.capsule.tracker.locks).to eq 1 }
     process_id = GoodJob.capsule.tracker.id_for_lock
-    first_pid = connection.post { |conn| conn.select_value("SELECT pg_backend_pid()") }.value!
+    first_pid = dedicated_connection.post { |conn| conn.select_value("SELECT pg_backend_pid()") }.value!
 
-    wait_until(max: 5) { expect(connection.post { |conn| conn.select_value("SELECT pg_backend_pid()") }.value!).not_to eq first_pid }
+    wait_until(max: 5) { expect(dedicated_connection.post { |conn| conn.select_value("SELECT pg_backend_pid()") }.value!).not_to eq first_pid }
     expect(notifier).to be_listening
     expect(GoodJob.capsule.tracker.locks).to eq 1
     expect(GoodJob.capsule.tracker.id_for_lock).to eq process_id
 
-    connection.shutdown
+    dedicated_connection.shutdown
     expect(GoodJob.capsule.tracker.locks).to eq 0
   end
 
   it 'refreshes a stale process record on the dedicated connection without a pooled connection' do
-    connection = GoodJob::DedicatedConnection.new
-    heartbeat = described_class.new(connection: connection)
-    connection.start
+    dedicated_connection = GoodJob::DedicatedConnection.new
+    heartbeat = described_class.new(dedicated_connection: dedicated_connection)
+    dedicated_connection.start
     wait_until { expect(GoodJob.capsule.tracker.locks).to eq 1 }
     # Without the advisory lock heartbeat, the record is created on first use.
     GoodJob.capsule.tracker.id_for_lock
@@ -40,11 +40,11 @@ RSpec.describe GoodJob::ProcessHeartbeat do
       original.call(*args)
     end
 
-    connection.post { |conn| heartbeat.refresh_process(conn) }.value!
+    dedicated_connection.post { |conn| heartbeat.refresh_process(conn) }.value!
     expect(GoodJob::Process.find(record.id).updated_at).to be > 1.minute.ago
     expect(GoodJob::Process).not_to have_received(:cleanup)
     expect(checkouts.value).to eq 0
-    connection.shutdown
+    dedicated_connection.shutdown
   end
 
   it 'registers again on a new connection when deregistering the faulted one failed' do
@@ -53,11 +53,13 @@ RSpec.describe GoodJob::ProcessHeartbeat do
     heartbeat = described_class.allocate
     heartbeat.instance_variable_set(:@capsule, Struct.new(:tracker).new(tracker))
 
-    heartbeat.register_process(:first)
-    expect { heartbeat.deregister_process(:first) }.to raise_error(ActiveRecord::ConnectionNotEstablished)
-    heartbeat.register_process(:second)
+    first_connection = instance_double(ActiveRecord::ConnectionAdapters::AbstractAdapter)
+    second_connection = instance_double(ActiveRecord::ConnectionAdapters::AbstractAdapter)
+    heartbeat.register_process(first_connection)
+    expect { heartbeat.deregister_process(first_connection) }.to raise_error(ActiveRecord::ConnectionNotEstablished)
+    heartbeat.register_process(second_connection)
 
-    expect(tracker).to have_received(:register).with(hash_including(advisory_lock_connection: :second))
+    expect(tracker).to have_received(:register).with(hash_including(advisory_lock_connection: second_connection))
   end
 
   it 'creates and destroys a new Process record' do
@@ -153,10 +155,11 @@ RSpec.describe GoodJob::ProcessHeartbeat do
       heartbeat.instance_variable_set(:@capsule, Struct.new(:tracker).new(tracker))
       pool = GoodJob::Process.connection_pool
       allow(pool).to receive(:with_connection).and_raise(ActiveRecord::ConnectionTimeoutError)
+      connection = instance_double(ActiveRecord::ConnectionAdapters::AbstractAdapter)
 
-      expect { heartbeat.register_process(nil) }.to raise_error(ActiveRecord::ConnectionTimeoutError)
+      expect { heartbeat.register_process(connection) }.to raise_error(ActiveRecord::ConnectionTimeoutError)
       # The connection is disconnected, and deregistration attempted, even when registration fails.
-      expect { heartbeat.deregister_process(nil) }.not_to raise_error
+      expect { heartbeat.deregister_process(connection) }.not_to raise_error
       expect(tracker.locks).to eq 2
 
       allow(pool).to receive(:with_connection).and_call_original
@@ -177,11 +180,12 @@ RSpec.describe GoodJob::ProcessHeartbeat do
       heartbeat = described_class.allocate
       heartbeat.instance_variable_set(:@advisory_lock_heartbeat, true)
       heartbeat.instance_variable_set(:@capsule, Struct.new(:tracker).new(tracker))
-      heartbeat.register_process(nil)
+      connection = GoodJob::Process.lease_connection
+      heartbeat.register_process(connection)
       expect(tracker.locks).to eq 2
 
-      heartbeat.deregister_process(nil)
-      heartbeat.deregister_process(nil)
+      heartbeat.deregister_process(connection)
+      heartbeat.deregister_process(connection)
       expect(tracker.locks).to eq 1
     ensure
       tracker&.unregister
@@ -194,8 +198,9 @@ RSpec.describe GoodJob::ProcessHeartbeat do
       heartbeat.instance_variable_set(:@capsule, Struct.new(:tracker).new(tracker))
       allow(GoodJob::Process).to receive(:cleanup)
       allow(GoodJob::Process.connection_pool).to receive(:with_connection).and_raise(ActiveRecord::ConnectionTimeoutError)
-      expect { heartbeat.refresh_process(nil) }.not_to raise_error
-      expect(tracker).to have_received(:renew).with(connection: nil)
+      connection = instance_double(ActiveRecord::ConnectionAdapters::AbstractAdapter)
+      expect { heartbeat.refresh_process(connection) }.not_to raise_error
+      expect(tracker).to have_received(:renew).with(connection: connection)
       expect(GoodJob::Process).not_to have_received(:cleanup)
       expect(tracker).not_to have_received(:unregister)
     ensure
@@ -210,7 +215,7 @@ RSpec.describe GoodJob::ProcessHeartbeat do
       heartbeat.instance_variable_set(:@capsule, Struct.new(:tracker).new(tracker))
       allow(tracker).to receive(:unregister).and_raise(ActiveRecord::ConnectionTimeoutError)
 
-      expect { heartbeat.deregister_process(nil) }.to raise_error(ActiveRecord::ConnectionTimeoutError)
+      expect { heartbeat.deregister_process(instance_double(ActiveRecord::ConnectionAdapters::AbstractAdapter)) }.to raise_error(ActiveRecord::ConnectionTimeoutError)
       expect(tracker).to have_received(:unregister).once
     end
 

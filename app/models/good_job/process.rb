@@ -167,10 +167,10 @@ module GoodJob # :nodoc:
       now = Time.current
       connection.exec_query(<<~SQL.squish, "GoodJob::Process Refresh")
         INSERT INTO #{self.class.quoted_table_name} (id, state, lock_type, created_at, updated_at)
-        VALUES (#{connection.quote(id)}, #{connection.quote(state.to_json)}, #{connection.quote(self.class.lock_types[lock_type])}, #{connection.quote(now)}, #{connection.quote(now)})
+        VALUES (#{connection.quote(id)}, #{connection.quote(state.to_json)}, #{connection.quote(self.class.lock_types[lock_type.to_s])}, #{connection.quote(now)}, #{connection.quote(now)})
         ON CONFLICT (id) DO UPDATE SET state = EXCLUDED.state, updated_at = EXCLUDED.updated_at
       SQL
-      self.updated_at = now
+      assign_attributes(updated_at: now)
       clear_changes_information
     end
 

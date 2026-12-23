@@ -35,7 +35,7 @@ module ReactorSpecHelpers
     end
   end
 
-  # A stand-in resource value: a numbered connection that can hold locks only
+  # A stand-in resource: a numbered connection that can hold locks only
   # while open, and exposes a pipe so tests can make it readable.
   class FakeConnection
     attr_reader :id, :locks, :reader, :writer
@@ -84,39 +84,42 @@ module ReactorSpecHelpers
     end
   end
 
-  # A resource whose generations are FakeConnections, logging each lifecycle
+  # A `Resource` whose generations are FakeConnections, logging each lifecycle
   # event as [event, connection id(s)].
   def fake_resource(name: :connection, **options)
-    resource = reactor.create_resource(name: name, **options)
-    resource.around_add do |add, generation|
+    connection_resource = reactor.create_resource(name: name, **options)
+    connection_resource.around_start do |start, generation|
       connection = FakeConnection.new(connections.size + 1)
       connections << connection
       generation.value = connection
-      log << [:add, connection.id]
-      add.call
+      log << [:start, connection.id]
+      start.call
     end
-    resource.around_promotion do |promotion, old_gen, new_gen|
+    connection_resource.around_promotion do |promotion, old_gen, new_gen|
       log << [:promotion, old_gen&.value&.id, new_gen&.value&.id]
       promotion.call
     end
-    resource.around_remove do |remove, generation|
-      remove.call
+    connection_resource.around_finish do |finish, generation|
+      finish.call
     ensure
-      log << [:remove, generation.value&.id]
+      log << [:finish, generation.value&.id]
       generation.value&.close
     end
-    resource
+    connection_resource
   end
 
-  # Runs due timers and everything queued on the loop, repeatedly, so work that
-  # schedules more work also completes.
+  # Runs due timers and everything queued on the loop, repeatedly, so a task that
+  # schedules more tasks also completes.
   def settle(times = 5)
     times.times do
       reactor.loop.post { reactor.loop.send(:run_due_timers) }.value!
     end
   end
 
+  # Settles first, so that a task deferred before the call, for example the
+  # handling of a fault, schedules its timers from the time before the advance.
   def advance(seconds)
+    settle
     clock.advance(seconds)
     settle
   end
