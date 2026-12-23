@@ -64,7 +64,7 @@ module GoodJob
       #: () -> TCPServer
       def bind_all_interfaces
         TCPServer.new('::', @port)
-      rescue Errno::EAFNOSUPPORT, Errno::EADDRNOTAVAIL
+      rescue SystemCallError, SocketError
         TCPServer.new('0.0.0.0', @port) # IPv6 is not available
       end
 

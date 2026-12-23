@@ -226,6 +226,18 @@ RSpec.describe GoodJob::ProbeServer do
     ensure
       probe_server&.stop
     end
+
+    it 'keeps serving IPv4 when WEBrick cannot listen on IPv6' do
+      allow(Socket).to receive(:tcp_server_sockets).and_call_original
+      allow(Socket).to receive(:tcp_server_sockets).with('::', port).and_raise(Errno::EADDRINUSE)
+      probe_server = described_class.new(port: port, handler: :webrick)
+      probe_server.start
+      wait_until(max: 1) { expect(probe_server).to be_running }
+
+      expect(Net::HTTP.get('127.0.0.1', '/', port)).to eq("OK")
+    ensure
+      probe_server&.stop
+    end
   end
 
   describe '#close_socket' do
