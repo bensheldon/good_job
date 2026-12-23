@@ -294,6 +294,10 @@ module GoodJob
     # Already-enqueued jobs (those with a +provider_job_id+, e.g. the currently
     # executing job passed as +self+ from within +perform+) are added by updating
     # their +batch_id+ directly rather than re-enqueueing them.
+    #
+    # Logs a warning when it moves a job that another worker is running, because that worker
+    # won't check this batch when the job finishes, and the batch may never finish.
+    # The check is best effort: it doesn't lock the jobs, so a worker can still start one unnoticed.
     # @param active_jobs Jobs to add to the batch.
     # @yield Enqueue jobs within the block to add them to the batch
     # @return Active jobs added to the batch
@@ -316,7 +320,9 @@ module GoodJob
         job_ids = persisted_jobs.map(&:provider_job_id)
         # Moving jobs out of a batch may remove its last unfinished jobs, so those
         # batches are re-evaluated below to let them finish and run their callbacks.
-        previous_batch_ids = GoodJob::Job.where(id: job_ids).where.not(batch_id: nil).where.not(batch_id: id).distinct.pluck(:batch_id)
+        moving_jobs = GoodJob::Job.where(id: job_ids).merge(GoodJob::Job.where(batch_id: nil).or(GoodJob::Job.where.not(batch_id: id)))
+                                  .select(:id, :job_class, :batch_id, :locked_by_id).to_a
+        previous_batch_ids = moving_jobs.filter_map(&:batch_id).uniq
 
         if CurrentThread.job && job_ids.include?(CurrentThread.job.id)
           CurrentThread.job.batch_id = id
@@ -327,6 +333,9 @@ module GoodJob
         end
 
         GoodJob::Job.where(id: other_job_ids).update_all(batch_id: id) if other_job_ids.any? # rubocop:disable Rails/SkipsModelValidations
+
+        running_jobs = moving_jobs.select { |job| job.locked_by_id && other_job_ids.include?(job.id) }
+        ActiveSupport::Notifications.instrument("move_running_jobs_to_batch.good_job", { batch_id: id, jobs: running_jobs }) if running_jobs.any?
 
         BatchRecord.where(id: previous_batch_ids).find_each(&:_continue_discard_or_finish) if previous_batch_ids.any?
       end

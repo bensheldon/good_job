@@ -290,6 +290,19 @@ module GoodJob
 
     # @!macro notification_responder
     #: (ActiveSupport::Notifications::Event event) -> void
+    def move_running_jobs_to_batch(event)
+      jobs = event.payload[:jobs]
+      batch_id = event.payload[:batch_id]
+
+      warn do
+        "Moved #{'job'.pluralize(jobs.size)} into batch #{batch_id} while another worker is running #{jobs.one? ? 'it' : 'them'}: " \
+          "#{jobs.map { |job| "#{job.job_class} (#{job.id})" }.join(', ')}. " \
+          "The batch may never finish. Enqueue jobs inside the batch instead: `batch.add { #{jobs.first.job_class}.perform_later }`"
+      end
+    end
+
+    # @!macro notification_responder
+    #: (ActiveSupport::Notifications::Event event) -> void
     def systemd_watchdog_start(event)
       interval = event.payload[:interval]
 

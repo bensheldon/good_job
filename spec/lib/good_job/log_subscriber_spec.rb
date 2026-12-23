@@ -75,6 +75,22 @@ RSpec.describe GoodJob::LogSubscriber do
     end
   end
 
+  describe "#move_running_jobs_to_batch" do
+    it 'warns with the class and ID of each job' do
+      logs = StringIO.new
+      allow(described_class).to receive(:loggers).and_return([Logger.new(logs)])
+      jobs = [GoodJob::Job.new(id: SecureRandom.uuid, job_class: 'TestJob')]
+      event = ActiveSupport::Notifications::Event.new("", nil, nil, "id", { batch_id: 'batch-id', jobs: jobs })
+
+      subscriber.move_running_jobs_to_batch(event)
+
+      expect(logs.string).to include(
+        "WARN", "Moved job into batch batch-id while another worker is running it: TestJob (#{jobs.first.id}). " \
+                "The batch may never finish. Enqueue jobs inside the batch instead: `batch.add { TestJob.perform_later }`"
+      )
+    end
+  end
+
   describe "#enqueue_jobs_individually" do
     let(:logs) { StringIO.new }
     let(:job_class) { Class.new(ActiveJob::Base) { define_singleton_method(:name) { "MyJob" } } }

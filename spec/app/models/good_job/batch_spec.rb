@@ -295,6 +295,115 @@ describe GoodJob::Batch do
     ensure
       GoodJob::CurrentThread.job = nil
     end
+
+    describe 'warning about running jobs' do
+      let(:warned_job_ids) { Concurrent::Array.new }
+
+      before do
+        stub_const 'ENTERED', Concurrent::Event.new
+        stub_const 'HOLD', Concurrent::Event.new
+        stub_const 'HoldingJob', (Class.new(ActiveJob::Base) do
+          def perform
+            ENTERED.set
+            HOLD.wait(10)
+          end
+        end)
+      end
+
+      around do |example|
+        callback = ->(*args) { warned_job_ids.concat(args.last[:jobs].map(&:id)) }
+        ActiveSupport::Notifications.subscribed(callback, 'move_running_jobs_to_batch.good_job') { example.run }
+      end
+
+      def batch_id_of(active_job)
+        GoodJob::Job.find(active_job.job_id).batch_id
+      end
+
+      def perform_one(lock_strategy)
+        Rails.application.executor.wrap do
+          GoodJob::Job.perform_with_lock(lock_id: SecureRandom.uuid, lock_strategy: lock_strategy)
+        end
+      end
+
+      # Runs the block while another thread is performing the next job.
+      def while_performing(lock_strategy)
+        worker = Thread.new { perform_one(lock_strategy) }
+        expect(ENTERED.wait(10)).to be true
+        yield
+      ensure
+        HOLD.set
+        worker.join
+      end
+
+      [:advisory, :skiplocked, :hybrid].each do |lock_strategy|
+        context "with the #{lock_strategy} lock strategy" do
+          it 'warns about a job that another worker is running, and still moves every job' do
+            running_job = HoldingJob.perform_later
+            queued_job = TestJob.set(wait: 1.hour).perform_later
+
+            while_performing(lock_strategy) { batch.add([queued_job, running_job]) }
+
+            expect(warned_job_ids).to eq [running_job.job_id]
+            expect([running_job, queued_job].map { |job| batch_id_of(job) }).to all eq(batch.id)
+          end
+
+          it 'does not warn about a running job that is already in the batch' do
+            job = nil
+            batch.add { job = HoldingJob.perform_later }
+
+            while_performing(lock_strategy) { batch.add(job) }
+
+            expect(warned_job_ids).to be_empty
+          end
+
+          it 'does not warn when a job adds itself while performing' do
+            target = batch
+            stub_const 'MovingJob', (Class.new(ActiveJob::Base) do
+              define_method(:perform) { target.enqueue(self) }
+            end)
+            job = MovingJob.perform_later
+
+            perform_one(lock_strategy)
+
+            expect(warned_job_ids).to be_empty
+            expect(batch_id_of(job)).to eq batch.id
+            expect(batch.reload).to be_finished
+          end
+        end
+      end
+
+      it 'does not warn about new, queued, scheduled, finished or discarded jobs' do
+        jobs = [TestJob.perform_later, DiscardOnceJob.perform_later]
+        GoodJob.perform_inline
+        jobs += [TestJob.perform_later, TestJob.set(wait: 1.hour).perform_later]
+
+        batch.add(jobs + [TestJob.new]) { TestJob.perform_later }
+
+        expect(warned_job_ids).to be_empty
+        expect(jobs.map { |job| batch_id_of(job) }).to all eq(batch.id)
+      end
+
+      it 'warns about a job whose worker died, until its lock is released' do
+        job = TestJob.perform_later
+        GoodJob::Job.find(job.job_id).update!(locked_by_id: SecureRandom.uuid, locked_at: 1.day.ago)
+
+        batch.add(job)
+
+        expect(warned_job_ids).to eq [job.job_id]
+        expect(batch_id_of(job)).to eq batch.id
+      end
+
+      it 'checks and moves any number of jobs with two queries' do
+        jobs = Array.new(3) { TestJob.perform_later }
+        batch.save
+        queries = []
+        record_query = ->(*args) { queries << args.last[:sql] if args.last[:sql].include?('"good_jobs"') && args.last[:name] != 'SCHEMA' }
+        ActiveSupport::Notifications.subscribed(record_query, 'sql.active_record') { batch.add(jobs) }
+
+        expect(queries).to match [/\ASELECT/, /\AUPDATE/]
+        expect(queries.join).not_to match(/FOR (NO KEY )?UPDATE|advisory/)
+      end
+    end
   end
 
   describe '#enqueue' do

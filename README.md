@@ -903,6 +903,8 @@ Batches track a set of jobs, and enqueue an optional callback job when all of th
     batch.enqueue(on_finish: MyBatchCallbackJob, age: 42)
     ```
 
+- Avoid adding a job that is already enqueued, as in `batch.add(job)`, because another worker may be running it. The job still moves, but the batch may never finish. GoodJob logs a warning when it notices this. Enqueue the job inside the batch instead: `batch.add { MyJob.perform_later }`. A job can safely add itself from within its own `perform` with `batch.add(self)`.
+
 - If you need to access the batch within a job that is part of the batch, include [`GoodJob::ActiveJobExtensions::Batches`](lib/good_job/active_job_extensions/batches.rb) in your job class:
 
   ```ruby
