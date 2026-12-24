@@ -277,6 +277,21 @@ RSpec.describe GoodJob::Reactor do # rubocop:disable RSpec/SpecFilePathFormat
     on_loop { expect(connection_resource.value.id).to eq 2 }
   end
 
+  it 'can wait longer after each fault, up to a limit' do
+    connection_resource = fake_resource(on_fault: ->(_generation, faults) { [faults * 5, 60].min })
+    connection_resource.around_start { raise IOError, "database is down" }
+    reactor.start
+
+    [5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 60, 60].each do |delay|
+      starts = connections.size
+      advance(delay - 1)
+      expect(connections.size).to eq(starts), "started before #{delay} seconds"
+
+      advance(1)
+      expect(connections.size).to eq(starts + 1), "did not start after #{delay} seconds"
+    end
+  end
+
   it 'starts no new generation when on_fault returns nil' do
     connection_resource = fake_resource(on_fault: ->(*_args) {})
     reactor.start

@@ -113,6 +113,25 @@ RSpec.describe GoodJob::DedicatedConnection do
     expect(dedicated_connection.post { |conn| conn.select_value("SELECT 1") }.value!).to eq 1
   end
 
+  it 'keeps the connection when on_thread_error raises while reporting an error in a timer' do
+    reported = Concurrent::Event.new
+    allow(GoodJob).to receive(:on_thread_error).and_return(lambda do |_error|
+      reported.set
+      raise "reporting failed"
+    end)
+    calls = Concurrent::AtomicFixnum.new(0)
+    dedicated_connection.every(0.05) { raise "timer failed" if calls.increment == 1 }
+
+    expect do
+      dedicated_connection.start
+      expect(reported.wait(5)).to be true
+      wait_until { expect(calls.value).to be > 1 }
+    end.to output(/reporting failed.*timer failed/).to_stderr
+
+    expect(dedicated_connection).to be_running
+    expect(dedicated_connection.post { |conn| conn.select_value("SELECT 1") }.value!).to eq 1
+  end
+
   it 'replaces a connection that faults while connecting' do
     stub_const('GoodJob::DedicatedConnection::RECONNECT_INTERVAL', 0.1)
     allow(GoodJob).to receive(:_on_thread_error)

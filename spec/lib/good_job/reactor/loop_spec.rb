@@ -99,6 +99,32 @@ RSpec.describe GoodJob::Reactor::Loop do
     expect(ReactorSpecHelpers.pop_within(errors, 2).message).to eq "timer failed"
   end
 
+  it 'warns about an error in on_error, and continues' do
+    errors = Queue.new
+    reactor_loop.on_error { raise NotImplementedError, "handler failed" }
+    reactor_loop.on_error { |error| errors << error }
+    reported = nil
+
+    expect do
+      reactor_loop.after(1) { raise "timer failed" }
+      clock.advance(1)
+      # Wait for the timer. The loop can run a posted task before it.
+      reported = ReactorSpecHelpers.pop_within(errors, 2)
+    end.to output(/NotImplementedError: handler failed.*RuntimeError: timer failed/).to_stderr
+
+    expect(reported&.message).to eq "timer failed"
+    expect(reactor_loop.post { :ran }.wait(2)).to be_truthy
+  end
+
+  it 'does not rescue an exit or a signal in on_error' do
+    [SystemExit, Interrupt].each do |exit_class|
+      other_loop = described_class.new
+      other_loop.on_error { raise exit_class, "exit" }
+
+      expect { other_loop.report_error(RuntimeError.new("failed")) }.to raise_error(exit_class)
+    end
+  end
+
   it 'counts starts' do
     reactor_loop.start
     expect(reactor_loop.stop).to be_truthy

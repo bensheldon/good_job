@@ -36,6 +36,13 @@ RSpec.describe GoodJob::Reactor::Resource do # rubocop:disable RSpec/SpecFilePat
     connections.select(&:open?).map(&:id)
   end
 
+  # The classes of the errors that the loop reports.
+  def report_errors
+    reported = []
+    reactor.loop.on_error { |error| reported << error.class }
+    reported
+  end
+
   # Advances past the delays of 5 seconds from on_fault, so that each scheduled start occurs.
   def expect_one_connection_then_none(connection_resource)
     advance(10)
@@ -260,18 +267,139 @@ RSpec.describe GoodJob::Reactor::Resource do # rubocop:disable RSpec/SpecFilePat
     end
   end
 
-  it 'leaves no connection open when around_promotion starts the reactor during a stop' do
+  it 'retires the generation when around_promotion raises during a stop' do
     connection_resource = fake_resource
     connection_resource.around_promotion do |promotion, _previous_generation, next_generation|
-      reactor.start if next_generation.nil? && connections.one?
+      raise "promotion" unless next_generation
+
       promotion.call
     end
+    reported = []
+    reactor.loop.on_error { |error| reported << error.message }
     reactor.start
+    claim = on_loop { connection_resource.claim }
     reactor.stop(timeout: nil)
     settle
 
-    expect(open_ids).to eq [2]
-    expect(reactor.stop(timeout: 2)).to be true
+    expect(reported).to eq ["promotion"]
+    # The claim keeps the connection open.
+    expect(open_ids).to eq [1]
+
+    claim.release
+
+    expect(reactor.wait_for_stop(timeout: 2)).to be true
     expect(open_ids).to be_empty
+  end
+
+  it 'retires the generation when around_promotion does not call the promotion during a stop' do
+    connection_resource = fake_resource
+    connection_resource.around_promotion do |promotion, _previous_generation, next_generation|
+      promotion.call if next_generation
+    end
+    reported = report_errors
+    reactor.start
+
+    expect(reactor.stop(timeout: 2)).to be true
+    expect(reported).to eq [GoodJob::Reactor::IncompleteHookError]
+    expect(open_ids).to be_empty
+  end
+
+  # The failure also calls around_promotion, for the old generation.
+  it 'leaves no connection open when each around_promotion of a rotation raises' do
+    connection_resource = fake_resource(retirement_age: 300)
+    connection_resource.around_promotion do |promotion, previous_generation, _next_generation|
+      raise "promotion" if previous_generation
+
+      promotion.call
+    end
+    reactor.loop.on_error { nil }
+    reactor.start
+    advance(300)
+
+    expect(connection_resource).to be_failed
+    expect(open_ids).to be_empty
+  end
+
+  describe '#start on the reactor thread' do
+    # Calls start in the first stop only. Then the `after` block can stop the reactor.
+    def start_when_stopping(connection_resource)
+      called = false
+      connection_resource.around_promotion do |promotion, _previous_generation, next_generation|
+        unless next_generation || called
+          called = true
+          reactor.start
+        end
+        promotion.call
+      end
+    end
+
+    # Two `Resource`s: before, the start reached one that had not stopped yet.
+    it 'raises in around_promotion during a stop, and leaves no connection open' do
+      first = fake_resource(name: :first)
+      fake_resource(name: :second)
+      start_when_stopping(first)
+      reported = report_errors
+      reactor.start
+      reactor.stop(timeout: nil)
+
+      expect(reactor.wait_for_stop(timeout: 2)).to be true
+      expect(reported).to eq [GoodJob::Reactor::WrongThreadError]
+      expect(open_ids).to be_empty
+    end
+
+    it 'does not deadlock in around_promotion during a stop that waits' do
+      start_when_stopping(fake_resource)
+      reported = report_errors
+      reactor.start
+      stopper = Thread.new { reactor.stop }
+
+      expect(stopper.join(2)).to be_truthy
+      expect(stopper.value).to be true
+      expect(reported).to eq [GoodJob::Reactor::WrongThreadError]
+      expect(open_ids).to be_empty
+    ensure
+      # Without this, a deadlock also blocks the `after` block.
+      stopper&.kill
+    end
+
+    it 'raises in a task, and does not count' do
+      connection_resource = fake_resource
+      reactor.start
+      yielded = false
+      results = [
+        connection_resource.post { reactor.start },
+        connection_resource.post { reactor.start(wait: false) },
+        connection_resource.post { reactor.start { yielded = true } },
+      ]
+
+      expect(results.map(&:error)).to all(be_a(GoodJob::Reactor::WrongThreadError))
+      expect(results.first.error.message).to match(/from another thread/)
+      expect(yielded).to be false
+      expect(reactor.stop(timeout: 2)).to be true
+      expect(reactor).to be_stopped
+      expect(open_ids).to be_empty
+    end
+
+    it 'can start a different reactor' do
+      connection_resource = fake_resource
+      other = GoodJob::Reactor.new(name: "other")
+      other.create_resource
+      reactor.start
+      connection_resource.post { other.start }.value!
+
+      expect(other).to be_started
+      expect(other.stop(timeout: 2)).to be true
+    end
+
+    it 'can stop and start the reactor from a thread that a task starts' do
+      connection_resource = fake_resource
+      the_reactor = reactor
+      reactor.start
+      connection_resource.post { Thread.new { the_reactor.stop && the_reactor.start } }.value!.join(2)
+
+      expect(open_ids).to eq [2]
+      expect(reactor.stop(timeout: 2)).to be true
+      expect(open_ids).to be_empty
+    end
   end
 end
