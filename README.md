@@ -1666,6 +1666,8 @@ GOOD_JOB_LOCK_STRATEGY=skiplocked
 
 During a rolling deploy, `:hybrid` workers can safely run alongside either `:advisory` or `:skiplocked` workers. But `:advisory` and `:skiplocked` workers must not run at the same time, because neither sees the other's locks and the same job may be performed twice. To move from `:advisory` to `:skiplocked`, deploy `:hybrid` first, wait until no `:advisory` workers remain, and then deploy `:skiplocked`.
 
+Advisory locks belong to a database session, so they are released whenever the connection is lost, for example when PostgreSQL restarts or fails over (routine during maintenance windows and minor-version upgrades on managed PostgreSQL). With the default `:advisory` strategy, a job that is still running when that happens is no longer locked, and another process can pick it up and run it again while the first run is still going. `:skiplocked` and `:hybrid` record the claim in the `good_jobs` table, so a restart doesn't release it. If your database may restart while jobs are running, and running a job twice concurrently would be a problem, consider one of those strategies.
+
 #### PgBouncer configuration
 
 GoodJob's `:skiplocked` mode makes it compatible with PgBouncer in _transaction_ mode. In addition to setting the lock strategy, you must also disable the `LISTEN/NOTIFY` notifier (which requires a persistent connection) and rely on polling instead:
