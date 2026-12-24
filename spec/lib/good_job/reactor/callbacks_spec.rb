@@ -373,7 +373,7 @@ RSpec.describe GoodJob::Reactor::Resource do # rubocop:disable RSpec/SpecFilePat
       ]
 
       expect(results.map(&:error)).to all(be_a(GoodJob::Reactor::WrongThreadError))
-      expect(results.first.error.message).to match(/from another thread/)
+      expect(results.first.error.message).to include("from another thread")
       expect(yielded).to be false
       expect(reactor.stop(timeout: 2)).to be true
       expect(reactor).to be_stopped
