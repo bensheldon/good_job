@@ -31,7 +31,11 @@
       <div role="row" class="list-group-item py-3">
         <div class="row performance-row align-items-center">
           <div class="col-12 col-lg-3 performance-name">
-            <%= link_to performance.job_class, "#{performance_path(performance.job_class, locale: nil)}?#{performance_range_query}" %>
+            <% if performance.job_class.present? %>
+              <%= link_to performance.job_class, "#{performance_path(performance.job_class, locale: nil)}?#{performance_range_query}" %>
+            <% else %>
+              <%= GoodJob::BaseFilter::EMPTY %>
+            <% end %>
           </div>
           <div class="col-6 col-lg">
             <div class="d-lg-none small text-muted mt-1"><%= t ".jobs" %></div>

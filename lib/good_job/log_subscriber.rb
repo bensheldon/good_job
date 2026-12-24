@@ -1,6 +1,11 @@
 # typed: true
 # frozen_string_literal: true
 
+require "active_support/log_subscriber"
+require "active_support/logger"
+require "active_support/tagged_logging"
+require "stringio"
+
 module GoodJob
   #
   # Listens to GoodJob notifications and logs them.

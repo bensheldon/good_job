@@ -23,6 +23,21 @@ RSpec.describe GoodJob::PerformanceController do
     GoodJob.perform_inline
   end
 
+  describe "executions without a job class" do
+    [nil, ""].each do |job_class|
+      it "lists them without a link when the job class is #{job_class.inspect}" do
+        GoodJob::Execution.update_all(job_class: job_class) # rubocop:disable Rails/SkipsModelValidations
+
+        get good_job.performance_index_path
+
+        expect(response).to have_http_status(:ok)
+        job_class_cell = Capybara.string(response.body).first(".performance-name")
+        expect(job_class_cell.text.squish).to eq(GoodJob::BaseFilter::EMPTY)
+        expect(job_class_cell).to have_no_link
+      end
+    end
+  end
+
   describe "range navigation" do
     it "uses fixed index paths and only allowlisted range and locale keys with reserved query input" do
       get good_job.performance_index_path, params: reserved_url_options.merge(chart_range: "1h")

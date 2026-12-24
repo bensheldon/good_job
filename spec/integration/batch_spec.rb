@@ -506,6 +506,29 @@ RSpec.describe 'Batches' do
     end
   end
 
+  describe 'callback job that Active Job enqueues after commit while GoodJob expects it not to', skip: !ActiveRecord.respond_to?(:after_all_transactions_commit) do
+    before do
+      stub_const 'LateCallbackJob', Class.new(ActiveJob::Base) { def perform(*) = nil }
+      if Rails.gem_version < Gem::Version.new('8.0.0.alpha')
+        # Rails 7.2 lets the queue adapter decide for any value other than :always or :never
+        LateCallbackJob.enqueue_after_transaction_commit = false
+        allow(GoodJob.configuration).to receive(:enqueue_after_transaction_commit).and_return(true)
+      elsif Rails.gem_version >= Gem::Version.new('8.1.0.alpha')
+        # Rails 8.1 defers for any truthy value, including :never
+        LateCallbackJob.enqueue_after_transaction_commit = :never
+      end
+    end
+
+    it 'keeps the batch_callback_id on the callback job', skip: !ActiveRecord.respond_to?(:after_all_transactions_commit) || Rails.gem_version.between?(Gem::Version.new('8.0.0.alpha'), Gem::Version.new('8.1.0.alpha')) do
+      batch = GoodJob::Batch.new(on_finish: 'LateCallbackJob', callback_queue_name: 'callbacks')
+      batch.enqueue { TestJob.perform_later }
+
+      GoodJob.perform_inline('default')
+
+      expect(GoodJob::Job.where(job_class: 'LateCallbackJob').pluck(:batch_callback_id)).to eq [batch.id]
+    end
+  end
+
   describe 'Batch.enqueue_all' do
     it 'executes jobs and fires callbacks for all batches' do
       batch_1 = GoodJob::Batch.new(on_finish: "BatchCallbackJob")
