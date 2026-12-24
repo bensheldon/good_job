@@ -84,6 +84,8 @@ RSpec.describe GoodJob::Reactor::Loop do
     fired = []
     later = [reactor_loop.after(2) { fired << :after }, reactor_loop.every(2) { fired << :every }]
     reactor_loop.after(1) { later.each(&:cancel) }
+    # Wait until the loop has every timer. It runs due timers before its queue.
+    reactor_loop.post { nil }.value!
     clock.advance(2)
     reactor_loop.post { reactor_loop.send(:run_due_timers) }.value!
 
