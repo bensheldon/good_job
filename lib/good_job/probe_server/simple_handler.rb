@@ -47,7 +47,7 @@ module GoodJob
       # that a process forking afterwards can reliably close its inherited copy.
       #: () -> void
       def listen
-        @server = TCPServer.new('0.0.0.0', @port)
+        @server = bind_all_interfaces
         @running.make_true
       rescue StandardError => e
         @logger.error "Failed to start server: #{e}"
@@ -60,6 +60,14 @@ module GoodJob
       end
 
       private
+
+      # Binds the port on every interface. A socket bound to +::+ also accepts IPv4 connections.
+      #: () -> TCPServer
+      def bind_all_interfaces
+        TCPServer.new('::', @port)
+      rescue SystemCallError, SocketError
+        TCPServer.new('0.0.0.0', @port) # IPv6 is not available
+      end
 
       # Serves requests until the server stops.
       #: () -> void
