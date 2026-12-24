@@ -234,12 +234,18 @@ module GoodJob
       end
 
       # @!visibility private
+      # Calls the error handlers. If one raises, only warns: an exception here
+      # would end the loop thread. An exit or a signal from a handler continues.
       #: (Exception error) -> void
       def report_error(error)
-        if @error_handlers.empty?
-          warn("#{@name}: #{error.class}: #{error.message}")
-        else
-          @error_handlers.each { |handler| handler.call(error) }
+        return warn("#{@name}: #{error.class}: #{error.message}") if @error_handlers.empty?
+
+        @error_handlers.each do |handler|
+          handler.call(error)
+        rescue SystemExit, SignalException
+          raise
+        rescue Exception => e # rubocop:disable Lint/RescueException
+          warn("#{@name}: on_error raised #{e.class}: #{e.message}, for the error #{error.class}: #{error.message}")
         end
       end
 

@@ -16,7 +16,7 @@ require_relative "reactor/outcome"
 require_relative "reactor/resource"
 
 module GoodJob
-  # Vendored from https://github.com/bensheldon/pebble_bed at commit 010b7606.
+  # Vendored from https://github.com/bensheldon/pebble_bed at commit 42dc26fc.
   #
   # A set of `Resource`s sharing one loop and one thread, started and stopped
   # together.
@@ -95,8 +95,13 @@ module GoodJob
     # Counts a start; the first start launches the loop and starts a generation of
     # every `Resource`. With a block, yields and then stops, waiting as `stop` does with
     # its default timeout.
+    #
+    # Raises WrongThreadError on the reactor thread, and does not count a start.
+    # There, a start during a stop would wait for a stop that waits for it.
     #: (?wait: bool) ?{ (Reactor) -> untyped } -> untyped
     def start(wait: true, &block)
+      raise WrongThreadError, "#{inspect} cannot start on its own reactor thread. Call start from another thread" if @loop.on_thread?
+
       @transition.synchronize do
         @starts += 1
         if @starts == 1

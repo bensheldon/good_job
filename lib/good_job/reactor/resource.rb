@@ -292,7 +292,12 @@ module GoodJob
             @loop.report_error(e)
           end
         end
-        @current = nil
+        # around_promotion can raise before the promotion. The generation is then
+        # still current, and must retire, or nothing finishes it.
+        if (current = @current)
+          retire(current)
+          @current = nil
+        end
         @retiring.dup.each { |generation| finish_drained(generation) }
         @reactor.check_finished
       end
@@ -434,10 +439,7 @@ module GoodJob
       #: (Generation? previous_generation, Generation? next_generation) -> void
       def promote(previous_generation, next_generation)
         reached = Middleware.call(@promotion_hooks, [previous_generation, next_generation]) do
-          if previous_generation && previous_generation.state == :current
-            previous_generation.state = :retiring
-            @retiring << previous_generation
-          end
+          retire(previous_generation) if previous_generation && previous_generation.state == :current
           @current = next_generation
           next_generation&.state = :current
           @last_promoted = next_generation
@@ -454,6 +456,12 @@ module GoodJob
         @faults = 0
         schedule_rotation(next_generation)
         finish_drained(previous_generation) if previous_generation
+      end
+
+      #: (Generation generation) -> void
+      def retire(generation)
+        generation.state = :retiring
+        @retiring << generation
       end
 
       #: (Generation generation, Symbol reason, ?Exception? error) -> void
@@ -499,8 +507,7 @@ module GoodJob
 
         if exclusive?
           @current = nil
-          generation.state = :retiring
-          @retiring << generation
+          retire(generation)
           @awaiting_finish = generation
           finish_drained(generation)
         else
