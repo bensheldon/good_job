@@ -524,7 +524,7 @@ module GoodJob
     # @param after Find jobs scheduled after this time. Defaults to now.
     # @param limit Number of future timestamps to return.
     # @param now_limit Number of past timestamps to return.
-    #: (?after: (DateTime | Time)?, ?limit: Integer?, ?now_limit: Integer?) -> Array[DateTime | Time]
+    #: (?after: (DateTime | Time | ActiveSupport::TimeWithZone)?, ?limit: Integer?, ?now_limit: Integer?) -> Array[Time | ActiveSupport::TimeWithZone]
     def self.next_scheduled_at(after: nil, limit: 100, now_limit: nil)
       query = unfinished.where(locked_by_id: nil).schedule_ordered
 

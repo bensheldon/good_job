@@ -50,6 +50,9 @@ platforms :ruby do
   gem "foreman"
   gem "gem-release"
   gem "github_changelog_generator", require: false
+  # Runtime type checking in specs (GOOD_JOB_TYPE_CHECK=1); see spec/support/rbs_type_check.rb.
+  # rbs-inline needs rbs 4, which needs Ruby 3.2.
+  gem "rbs-inline", require: false if RUBY_VERSION >= "3.2"
   gem "rdoc", require: false
   gem "warning"
 

@@ -38,7 +38,7 @@ module GoodJob
     # @param silent Whether to silence the logger.
     # @yield The block to run.
     # @return The block's return value.
-    #: [T] (?silent: bool) { () -> T } -> T
+    #: [T] (?silent: bool) { (?(Logger | ActiveSupport::BroadcastLogger)) -> T } -> T
     def self.with_logger_silenced(silent: true, &block)
       # Assign to a local variable, just in case it's modified in another thread concurrently
       logger = self.logger

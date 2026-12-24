@@ -955,13 +955,13 @@ RSpec.describe GoodJob::Job do
       let(:active_job) { TestJob.new }
 
       it 'does not return jobs after last scheduled at' do
-        described_class.enqueue(active_job, scheduled_at: '2021-05-14 09:33:16 +0200')
+        described_class.enqueue(active_job, scheduled_at: Time.zone.parse('2021-05-14 09:33:16 +0200'))
 
         expect(described_class.display_all.count).to eq(1)
       end
 
       it 'does not return jobs after last scheduled at and job id' do
-        described_class.enqueue(active_job, scheduled_at: '2021-05-14 09:33:16 +0200')
+        described_class.enqueue(active_job, scheduled_at: Time.zone.parse('2021-05-14 09:33:16 +0200'))
         job_id = described_class.last!.id
 
         expect(

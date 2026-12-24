@@ -22,7 +22,7 @@ module GoodJob
       @started_at = nil
       @mutex = Mutex.new
 
-      @shared_executor = GoodJob::SharedExecutor.new
+      @shared_executor = GoodJob::SharedExecutor.new #: GoodJob::SharedExecutor
       @tracker = GoodJob::CapsuleTracker.new(executor: @shared_executor)
       @lower_thread_priority = nil
 
@@ -31,8 +31,8 @@ module GoodJob
 
     # Start the capsule once. After a shutdown, {#restart} must be used to start again.
     # @param force Start the capsule even if it was shut down.
-    # @return Whether the capsule was started.
-    #: (?force: bool) -> bool?
+    # @return The time the capsule started, or +nil+ if it didn't start.
+    #: (?force: bool) -> (Time | ActiveSupport::TimeWithZone)?
     def start(force: false)
       return unless startable?(force: force)
 
@@ -81,8 +81,8 @@ module GoodJob
 
     # Shutdown and then start the capsule again.
     # @param timeout Seconds to wait for active threads.
-    # @return Whether the capsule was started.
-    #: (?timeout: Numeric | Module) -> bool?
+    # @return The time the capsule started, or +nil+ if it didn't start.
+    #: (?timeout: Numeric | Module) -> (Time | ActiveSupport::TimeWithZone)?
     def restart(timeout: NONE)
       raise ArgumentError, "Capsule#restart cannot be called with a timeout of nil" if timeout.nil?
 
@@ -108,7 +108,7 @@ module GoodJob
     # Whether the capsule has no active execution threads.
     # @param duration Seconds that the capsule must be idle.
     # @return Whether the capsule is idle
-    #: (?Numeric? duration) -> bool
+    #: (?(Numeric | ActiveSupport::Duration)? duration) -> bool
     def idle?(duration = nil)
       scheduler_stats = @multi_scheduler&.stats || {}
       is_idle = scheduler_stats.fetch(:active_execution_thread_count, 0).zero?

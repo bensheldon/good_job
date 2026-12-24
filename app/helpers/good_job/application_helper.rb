@@ -35,7 +35,7 @@ module GoodJob
     # @param url The URL to link the badge to, if any.
     # @param full Whether to show the full label instead of truncating it.
     # @return The badge HTML.
-    #: (GoodJob::Job job, String label, ?url: String?, ?full: bool) -> ActiveSupport::SafeBuffer
+    #: (GoodJob::Job job, String label, ?url: (String | Hash[Symbol, untyped])?, ?full: bool) -> ActiveSupport::SafeBuffer
     def job_label_badge(job, label, url: nil, full: false)
       claim = job.concurrency_claims.find { |job_claim| job_claim.label == label } if job.association(:concurrency_claims).loaded?
       state_name = claim&.state_name
@@ -99,7 +99,7 @@ module GoodJob
     # Formats a duration for display.
     # @param sec The duration in seconds.
     # @return The formatted duration, or +nil+ if there is no duration.
-    #: (Numeric | String | nil sec) -> String?
+    #: (Numeric | ActiveSupport::Duration | String | nil sec) -> String?
     def format_duration(sec)
       return unless sec
       return "" if sec.is_a?(String) # pg interval support added in Rails 6.1

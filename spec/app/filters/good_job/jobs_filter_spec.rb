@@ -3,7 +3,7 @@
 require 'rails_helper'
 
 RSpec.describe GoodJob::JobsFilter do
-  subject(:filter) { described_class.new(params) }
+  subject(:filter) { described_class.new(ActionController::Parameters.new(params)) }
 
   let(:params) { {} }
 
@@ -170,14 +170,14 @@ RSpec.describe GoodJob::JobsFilter do
     it 'paginates correctly when jobs share the same timestamp' do
       GoodJob::Job.update_all(created_at: Time.zone.parse('2024-01-01 12:00:00.500000')) # rubocop:disable Rails/SkipsModelValidations
 
-      first_page_filter = described_class.new(params.merge(limit: 2))
+      first_page_filter = described_class.new(ActionController::Parameters.new(params.merge(limit: 2)))
       first_page = first_page_filter.records.to_a
       expect(first_page.size).to eq 2
 
       next_params = first_page_filter.next_page_params
       expect(next_params[:after_id]).to be_present
 
-      second_page_filter = described_class.new(next_params.merge(limit: 10))
+      second_page_filter = described_class.new(ActionController::Parameters.new(next_params.merge(limit: 10)))
       second_page = second_page_filter.records.to_a
       expect(second_page).not_to be_empty
 
