@@ -376,7 +376,7 @@ module GoodJob
     # are only applicable inside the block passed to this method.
     # @param tags Extra tags to add to each tagged logger.
     # @yield Block to run with the tags applied.
-    #: (*String? tags) { () -> void } -> void
+    #: (*(String | Integer)? tags) { (?(Logger | ActiveSupport::BroadcastLogger)) -> void } -> void
     def tag_logger(*tags, &block)
       tags = tags.dup.unshift("GoodJob").compact
       good_job_tag = ["ActiveJob"].freeze

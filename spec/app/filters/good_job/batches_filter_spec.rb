@@ -3,7 +3,7 @@
 require 'rails_helper'
 
 RSpec.describe GoodJob::BatchesFilter do
-  subject(:filter) { described_class.new({}) }
+  subject(:filter) { described_class.new(ActionController::Parameters.new({})) }
 
   describe '#records' do
     it 'reuses the same relation for rendering and pagination' do

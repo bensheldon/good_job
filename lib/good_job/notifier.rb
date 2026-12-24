@@ -72,7 +72,7 @@ module GoodJob # :nodoc:
     # @param enable_listening Whether to LISTEN for messages.
     # @param capsule The capsule that owns this notifier.
     # @param executor The executor that runs the LISTEN thread.
-    #: (*untyped recipients, ?enable_listening: bool, ?capsule: GoodJob::Capsule, ?executor: Concurrent::ThreadPoolExecutor) -> void
+    #: (*untyped recipients, ?enable_listening: bool, ?capsule: GoodJob::Capsule, ?executor: Concurrent::ThreadPoolExecutor | GoodJob::SharedExecutor) -> void
     def initialize(*recipients, enable_listening: true, capsule: GoodJob.capsule, executor: Concurrent.global_io_executor)
       @recipients = Concurrent::Array.new(recipients)
       @enable_listening = enable_listening

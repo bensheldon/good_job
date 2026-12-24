@@ -37,7 +37,7 @@ module GoodJob
 
     # The storage backend for the current Rails version.
     # @return The isolated execution state or the current thread.
-    #: -> untyped
+    #: -> (singleton(ActiveSupport::IsolatedExecutionState) | Thread)
     def self.state
       if defined?(ActiveSupport::IsolatedExecutionState)
         ActiveSupport::IsolatedExecutionState
