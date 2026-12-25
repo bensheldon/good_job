@@ -1,0 +1,341 @@
+---
+vi:
+  good_job:
+    actions:
+      destroy: Xóa
+      discard: Loại bỏ
+      force_discard: Buộc loại bỏ
+      inspect: Xem chi tiết
+      reschedule: Lên lịch lại
+      retry: Thử lại
+    batches:
+      actions:
+        confirm_retry: Bạn có chắc muốn thử lại lô này không?
+        retry: Thử lại
+      index:
+        older_batches: Các lô cũ hơn
+        title: Lô tác vụ
+      jobs:
+        actions:
+          confirm_destroy: Bạn có chắc muốn xóa tác vụ này không?
+          confirm_discard: Bạn có chắc muốn loại bỏ tác vụ này không?
+          confirm_reschedule: Bạn có chắc muốn lên lịch lại tác vụ này không?
+          confirm_retry: Bạn có chắc muốn thử lại tác vụ này không?
+          destroy: Xóa tác vụ
+          discard: Loại bỏ tác vụ
+          reschedule: Lên lịch lại tác vụ
+          retry: Thử lại tác vụ
+          title: Thao tác
+        no_jobs_found: Không tìm thấy tác vụ nào.
+      retry:
+        notice: Đã thử lại lô
+      show:
+        attributes: Thuộc tính
+        batched_jobs: Các tác vụ trong lô
+        callback_jobs: Các tác vụ callback
+      table:
+        no_batches_found: Không tìm thấy lô nào.
+    cleaner:
+      index:
+        all: Tất cả
+        class: Lớp
+        exception: Ngoại lệ
+        grouped_by_class: Tác vụ bị loại bỏ theo lớp
+        grouped_by_exception: Tác vụ bị loại bỏ theo ngoại lệ
+        last_1_hour: 1 giờ qua
+        last_24_hours: 24 giờ qua
+        last_3_days: 3 ngày qua
+        last_3_hours: 3 giờ qua
+        last_7_days: 7 ngày qua
+        title: Dọn tác vụ bị loại bỏ
+        total: Tổng cộng
+    concurrency_claims:
+      states:
+        granted: Đã cấp
+        promoted: Được ưu tiên
+        waiting: Đang chờ
+    cron_entries:
+      actions:
+        confirm_disable: Bạn có chắc muốn tắt mục cron này không?
+        confirm_enable: Bạn có chắc muốn bật mục cron này không?
+        confirm_enqueue: Bạn có chắc muốn đưa mục cron này vào hàng đợi không?
+        disable: Tắt mục cron
+        enable: Bật mục cron
+        enqueue: Đưa mục cron vào hàng đợi ngay
+      disable:
+        notice: Đã tắt mục cron.
+      enable:
+        notice: Đã bật mục cron.
+      enqueue:
+        notice: Đã đưa mục cron vào hàng đợi.
+      index:
+        no_cron_schedules_found: Không tìm thấy lịch cron nào.
+        title: Lịch cron
+      show:
+        cron_entry_key: Khóa của mục cron
+    datetime:
+      distance_in_words:
+        about_x_hours:
+          one: khoảng 1 giờ
+          other: khoảng %{count} giờ
+        about_x_months:
+          one: khoảng 1 tháng
+          other: khoảng %{count} tháng
+        about_x_years:
+          one: khoảng 1 năm
+          other: khoảng %{count} năm
+        almost_x_years:
+          one: gần 1 năm
+          other: gần %{count} năm
+        half_a_minute: nửa phút
+        less_than_x_minutes:
+          one: chưa tới 1 phút
+          other: chưa tới %{count} phút
+        less_than_x_seconds:
+          one: chưa tới 1 giây
+          other: chưa tới %{count} giây
+        over_x_years:
+          one: hơn 1 năm
+          other: hơn %{count} năm
+        x_days:
+          one: 1 ngày
+          other: "%{count} ngày"
+        x_minutes:
+          one: 1 phút
+          other: "%{count} phút"
+        x_months:
+          one: 1 tháng
+          other: "%{count} tháng"
+        x_seconds:
+          one: 1 giây
+          other: "%{count} giây"
+        x_years:
+          one: 1 năm
+          other: "%{count} năm"
+    duration:
+      hours: "%{hour} giờ %{min} phút"
+      less_than_10_seconds: "%{sec} giây"
+      milliseconds: "%{ms} ms"
+      minutes: "%{min} phút %{sec} giây"
+      seconds: "%{sec} giây"
+    error_event:
+      discarded: Đã loại bỏ
+      handled: Đã xử lý
+      interrupted: Bị gián đoạn
+      retried: Đã thử lại
+      retry_stopped: Đã ngừng thử lại
+      unhandled: Chưa xử lý
+    helpers:
+      relative_time:
+        future: "%{time} nữa"
+        past: "%{time} trước"
+    jobs:
+      actions:
+        confirm_destroy: Bạn có chắc muốn xóa tác vụ này không?
+        confirm_discard: Bạn có chắc muốn loại bỏ tác vụ này không?
+        confirm_force_discard: Bạn có chắc muốn buộc loại bỏ tác vụ này không? Tác vụ sẽ được đánh dấu là đã loại bỏ nhưng nếu đang chạy thì không bị dừng, và sẽ không được thử lại khi gặp lỗi.
+        confirm_reschedule: Bạn có chắc muốn lên lịch lại tác vụ này không?
+        confirm_retry: Bạn có chắc muốn thử lại tác vụ này không?
+        destroy: Xóa tác vụ
+        discard: Loại bỏ tác vụ
+        force_discard: Buộc loại bỏ tác vụ
+        reschedule: Lên lịch lại tác vụ
+        retry: Thử lại tác vụ
+      destroy:
+        notice: Đã xóa tác vụ
+      discard:
+        notice: Đã loại bỏ tác vụ
+      executions:
+        application_trace: Trace của ứng dụng
+        full_trace: Trace đầy đủ
+        in_queue: trong hàng đợi
+        recovery: khôi phục
+        runtime: thời gian chạy
+        title: Các lần thực thi
+      force_discard:
+        notice: Đã buộc loại bỏ tác vụ. Tác vụ sẽ tiếp tục chạy nhưng không được thử lại khi gặp lỗi
+      index:
+        job_pagination: Phân trang tác vụ
+        older_jobs: Các tác vụ cũ hơn
+      reschedule:
+        notice: Đã lên lịch lại tác vụ
+      retry:
+        notice: Đã thử lại tác vụ
+      show:
+        jobs: Tác vụ
+      table:
+        actions:
+          apply_to_all:
+            one: Áp dụng cho 1 tác vụ.
+            other: Áp dụng cho tất cả %{count} tác vụ.
+          confirm_destroy_all: Bạn có chắc muốn xóa các tác vụ đã chọn không?
+          confirm_discard_all: Bạn có chắc muốn loại bỏ các tác vụ đã chọn không?
+          confirm_reschedule_all: Bạn có chắc muốn lên lịch lại các tác vụ đã chọn không?
+          confirm_retry_all: Bạn có chắc muốn thử lại các tác vụ đã chọn không?
+          destroy_all: Xóa tất cả
+          discard_all: Loại bỏ tất cả
+          reschedule_all: Lên lịch lại tất cả
+          retry_all: Thử lại tất cả
+          title: Thao tác
+        no_jobs_found: Không tìm thấy tác vụ nào.
+        toggle_actions: Mở hoặc đóng menu thao tác
+        toggle_all_jobs: Chọn hoặc bỏ chọn tất cả tác vụ
+    models:
+      batch:
+        created: Đã tạo
+        created_at: Tạo lúc
+        discarded: Đã loại bỏ
+        discarded_at: Loại bỏ lúc
+        enqueued: Đã vào hàng đợi
+        enqueued_at: Vào hàng đợi lúc
+        finished: Đã hoàn tất
+        finished_at: Hoàn tất lúc
+        jobs: Tác vụ
+        name: Tên
+      cron:
+        class: Lớp
+        last_run: Lần chạy gần nhất
+        next_scheduled: Lần chạy kế tiếp
+        schedule: Lịch
+        states:
+          active: Đang hoạt động
+          paused: Đã tạm dừng
+        status: Trạng thái
+      job:
+        arguments: Tham số
+        attempts: Số lần thử
+        concurrency_claims: Yêu cầu chạy đồng thời
+        labels: Nhãn
+        priority: Độ ưu tiên
+        queue: Hàng đợi
+    number:
+      format:
+        delimiter: "."
+        separator: ","
+      human:
+        decimal_units:
+          delimiter: "."
+          format: "%n %u"
+          precision: 3
+          separator: ","
+          units:
+            billion: T
+            million: Tr
+            quadrillion: Tr T
+            thousand: "N"
+            trillion: NT
+            unit: ''
+    pauses:
+      index:
+        confirm_pause: Bạn có chắc muốn tạm dừng %{value} không?
+        confirm_unpause: Bạn có chắc muốn tiếp tục %{value} không?
+        disabled: Tính năng Tạm dừng của GoodJob đang thử nghiệm và mặc định bị tắt vì có thể làm giảm hiệu năng. Để bật, hãy cấu hình
+        job_class: Lớp tác vụ
+        label: Nhãn
+        pause: Tạm dừng
+        queue: Hàng đợi
+        title: Tạm dừng
+        type: Loại tạm dừng
+        unpause: Tiếp tục
+        value: Giá trị
+    performance:
+      index:
+        chart_title: Tổng thời gian thực thi, tính bằng giây
+        chart_title_queue: Thời gian chờ trung bình trong hàng đợi, tính bằng giây
+        chart_title_total: Tổng thời gian trung bình, tính bằng giây
+        execution_latency: Thời gian thực thi
+        executions: Số lần thực thi
+        job_class: Lớp tác vụ
+        jobs: Tác vụ
+        no_executions: Không có lần thực thi nào trong khoảng thời gian này.
+        queue_latency: Thời gian chờ trong hàng đợi
+        queue_name: Tên hàng đợi
+        title: Hiệu năng
+        total_latency: Tổng thời gian
+      latency:
+        average: tb
+        maximum: lớn nhất
+        minimum: nhỏ nhất
+      metric:
+        chart_metric: Chỉ số của biểu đồ
+        metric_options:
+          execution: Thời gian thực thi
+          queue: Thời gian chờ trong hàng đợi
+          total: Tổng thời gian
+      range:
+        bucket_size:
+          days: "%{count} ngày"
+          hours: "%{count} giờ"
+          minutes: "%{count} phút"
+          months: "~%{count} tháng"
+          seconds: "%{count} giây"
+          years: "~%{count} năm"
+        chart_bucket_size: 'Độ rộng cột biểu đồ: %{size}'
+        custom_range: Tùy chỉnh
+        custom_range_hint: kéo trên biểu đồ
+        end_time: Thời điểm kết thúc
+        open_time_ranges: Mở danh sách khoảng thời gian
+        quick_ranges: Khoảng thời gian có sẵn
+        range_options:
+          1h: 1 giờ qua
+          24h: 24 giờ qua
+          6h: 6 giờ qua
+          7d: 7 ngày qua
+        reload_range: Tải lại dữ liệu hiệu năng
+        start_time: Thời điểm bắt đầu
+        time_range: Khoảng thời gian
+        time_zone: 'Múi giờ:'
+      show:
+        execution_chart_title: Thời gian thực thi
+        queue_chart_title: Thời gian chờ trong hàng đợi
+        slow: Chậm
+        title: Hiệu năng
+        total_chart_title: Tổng thời gian
+    processes:
+      index:
+        cron_enabled: Đã bật cron
+        no_good_job_processes_found: Không tìm thấy tiến trình GoodJob nào.
+        process: Tiến trình
+        schedulers: Bộ lập lịch
+        started: Đã khởi động
+        title: Tiến trình
+        updated: Đã cập nhật
+    shared:
+      boolean:
+        'false': Không
+        'true': Có
+      error: Lỗi
+      filter:
+        all: Tất cả
+        all_jobs: Tất cả tác vụ
+        all_queues: Tất cả hàng đợi
+        clear: Xóa bộ lọc
+        job_name: Tên tác vụ
+        label: Nhãn
+        placeholder: Tìm theo lớp, id tác vụ, tham số và nội dung lỗi.
+        queue_name: Tên hàng đợi
+        search: Tìm kiếm
+      navbar:
+        batches: Lô tác vụ
+        cleaner: Dọn tác vụ
+        cron_schedules: Cron
+        jobs: Tác vụ
+        live_poll: Tự động cập nhật
+        name: "GoodJob 👍"
+        pauses: Tạm dừng
+        performance: Hiệu năng
+        processes: Tiến trình
+        theme:
+          dark: Chế độ tối
+          light: Chế độ sáng
+      pending_migrations: GoodJob có migration cơ sở dữ liệu chưa chạy.
+      secondary_navbar:
+        inspiration: Đừng quên, bạn cũng đang làm rất tốt!
+        last_updated: Cập nhật lần cuối
+    status:
+      discarded: Đã loại bỏ
+      queued: Trong hàng đợi
+      retried: Đã thử lại
+      running: Đang chạy
+      scheduled: Đã lên lịch
+      succeeded: Thành công
