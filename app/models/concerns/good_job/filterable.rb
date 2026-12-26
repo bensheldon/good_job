@@ -1,8 +1,9 @@
-# typed: false
+# typed: true
 # frozen_string_literal: true
 
 module GoodJob
   # Shared methods for filtering Execution/Job records from the +good_jobs+ table.
+  # @requires_ancestor: ActiveRecord::Base
   module Filterable
     extend ActiveSupport::Concern
 
@@ -14,6 +15,7 @@ module GoodJob
     MAX_SEARCH_COLUMN_CHARS = 262_144
 
     included do
+      #: self as singleton(GoodJob::BaseRecord) & GoodJob::Filterable::ClassMethods
       # Get records in display order with optional keyset pagination.
       # @!method display_all(ordered_by: ["created_at", "desc"], after_at: nil, after_id: nil)
       # @!scope class
@@ -100,7 +102,11 @@ module GoodJob
       end)
     end
 
-    class_methods do
+    # @requires_ancestor: singleton(ActiveRecord::Base)
+    module ClassMethods
+      # Whether the database supports +websearch_to_tsquery+, which needs PostgreSQL 11 or later.
+      # The result is cached for the class.
+      #: -> bool
       def database_supports_websearch_to_tsquery?
         return @_database_supports_websearch_to_tsquery if defined?(@_database_supports_websearch_to_tsquery)
 

@@ -3,7 +3,7 @@
 require 'rails_helper'
 
 RSpec.describe GoodJob::ProbeServer::ClusterHealthcheckMiddleware do
-  let(:app) { instance_double(Proc, call: nil) }
+  let(:app) { instance_double(Proc, call: [404, {}, []]) }
   let(:supervisor) { instance_double(GoodJob::Supervisor, started?: started, connected?: connected) }
   let(:started) { true }
   let(:connected) { true }

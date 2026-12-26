@@ -19,6 +19,7 @@ module GoodJob
 
     # Generates incremental migration files unless they already exist.
     # All migrations should be idempotent e.g. +add_index+ is guarded with +if_index_exists?+
+    #: -> void
     def update_migration_files
       migration_templates = Dir.children(File.join(TEMPLATES, 'migrations')).sort
       migration_templates.each do |template_file|
@@ -29,6 +30,8 @@ module GoodJob
 
     private
 
+    # The migration version for the current Rails version, e.g. +[7.1]+.
+    #: -> String
     def migration_version
       "[#{ActiveRecord::VERSION::STRING.to_f}]"
     end

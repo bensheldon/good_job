@@ -7,6 +7,8 @@ module GoodJob # :nodoc:
   class JobPerformer
     # Metrics for the scheduler.
     class Metrics
+      # Create a new set of metrics with all counters at zero.
+      #: () -> void
       def initialize
         @mutex = Mutex.new
         @empty_executions = Concurrent::AtomicFixnum.new
@@ -17,39 +19,44 @@ module GoodJob # :nodoc:
       end
 
       # Increments number of failed executions.
-      # @return [Integer]
+      # @return The new count of failed executions.
+      #: () -> Integer
       def increment_errored_executions
         @execution_at = Time.current
         @errored_executions.increment
       end
 
       # Increments number of succeeded executions.
-      # @return [Integer]
+      # @return The new count of succeeded executions.
+      #: () -> Integer
       def increment_succeeded_executions
         @execution_at = Time.current
         @succeeded_executions.increment
       end
 
       # Increments number of dequeue attempts with no executions.
-      # @return [Integer]
+      # @return The new count of empty executions.
+      #: () -> Integer
       def increment_empty_executions
         @empty_executions.increment
       end
 
-      # Last time a job was executed (started or finished).
-      # @return [Time, nil]
+      # Record the current time as the last time a job started or finished.
+      # @return The current time.
+      #: () -> (ActiveSupport::TimeWithZone | Time)
       def touch_execution_at
         @execution_at = Time.current
       end
 
-      # Last time the queue was checked for jobs.
-      # @return [Time, nil]
+      # Record the current time as the last time the queue was checked for jobs.
+      # @return The current time.
+      #: () -> (ActiveSupport::TimeWithZone | Time)
       def touch_check_queue_at
         @check_queue_at = Time.current
       end
 
       # All metrics in a Hash.
-      # @return [Hash]
+      #: () -> Hash[Symbol, untyped]
       def to_h
         {
           empty_executions_count: @empty_executions.value,
@@ -63,7 +70,7 @@ module GoodJob # :nodoc:
       end
 
       # Reset counters.
-      # @return [void]
+      #: () -> void
       def reset
         @empty_executions.value = 0
         @errored_executions.value = 0

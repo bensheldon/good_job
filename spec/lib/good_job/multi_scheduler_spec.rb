@@ -46,6 +46,19 @@ RSpec.describe GoodJob::MultiScheduler do
         expect(elephants_scheduler.send(:performer).send(:parsed_queues)).to eq({ include: ["elephant"] })
       end
 
+      it "runs every queue when the queues before the thread count are blank" do
+        configuration = GoodJob::Configuration.new({ queues: ':5; :3' })
+        multi_scheduler = described_class.from_configuration(configuration)
+
+        expect(multi_scheduler.schedulers.map { |scheduler| scheduler.stats.slice(:queues, :max_threads) }).to eq(
+          [
+            { queues: '*', max_threads: 5 },
+            { queues: '*', max_threads: 3 },
+          ]
+        )
+        expect(multi_scheduler.schedulers.map { |scheduler| scheduler.send(:performer).send(:parsed_queues) }).to all(eq({ all: true }))
+      end
+
       it "serves every pipe-delimited subprocess pool when running in a single process" do
         configuration = GoodJob::Configuration.new({ queues: 'elephant:2|mice:3' })
         multi_scheduler = described_class.from_configuration(configuration)

@@ -3,7 +3,7 @@
 require 'rails_helper'
 
 RSpec.describe GoodJob::ScheduledByQueueChart do
-  subject(:chart) { described_class.new(GoodJob::JobsFilter.new({})) }
+  subject(:chart) { described_class.new(GoodJob::JobsFilter.new(ActionController::Parameters.new({}))) }
 
   describe "#data" do
     it "returns a hash of chart configuration and data" do
@@ -15,6 +15,15 @@ RSpec.describe GoodJob::ScheduledByQueueChart do
       create_job(queue_name: "alpha", scheduled_at: 1.hour.ago)
 
       expect(chart.data.dig(:data, :datasets).pluck(:label)).to eq(%w[alpha zebra])
+    end
+
+    it "counts jobs without a queue name under [none]" do
+      create_job(queue_name: nil, scheduled_at: 1.hour.ago)
+
+      datasets = chart.data.dig(:data, :datasets)
+
+      expect(datasets.pluck(:label)).to eq([GoodJob::BaseFilter::EMPTY])
+      expect(datasets.first[:data].compact).to eq([1])
     end
   end
 

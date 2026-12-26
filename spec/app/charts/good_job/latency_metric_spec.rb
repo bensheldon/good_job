@@ -5,8 +5,8 @@ require 'rails_helper'
 RSpec.describe GoodJob::LatencyMetric do
   describe ".from_params" do
     it "selects a metric by its key" do
-      expect(described_class.from_params(chart: "queue")).to be_a(described_class::Queue)
-      expect(described_class.from_params(chart: "execution")).to be_a(described_class::Execution)
+      expect(described_class.from_params(ActionController::Parameters.new(chart: "queue"))).to be_a(described_class::Queue)
+      expect(described_class.from_params(ActionController::Parameters.new(chart: "execution"))).to be_a(described_class::Execution)
     end
 
     it "reads the key out of request parameters, which arrive string-keyed" do
@@ -24,7 +24,7 @@ RSpec.describe GoodJob::LatencyMetric do
         { chart: nil },
         {},
       ].each do |params|
-        expect(described_class.from_params(params)).to be_a(described_class::Execution)
+        expect(described_class.from_params(ActionController::Parameters.new(params))).to be_a(described_class::Execution)
       end
     end
   end

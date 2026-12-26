@@ -506,6 +506,29 @@ RSpec.describe 'Batches' do
     end
   end
 
+  describe 'callback job that Active Job enqueues after commit while GoodJob expects it not to', skip: !ActiveRecord.respond_to?(:after_all_transactions_commit) do
+    before do
+      stub_const 'LateCallbackJob', Class.new(ActiveJob::Base) { def perform(*) = nil }
+      if Rails.gem_version < Gem::Version.new('8.0.0.alpha')
+        # Rails 7.2 lets the queue adapter decide for any value other than :always or :never
+        LateCallbackJob.enqueue_after_transaction_commit = false
+        allow(GoodJob.configuration).to receive(:enqueue_after_transaction_commit).and_return(true)
+      elsif Rails.gem_version >= Gem::Version.new('8.1.0.alpha')
+        # Rails 8.1 defers for any truthy value, including :never
+        LateCallbackJob.enqueue_after_transaction_commit = :never
+      end
+    end
+
+    it 'keeps the batch_callback_id on the callback job', skip: !ActiveRecord.respond_to?(:after_all_transactions_commit) || Rails.gem_version.between?(Gem::Version.new('8.0.0.alpha'), Gem::Version.new('8.1.0.alpha')) do
+      batch = GoodJob::Batch.new(on_finish: 'LateCallbackJob', callback_queue_name: 'callbacks')
+      batch.enqueue { TestJob.perform_later }
+
+      GoodJob.perform_inline('default')
+
+      expect(GoodJob::Job.where(job_class: 'LateCallbackJob').pluck(:batch_callback_id)).to eq [batch.id]
+    end
+  end
+
   describe 'Batch.enqueue_all' do
     it 'executes jobs and fires callbacks for all batches' do
       batch_1 = GoodJob::Batch.new(on_finish: "BatchCallbackJob")
@@ -574,6 +597,99 @@ RSpec.describe 'Batches' do
       expect(reloaded.properties).to eq({ user: 'Alice' })
       expect(reloaded).to be_finished
     end
+  end
+
+  describe 'enqueueing concurrency-limited jobs inline' do
+    let(:adapter) { GoodJob::Adapter.new(execution_mode: :inline) }
+
+    before do
+      allow(GoodJob.deprecator).to receive(:warn)
+      stub_const 'JOBS_SEEN', []
+      stub_const 'LimitedJob', (Class.new(ActiveJob::Base) do
+        include GoodJob::ActiveJobExtensions::Concurrency
+
+        good_job_control_concurrency_with(total_limit: 1, key: -> { arguments.first })
+
+        def perform(_key)
+          nil
+        end
+      end)
+      stub_const 'BatchCallbackJob', (Class.new(ActiveJob::Base) do
+        def perform(batch, _options)
+          JOBS_SEEN << GoodJob::Job.where(batch_id: batch.id).count
+        end
+      end)
+    end
+
+    # Concurrency-limited jobs are enqueued one at a time, and inline each one finishes before the next is enqueued.
+    it 'runs callbacks of a re-enqueued batch after all of its jobs are added' do
+      batch = GoodJob::Batch.enqueue(on_finish: "BatchCallbackJob") { TestJob.perform_later }
+      expect(JOBS_SEEN).to eq [1]
+
+      batch.enqueue([LimitedJob.new('a'), LimitedJob.new('b')])
+
+      expect(JOBS_SEEN).to eq [1, 3]
+    end
+
+    it 'runs callbacks of an enqueue_all batch after all of its jobs are added' do
+      pending 'enqueue_all marks the batch enqueued before it adds concurrency-limited jobs (#1941)'
+
+      GoodJob::Batch.enqueue_all([[GoodJob::Batch.new(on_finish: "BatchCallbackJob"), [LimitedJob.new('a'), LimitedJob.new('b')]]])
+
+      expect(JOBS_SEEN).to eq [2]
+    end
+
+    it 'finishes an enqueue_all batch when concurrency limits reject all of its jobs' do
+      pending 'enqueue_all does not check a batch whose jobs were all rejected (#1941)'
+
+      LimitedJob.set(wait: 1.hour).perform_later('a')
+      batch = GoodJob::Batch.new(on_finish: "BatchCallbackJob")
+      GoodJob::Batch.enqueue_all([[batch, [LimitedJob.new('a')]]])
+
+      expect(JOBS_SEEN).to eq [0]
+    end
+  end
+
+  describe 'discarding a job from the dashboard' do
+    it 'finishes the batch when it was the last unfinished job' do
+      pending 'discard_job does not check the batch (#1941)'
+
+      batch = GoodJob::Batch.enqueue { TestJob.perform_later }
+      GoodJob::Job.find_by(batch_id: batch.id).discard_job("Discarded manually")
+
+      expect(batch.reload).to have_attributes(discarded_at: be_present, finished_at: be_present)
+    end
+
+    it 'does not leave the batch succeeded after its other jobs finish' do
+      pending 'discard_job does not mark the batch discarded (#1941)'
+
+      batch = GoodJob::Batch.enqueue do
+        TestJob.perform_later
+        TestJob.perform_later
+      end
+      GoodJob::Job.where(batch_id: batch.id).first.discard_job("Discarded manually")
+      GoodJob.perform_inline
+
+      expect(batch.reload).to have_attributes(discarded_at: be_present, finished_at: be_present)
+    end
+  end
+
+  it 'finishes a batch that a running job was moved into from another thread' do
+    pending 'known limitation: the worker checks the batch the job was in when it started (#1941)'
+
+    stub_const 'MOVE_JOB', []
+    stub_const 'MovingJob', (Class.new(ActiveJob::Base) do
+      def perform
+        Thread.new { Rails.application.executor.wrap { MOVE_JOB.first.call } }.join
+      end
+    end)
+    job = MovingJob.perform_later
+    batch = GoodJob::Batch.new
+    MOVE_JOB << -> { batch.enqueue([job]) }
+
+    GoodJob.perform_inline
+
+    expect(batch.reload).to be_finished
   end
 
   describe 'callback job class that enqueues after transaction commit', skip: !ActiveRecord.respond_to?(:after_all_transactions_commit) do

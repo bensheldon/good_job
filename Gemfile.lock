@@ -12,10 +12,16 @@ PATH
   remote: .
   specs:
     good_job (4.24.3)
+      actionpack (>= 6.1.0)
       activejob (>= 6.1.0)
+      activemodel (>= 6.1.0)
       activerecord (>= 6.1.0)
+      activesupport (>= 6.1.0)
       concurrent-ruby (>= 1.3.1)
       fugit (>= 1.11.0)
+      globalid
+      i18n
+      rack
       railties (>= 6.1.0)
       thor (>= 1.0.0)
 
@@ -434,6 +440,9 @@ GEM
       logger
       prism (>= 1.6.0)
       tsort
+    rbs-inline (0.14.0)
+      prism (>= 0.29)
+      rbs (~> 4.0)
     rdoc (8.1.0)
       erb
       prism (>= 1.6.0)
@@ -625,6 +634,7 @@ DEPENDENCIES
   rack-mini-profiler
   rails (~> 8.1.4)
   rbs (= 4.1.0.pre.2)
+  rbs-inline
   rbtrace!
   rdoc
   rspec-rails

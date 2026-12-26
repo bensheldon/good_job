@@ -12,6 +12,11 @@ module GoodJob # :nodoc:
   # SystemdService doesn't do anything.
   #
   class SystemdService
+    # Reports errors from the watchdog task.
+    # @param _time The time the task ran.
+    # @param _output The task's return value.
+    # @param thread_error The error raised by the task, if any.
+    #: (Time _time, untyped _output, Exception? thread_error) -> void
     def self.task_observer(_time, _output, thread_error) # :nodoc:
       return if !thread_error || thread_error.is_a?(Concurrent::CancelledOperationError)
 
@@ -20,12 +25,14 @@ module GoodJob # :nodoc:
     end
 
     # Indicates whether the service is actively notifying systemd's watchdog.
+    #: () -> bool
     def notifying?
       @watchdog&.running? || false
     end
 
     # Notify systemd that the process is ready. If the service is configured in
     # systemd to use the watchdog, this will also start pinging the watchdog.
+    #: () -> void
     def start
       GoodJob::SdNotify.ready
       run_watchdog
@@ -35,6 +42,7 @@ module GoodJob # :nodoc:
     # Useful when the shutdown is driven elsewhere and the process only needs to
     # tell systemd that it has begun; calling it more than once, or calling
     # {#stop} afterwards, only notifies systemd once.
+    #: () -> void
     def stopping
       return if @stopping
 
@@ -46,10 +54,12 @@ module GoodJob # :nodoc:
     # if currently doing so. If given a block, it will wait for the block to
     # complete before stopping watchdog notifications, so systemd has a clear
     # indication when graceful shutdown started and finished.
-    def stop
+    # @yield Runs before the watchdog stops.
+    #: () ?{ () -> void } -> void
+    def stop(&block)
       stopping
 
-      yield if block_given?
+      yield if block
 
       @watchdog&.kill
       @watchdog&.wait_for_termination
@@ -57,6 +67,9 @@ module GoodJob # :nodoc:
 
     private
 
+    # Starts pinging the watchdog if systemd has enabled it.
+    # @return Whether the watchdog was started.
+    #: () -> bool
     def run_watchdog
       return false unless GoodJob::SdNotify.watchdog?
 
@@ -73,6 +86,9 @@ module GoodJob # :nodoc:
       true
     end
 
+    # The watchdog interval configured by systemd.
+    # @return The interval in seconds, or 0.0 if the watchdog is not enabled.
+    #: () -> Float
     def watchdog_interval
       return 0.0 unless GoodJob::SdNotify.watchdog?
 

@@ -1,4 +1,4 @@
-# typed: false
+# typed: true
 # frozen_string_literal: true
 
 module GoodJob # :nodoc:
@@ -17,6 +17,7 @@ module GoodJob # :nodoc:
     ].freeze
 
     included do
+      #: self as singleton(GoodJob) & GoodJob::LifecycleHooks::ClassMethods
       # @!attribute [rw] _lifecycle_hooks
       #   @!scope class
       #   Registered lifecycle hook blocks, keyed by event name.
@@ -24,15 +25,17 @@ module GoodJob # :nodoc:
       mattr_accessor :_lifecycle_hooks, default: EVENTS.index_with { [] }
     end
 
-    class_methods do
+    # Class methods added to the GoodJob module.
+    # @requires_ancestor: singleton(GoodJob)
+    module ClassMethods
       # Register a block to run once in the supervisor, before it forks any
       # subprocess (cluster mode only). Use it to release resources the
       # subprocesses must not inherit, such as open database connections.
-      # @yield [void]
-      # @return [void]
+      # @yield Runs in the supervisor before it forks.
       # @example Close a Redis connection before forking
       #   # config/initializers/good_job.rb
       #   GoodJob.before_supervisor_fork { Redis.current.close }
+      #: () { () -> void } -> void
       def before_supervisor_fork(&block)
         register_lifecycle_hook(:before_supervisor_fork, &block)
       end
@@ -40,18 +43,20 @@ module GoodJob # :nodoc:
       # Register a block to run in each subprocess after it is forked, before
       # its capsule starts (cluster mode only). Use it to re-establish resources
       # that cannot be shared across a fork.
-      # @yield [void]
-      # @return [void]
+      # @yield Runs in each subprocess before its capsule starts.
       # @example Reconnect to Redis in each subprocess
       #   # config/initializers/good_job.rb
       #   GoodJob.before_subprocess_boot { Redis.current.reconnect }
+      #: () { () -> void } -> void
       def before_subprocess_boot(&block)
         register_lifecycle_hook(:before_subprocess_boot, &block)
       end
 
       # @!visibility private
-      # @param event [Symbol]
-      # @return [void]
+      # Register a block to run for a lifecycle event.
+      # @param event The lifecycle event, one of {EVENTS}.
+      # @raise [ArgumentError] if the event is unknown.
+      #: (Symbol event) { () -> void } -> void
       def register_lifecycle_hook(event, &block)
         raise ArgumentError, "Unknown GoodJob lifecycle event: #{event.inspect}" unless EVENTS.include?(event)
 
@@ -62,8 +67,8 @@ module GoodJob # :nodoc:
       # Runs every block registered for +event+ in registration order, isolating
       # and reporting errors so a misbehaving hook cannot wedge the supervisor or
       # a subprocess.
-      # @param event [Symbol]
-      # @return [void]
+      # @param event The lifecycle event, one of {EVENTS}.
+      #: (Symbol event) -> void
       def run_lifecycle_hooks(event)
         _lifecycle_hooks.fetch(event).each do |block|
           block.call
@@ -75,7 +80,7 @@ module GoodJob # :nodoc:
       # Removes every registered lifecycle hook, including GoodJob's built-in
       # connection-management defaults. Primarily useful for resetting global
       # state between tests.
-      # @return [void]
+      #: () -> void
       def clear_lifecycle_hooks
         self._lifecycle_hooks = EVENTS.index_with { [] }
       end

@@ -2,13 +2,19 @@
 # frozen_string_literal: true
 
 module GoodJob
+  # Chart of job latencies over time, grouped by job class.
   class PerformanceIndexChart < BaseChart
+    # @param range The time range to chart.
+    # @param metric The latency metric to chart.
+    #: (?GoodJob::PerformanceRange range, ?GoodJob::LatencyMetric::Base metric) -> void
     def initialize(range = GoodJob::PerformanceRange.new, metric = GoodJob::LatencyMetric.default)
       super()
       @range = range
       @metric = metric
     end
 
+    # Chart.js configuration for job latencies by job class.
+    #: -> Hash[Symbol, untyped]
     def data
       binds = @range.time_series_binds
       bucket_sql = @range.time_series_bucket_sql(
@@ -56,7 +62,7 @@ module GoodJob
         timestamp_values << timestamp
         timestamps << @range.canonical_timestamp(timestamp)
         job_names.each do |job_class|
-          value = values.find { |d| d['job_class'] == job_class }&.[]('value')
+          value = values.find { |d| (d['job_class'] || BaseFilter::EMPTY) == job_class }&.[]('value')
           seconds = value ? ActiveSupport::Duration.parse(value).to_f : @metric.empty_value
           (hash[job_class] ||= []) << seconds
         end
@@ -67,8 +73,7 @@ module GoodJob
         type: "line",
         data: {
           labels: labels,
-          datasets: jobs_data.map do |job_class, data|
-            label = job_class || '(none)'
+          datasets: jobs_data.map do |label, data|
             {
               label: label,
               data: data,

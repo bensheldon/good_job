@@ -3,11 +3,15 @@
 
 module GoodJob
   class ScheduledByQueueChart < BaseChart
+    # @param filter The filter whose query selects the jobs to chart.
+    #: (GoodJob::BaseFilter filter) -> void
     def initialize(filter)
       super()
       @filter = filter
     end
 
+    # Chart.js data for scheduled jobs per hour, grouped by queue.
+    #: () -> Hash[Symbol, untyped]
     def data
       binds = start_end_binds
       start_time, end_time = binds.map(&:value)
@@ -53,7 +57,7 @@ module GoodJob
       queues_data = executions_data.to_a.group_by { |d| d['timestamp'] }.each_with_object({}) do |(timestamp, values), hash|
         labels << timestamp.in_time_zone.strftime('%H:%M')
         queue_names.each do |queue_name|
-          (hash[queue_name] ||= []) << values.find { |d| d['queue_name'] == queue_name }&.[]('count')
+          (hash[queue_name] ||= []) << values.find { |d| (d['queue_name'] || BaseFilter::EMPTY) == queue_name }&.[]('count')
         end
       end
 
@@ -61,8 +65,7 @@ module GoodJob
         type: "line",
         data: {
           labels: labels,
-          datasets: queues_data.map do |queue, data|
-            label = queue || '(none)'
+          datasets: queues_data.map do |label, data|
             {
               label: label,
               data: data,

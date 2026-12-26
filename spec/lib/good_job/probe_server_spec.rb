@@ -197,6 +197,49 @@ RSpec.describe GoodJob::ProbeServer do
     end
   end
 
+  describe 'IPv6' do
+    [nil, :webrick].each do |probe_handler|
+      context "with probe_handler #{probe_handler.inspect}" do
+        let(:probe_server) { described_class.new(port: port, handler: probe_handler) }
+
+        after { probe_server.stop }
+
+        it 'accepts both IPv4 and IPv6 connections' do
+          skip "IPv6 is not available" unless Socket.ip_address_list.any?(&:ipv6_loopback?)
+
+          probe_server.start
+          wait_until(max: 1) { expect(probe_server).to be_running }
+
+          expect(Net::HTTP.get('127.0.0.1', '/', port)).to eq("OK")
+          expect(Net::HTTP.get('::1', '/', port)).to eq("OK")
+        end
+      end
+    end
+
+    it 'falls back to IPv4 when IPv6 is not available' do
+      allow(TCPServer).to receive(:new).and_call_original
+      allow(TCPServer).to receive(:new).with('::', port).and_raise(Errno::EAFNOSUPPORT)
+      probe_server = described_class.new(port: port)
+      probe_server.start
+
+      expect(Net::HTTP.get('127.0.0.1', '/', port)).to eq("OK")
+    ensure
+      probe_server&.stop
+    end
+
+    it 'keeps serving IPv4 when WEBrick cannot listen on IPv6' do
+      allow(Socket).to receive(:tcp_server_sockets).and_call_original
+      allow(Socket).to receive(:tcp_server_sockets).with('::', port).and_raise(Errno::EADDRINUSE)
+      probe_server = described_class.new(port: port, handler: :webrick)
+      probe_server.start
+      wait_until(max: 1) { expect(probe_server).to be_running }
+
+      expect(Net::HTTP.get('127.0.0.1', '/', port)).to eq("OK")
+    ensure
+      probe_server&.stop
+    end
+  end
+
   describe '#close_socket' do
     it 'is a no-op when the server was never started' do
       expect { described_class.new(port: port).close_socket }.not_to raise_error

@@ -14,9 +14,11 @@ module GoodJob
     thread_mattr_accessor :current_buffer
 
     # Capture jobs to a buffer. Pass either a block, or specific Active Jobs to be buffered.
-    # @param active_jobs [Array<ActiveJob::Base>] Active Jobs to be buffered.
-    # @param queue_adapter Override the jobs implicit queue adapter with an explicit one.
-    # @return [nil, Array<ActiveJob::Base>] The ActiveJob instances that have been buffered; nil if no active buffer
+    # @param active_jobs Active Jobs to be buffered.
+    # @param queue_adapter Queue adapter to use instead of each job's own adapter.
+    # @yield Jobs enqueued in the block are buffered.
+    # @return The ActiveJob instances that have been buffered; nil if no active buffer
+    #: (?(ActiveJob::Base | Array[ActiveJob::Base])? active_jobs, ?queue_adapter: untyped) ?{ () -> void } -> (Array[ActiveJob::Base] | bool)?
     def self.capture(active_jobs = nil, queue_adapter: nil, &block)
       raise(ArgumentError, "Use either the block form or the argument form, not both") if block && active_jobs
 
@@ -30,8 +32,10 @@ module GoodJob
     end
 
     # Capture jobs to a buffer and enqueue them all at once; or enqueue the current buffer.
-    # @param active_jobs [Array<ActiveJob::Base>] Active Jobs to be enqueued.
-    # @return [Array<ActiveJob::Base>] The ActiveJob instances that have been captured; check provider_job_id to confirm enqueued.
+    # @param active_jobs Active Jobs to be enqueued.
+    # @yield Jobs enqueued in the block are buffered, then enqueued together.
+    # @return The ActiveJob instances that have been captured; check provider_job_id to confirm enqueued.
+    #: (?(ActiveJob::Base | Array[ActiveJob::Base])? active_jobs) ?{ () -> void } -> Array[ActiveJob::Base]?
     def self.enqueue(active_jobs = nil, &block)
       raise(ArgumentError, "Use either the block form or the argument form, not both") if block && active_jobs
 
@@ -51,8 +55,9 @@ module GoodJob
     end
 
     # Temporarily unset the current buffer; used to enqueue buffered jobs.
-    # @return [void]
-    def self.unbuffer
+    # @yield Code that runs without a current buffer.
+    #: { () -> void } -> void
+    def self.unbuffer(&block)
       original_buffer = current_buffer
       self.current_buffer = nil
       yield
@@ -60,12 +65,17 @@ module GoodJob
       self.current_buffer = original_buffer
     end
 
+    # Collects Active Jobs and their queue adapters so they can be enqueued together.
     class Buffer
+      #: -> void
       def initialize
         @values = []
       end
 
-      def capture
+      # Make this the current buffer while the block runs.
+      # @yield Jobs enqueued in the block are added to this buffer.
+      #: { () -> void } -> void
+      def capture(&block)
         original_buffer = Bulk.current_buffer
         Bulk.current_buffer = self
         yield
@@ -73,6 +83,12 @@ module GoodJob
         Bulk.current_buffer = original_buffer
       end
 
+      # Add Active Jobs to the buffer.
+      # @param active_jobs Active Jobs to add.
+      # @param queue_adapter Queue adapter to use instead of each job's own adapter.
+      # @raise [ArgumentError] if a value is not an Active Job.
+      # @raise [GoodJob::Bulk::Error] if a job has no queue adapter.
+      #: (untyped active_jobs, ?queue_adapter: untyped) -> bool
       def add(active_jobs, queue_adapter: nil)
         new_pairs = Array(active_jobs).map do |active_job|
           raise ArgumentError, "Expected an ActiveJob::Base instance, got #{active_job.class}" unless active_job.is_a?(ActiveJob::Base)
@@ -87,6 +103,8 @@ module GoodJob
         true
       end
 
+      # Enqueue all buffered jobs, in bulk where the queue adapter allows it.
+      #: -> void
       def enqueue
         Bulk.unbuffer do
           active_jobs_by_queue_adapter.each do |adapter, jobs|
@@ -94,7 +112,7 @@ module GoodJob
 
             if adapter.respond_to?(:enqueue_all)
               unbulkable_jobs, bulkable_jobs = jobs.partition do |job|
-                job.respond_to?(:good_job_enqueue_concurrency_controlled?) && job.good_job_enqueue_concurrency_controlled?
+                job.try(:good_job_enqueue_concurrency_controlled?)
               end
               adapter.enqueue_all(bulkable_jobs) if bulkable_jobs.any?
               ActiveSupport::Notifications.instrument("enqueue_jobs_individually.good_job", { jobs: unbulkable_jobs }) if unbulkable_jobs.any?
@@ -111,6 +129,8 @@ module GoodJob
         end
       end
 
+      # Buffered Active Jobs grouped by their queue adapter.
+      #: -> Hash[untyped, Array[ActiveJob::Base]]
       def active_jobs_by_queue_adapter
         @values.each_with_object({}) do |(job, adapter), memo|
           memo[adapter] ||= []
@@ -118,6 +138,8 @@ module GoodJob
         end
       end
 
+      # Buffered Active Jobs.
+      #: -> Array[ActiveJob::Base]
       def active_jobs
         @values.map(&:first)
       end

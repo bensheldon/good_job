@@ -15,12 +15,18 @@ module GoodJob
 
     attr_reader :executor
 
+    #: -> void
     def initialize
       @mutex = Mutex.new
 
       register_instance
     end
 
+    # Post a task to the executor, creating the executor if it is not running.
+    # @param args Arguments passed to the task.
+    # @yield The task to run.
+    # @return Whether the task was accepted, or +nil+ if there is no executor.
+    #: (*untyped args) { (*untyped) -> void } -> bool?
     def post(*args, &task)
       unless running?
         @mutex.synchronize do
@@ -33,24 +39,26 @@ module GoodJob
       @executor&.post(*args, &task)
     end
 
+    # Whether the executor is running.
+    #: -> bool?
     def running?
       @executor&.running?
     end
 
     # Tests whether the scheduler is shutdown and no tasks are running.
-    # @return [Boolean, nil]
+    #: -> bool?
     def shutdown?
       @executor.nil? || (@executor.shutdown? && !@executor.shuttingdown?)
     end
 
     # Shut down the SharedExecutor.
     # Use {#shutdown?} to determine whether threads have stopped.
-    # @param timeout [Numeric, nil] Seconds to wait for active threads.
+    # @param timeout Seconds to wait for active threads.
     #   * +nil+, the scheduler will trigger a shutdown but not wait for it to complete.
     #   * +-1+, the scheduler will wait until the shutdown is complete.
     #   * +0+, the scheduler will immediately shutdown and stop any threads.
     #   * A positive number will wait that many seconds before stopping any remaining active threads.
-    # @return [void]
+    #: (?timeout: Numeric?) -> void
     def shutdown(timeout: -1)
       return if @executor.nil? || (@executor.shutdown? && !@executor.shuttingdown?)
 
@@ -65,6 +73,9 @@ module GoodJob
       end
     end
 
+    # Restart the SharedExecutor.
+    # @param timeout Seconds to wait for active threads; shares same values as {#shutdown}.
+    #: (?timeout: Numeric?) -> void
     def restart(timeout: -1)
       shutdown(timeout: timeout) if running?
       create_executor
@@ -72,6 +83,7 @@ module GoodJob
 
     private
 
+    #: -> void
     def create_executor
       register_instance
       @executor = Concurrent::ThreadPoolExecutor.new(
