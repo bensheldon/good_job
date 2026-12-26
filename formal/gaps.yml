@@ -123,28 +123,6 @@
     Needs no fault. The README says that `add` adds a job without running the
     batch's callbacks again.
 
-- id: reenqueue-keeps-enqueued-at
-  title: Enqueuing a batch again can run its callbacks before the new jobs are added.
-  cause: code
-  properties: [NoCallbacksWhileFilling]
-  issue: "#1941, comment of 2026-12-22 (acatighera)"
-  notes: >-
-    Needs no fault. Batch#enqueue resets the batch in one transaction, adds the
-    jobs, and sets enqueued_at in a second transaction. The reset keeps
-    enqueued_at, so a pass in between finds the batch enqueued with no
-    unfinished jobs. A regression from #1454. #1953 fixes it, and #1957
-    includes that fix.
-
-- id: stale-batch-retry
-  title: Batch#retry on an instance that was not reloaded does not reset the batch.
-  cause: code
-  properties: [JobsFinishedRecorded]
-  issue: "#1941, comment of 2026-12-22"
-  notes: >-
-    Needs no fault. Rails writes only the columns that changed in memory, and
-    an instance from before the discard holds nil already. The jobs are
-    retried, and the batch stays discarded and finished. #1957 fixes it.
-
 - id: reenqueue-clears-discard
   title: Enqueuing a batch again clears discarded_at while one of its jobs is still discarded.
   cause: code
@@ -157,16 +135,6 @@
     next stage runs on_success. The fix is for that reset never to clear
     discarded_at, and to set it if a job of the batch is discarded, in the
     same transaction and under the batch's lock. #1957 does not change this.
-
-- id: first-enqueue-forgets-discard
-  title: The first enqueue of a batch forgets a job that was discarded while the batch was filled.
-  cause: code
-  properties: [SuccessMeansNoneDiscarded]
-  issue: "#1941, comment of 2026-12-22"
-  notes: >-
-    Needs no fault. A batch that `add` saved goes through the same reset as one
-    that is enqueued again, and the reset clears discarded_at. on_success then
-    runs. From #1454. #1957 fixes it.
 
 - id: dashboard-discard-skips-batch
   title: Discarding a job from the dashboard never checks its batch.

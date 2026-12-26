@@ -45,7 +45,7 @@ RSpec.describe "A batch that changes after it is created" do # rubocop:disable R
   context "when inline" do
     let(:mode) { :inline }
 
-    it "runs no callback before an enqueue again has added its jobs", gap: "reenqueue-keeps-enqueued-at" do
+    it "runs no callback before an enqueue again has added its jobs" do
       batch = GoodJob::Batch.enqueue(**callbacks) { OkJob.perform_later }
       batch.reload
       batch.enqueue([LimitedJob.new("a"), LimitedJob.new("b")])
@@ -77,7 +77,7 @@ RSpec.describe "A batch that changes after it is created" do # rubocop:disable R
   end
 
   # JobsFinishedRecorded. Batch#retry on an instance that was loaded before the job was discarded.
-  it "is reset by a retry on an instance that was not reloaded", gap: "stale-batch-retry" do
+  it "is reset by a retry on an instance that was not reloaded" do
     batch = GoodJob::Batch.enqueue(**callbacks) { FailOnceJob.perform_later }
     GoodJob.perform_inline
     batch.retry
@@ -88,7 +88,7 @@ RSpec.describe "A batch that changes after it is created" do # rubocop:disable R
   end
 
   # SuccessMeansNoneDiscarded. A job is discarded while the batch is filled with add.
-  it "keeps a discard from before its first enqueue", gap: "first-enqueue-forgets-discard" do
+  it "keeps a discard from before its first enqueue" do
     batch = GoodJob::Batch.new(**callbacks)
     batch.add { FailJob.perform_later }
     GoodJob.perform_inline("default")

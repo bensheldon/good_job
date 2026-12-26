@@ -318,9 +318,9 @@ The specification expects these things that today's code does not do. Each is a 
 3. A recurring task makes a pass over each unfinished batch, and it inserts the callback jobs that are due.
 4. `on_discard` waits until the batch has been enqueued.
 5. A job that was added after the batch's jobs had finished changes nothing.
-6. The reset of `Batch#enqueue` clears `enqueued_at`. #1953 does this.
-7. `Batch#retry` writes every column of its reset, whatever the instance holds. #1957 does this.
-8. The reset of `Batch#enqueue` sets `discarded_at` if a job of the batch is discarded, with one query under the batch's lock, and never clears it. Today it clears it. #1957 keeps a discard from while the batch was filled, on the first enqueue only.
+6. The reset of `Batch#enqueue` clears `enqueued_at`. Today's code does this, since #1953.
+7. `Batch#retry` writes every column of its reset, whatever the instance holds. Today's code does this, since #1957.
+8. The reset of `Batch#enqueue` sets `discarded_at` if a job of the batch is discarded, with one query under the batch's lock, and never clears it. Today it clears it when the batch is enqueued again. Since #1957 it keeps a discard from while the batch was filled, on the first enqueue.
 9. `Job#discard_job` records the discard on the batch and makes a pass, like a worker.
 10. `Batch.enqueue_all` sets `enqueued_at` after it has added every job, and then makes a pass.
 11. A worker makes its pass on the batch that the job is in when it finishes.
