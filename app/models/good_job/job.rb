@@ -92,9 +92,9 @@ module GoodJob
     scope :finished_before, ->(timestamp) { where(arel_table['finished_at'].lteq(bind_value('finished_at', timestamp, ActiveRecord::Type::DateTime))) }
 
     # First execution will run in the future
-    scope :scheduled, -> { where(finished_at: nil).where(arel_table['scheduled_at'].gt(bind_value('scheduled_at', Time.current, ActiveRecord::Type::DateTime))).where(params_execution_count.lt(2)) }
+    scope :scheduled, -> { where(finished_at: nil).where(arel_table['scheduled_at'].gt(bind_value('scheduled_at', Time.current, ActiveRecord::Type::DateTime))).where(error: nil) }
     # Execution errored, will run in the future
-    scope :retried, -> { where(finished_at: nil).where(arel_table['scheduled_at'].gt(bind_value('scheduled_at', Time.current, ActiveRecord::Type::DateTime))).where(params_execution_count.gt(1)) }
+    scope :retried, -> { where(finished_at: nil).where(arel_table['scheduled_at'].gt(bind_value('scheduled_at', Time.current, ActiveRecord::Type::DateTime))).where.not(error: nil) }
     # Immediate/Scheduled time to run has passed, waiting for an available thread run
     scope :queued, -> { where(performed_at: nil, finished_at: nil).where(arel_table['scheduled_at'].lteq(bind_value('scheduled_at', Time.current, ActiveRecord::Type::DateTime))) }
     # Advisory locked and executing
@@ -283,28 +283,10 @@ module GoodJob
         end
       end
 
-      # Arel node that extracts a JSON attribute as text.
-      # @param json The JSON column or expression.
-      # @param attr Name of the attribute to extract.
-      #: (Arel::Attributes::Attribute json, String attr) -> Arel::Nodes::Grouping
-      def json_string(json, attr)
-        Arel::Nodes::Grouping.new(Arel::Nodes::InfixOperation.new('->>', json, Arel::Nodes.build_quoted(attr)))
-      end
-
       # Arel attribute for the +job_class+ column.
       #: -> Arel::Attributes::Attribute
       def params_job_class
         arel_table[:job_class]
-      end
-
-      # Arel node for the execution count in +serialized_params+, cast to an integer.
-      #: -> Arel::Nodes::InfixOperation
-      def params_execution_count
-        Arel::Nodes::InfixOperation.new(
-          '::',
-          json_string(arel_table['serialized_params'], 'executions'),
-          Arel.sql('integer')
-        )
       end
 
       # Whether the migration that adds the unfinished jobs index has run.
