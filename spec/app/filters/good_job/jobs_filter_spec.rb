@@ -62,8 +62,8 @@ RSpec.describe GoodJob::JobsFilter do
   describe '#states' do
     it 'is a valid result' do
       expect(filter.states).to eq({
-                                    "scheduled" => 1,
-                                    "retried" => 0,
+                                    "scheduled" => 0,
+                                    "retried" => 1,
                                     "queued" => 1,
                                     "running" => 1,
                                     "succeeded" => 1,
