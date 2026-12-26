@@ -134,7 +134,9 @@ describe GoodJob::JobsController do
       end
 
       it 'finishes a batch whose jobs are all discarded' do
-        batch = GoodJob::Batch.enqueue(Array.new(2) { ExampleJob.new.set(wait: 1.hour) }, on_discard: "ExampleJob", on_success: "ExampleJob", on_finish: "ExampleJob")
+        batch = GoodJob::Batch.enqueue(on_discard: "ExampleJob", on_success: "ExampleJob", on_finish: "ExampleJob") do
+          2.times { ExampleJob.set(wait: 1.hour).perform_later }
+        end
 
         put good_job.mass_update_jobs_path, params: { mass_action: 'discard', job_ids: batch._record.jobs.ids }
 

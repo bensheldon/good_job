@@ -861,7 +861,7 @@ RSpec.describe 'Batches' do
       it 'runs callbacks after the discard commits' do
         stub_const 'OPEN_TRANSACTIONS', []
         BatchCallbackJob.before_perform { OPEN_TRANSACTIONS << GoodJob::Job.connection.transaction_open? }
-        batch = GoodJob::Batch.enqueue([FlakyJob.new('a').set(wait: 1.hour)], **callbacks)
+        batch = GoodJob::Batch.enqueue(**callbacks) { FlakyJob.set(wait: 1.hour).perform_later('a') }
 
         job_named('a').discard_job("Discarded manually")
 
