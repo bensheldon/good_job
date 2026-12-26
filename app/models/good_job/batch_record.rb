@@ -69,14 +69,15 @@ module GoodJob
     # and enqueues the matching callback jobs.
     # @param job The job that just finished, if any.
     # @param lock Whether to take an advisory lock on the batch.
-    #: (?GoodJob::Job? job, ?lock: bool) -> void
-    def _continue_discard_or_finish(job = nil, lock: true)
+    # @param check_discarded Whether to query for discarded jobs that the batch doesn't know about.
+    #: (?GoodJob::Job? job, ?lock: bool, ?check_discarded: bool) -> void
+    def _continue_discard_or_finish(job = nil, lock: true, check_discarded: false)
       job_discarded = job && job.finished_at.present? && job.error.present?
       buffer = GoodJob::Adapter::InlineBuffer.capture do
         advisory_lock_maybe(lock) do
           reload
 
-          if job_discarded && !discarded_at
+          if !discarded_at && (job_discarded || (check_discarded && jobs.discarded.exists?))
             update(discarded_at: Time.current)
 
             discard_job_class = on_discard.presence&.constantize
@@ -98,6 +99,19 @@ module GoodJob
       end
 
       buffer.call
+    end
+
+    # Reopens the batch after its jobs were retried, so that it finishes and runs its callbacks again.
+    # It stays discarded while any of its jobs is. The caller must hold the batch's lock.
+    #: () -> void
+    def _reopen_after_retry
+      update_attributes = { finished_at: nil }
+      update_attributes[:jobs_finished_at] = nil if self.class.jobs_finished_at_migrated?
+      unless jobs.discarded.exists?
+        discarded_at_will_change! # write it even if this instance is stale
+        update_attributes[:discarded_at] = nil
+      end
+      update!(update_attributes)
     end
 
     class PropertySerializer

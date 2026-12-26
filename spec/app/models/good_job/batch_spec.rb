@@ -465,8 +465,6 @@ describe GoodJob::Batch do
     end
 
     it 'does not run on_success or repeat on_discard when re-enqueued while one of its jobs is still discarded' do
-      pending 'enqueue clears discarded_at even if a job in the batch is still discarded'
-
       batch = described_class.enqueue(on_discard: "CallbackJob", on_success: "CallbackJob", on_finish: "CallbackJob") { DiscardOnceJob.perform_later }
       GoodJob.perform_inline
       expect(callback_events(batch)).to contain_exactly(:discard, :finish)

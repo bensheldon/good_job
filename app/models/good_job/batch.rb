@@ -271,8 +271,7 @@ module GoodJob
 
             update_attributes = { enqueued_at: nil, finished_at: nil }
             update_attributes[:jobs_finished_at] = nil if GoodJob::BatchRecord.jobs_finished_at_migrated?
-            # Keep a discard that happened while the batch was being filled, before it was first enqueued.
-            update_attributes[:discarded_at] = nil if record.enqueued_at
+            # Don't clear discarded_at. Only retrying the discarded jobs does.
             record.update!(**update_attributes)
           end
         end
@@ -287,7 +286,7 @@ module GoodJob
               record.update!(enqueued_at: Time.current)
 
               # During inline execution, this could enqueue and execute further jobs
-              record._continue_discard_or_finish(lock: false)
+              record._continue_discard_or_finish(lock: false, check_discarded: true)
             end
           end
         end
@@ -357,20 +356,13 @@ module GoodJob
         buffer = GoodJob::Adapter::InlineBuffer.capture do
           record.transaction do
             record.with_advisory_lock(function: "pg_advisory_xact_lock") do
+              record.jobs.discarded.each(&:_retry_job)
+
               # Write the columns even if this instance is stale and they already look nil.
-              record.discarded_at_will_change!
               record.jobs_finished_at_will_change! if GoodJob::BatchRecord.jobs_finished_at_migrated?
               record.finished_at_will_change!
-
-              update_attributes = { discarded_at: nil, finished_at: nil }
-              update_attributes[:jobs_finished_at] = nil if GoodJob::BatchRecord.jobs_finished_at_migrated?
-              record.update!(update_attributes)
-
-              discarded_jobs = record.jobs.discarded
-              Job.defer_after_commit_maybe(discarded_jobs) do
-                discarded_jobs.each(&:retry_job)
-                record._continue_discard_or_finish(lock: false)
-              end
+              record._reopen_after_retry
+              record._continue_discard_or_finish(lock: false)
             end
           end
         end
