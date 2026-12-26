@@ -269,8 +269,10 @@ module GoodJob
             record.jobs_finished_at_will_change! if GoodJob::BatchRecord.jobs_finished_at_migrated?
             record.finished_at_will_change!
 
-            update_attributes = { enqueued_at: nil, discarded_at: nil, finished_at: nil }
+            update_attributes = { enqueued_at: nil, finished_at: nil }
             update_attributes[:jobs_finished_at] = nil if GoodJob::BatchRecord.jobs_finished_at_migrated?
+            # Keep a discard that happened while the batch was being filled, before it was first enqueued.
+            update_attributes[:discarded_at] = nil if record.enqueued_at
             record.update!(**update_attributes)
           end
         end
@@ -346,6 +348,11 @@ module GoodJob
         buffer = GoodJob::Adapter::InlineBuffer.capture do
           record.transaction do
             record.with_advisory_lock(function: "pg_advisory_xact_lock") do
+              # Write the columns even if this instance is stale and they already look nil.
+              record.discarded_at_will_change!
+              record.jobs_finished_at_will_change! if GoodJob::BatchRecord.jobs_finished_at_migrated?
+              record.finished_at_will_change!
+
               update_attributes = { discarded_at: nil, finished_at: nil }
               update_attributes[:jobs_finished_at] = nil if GoodJob::BatchRecord.jobs_finished_at_migrated?
               record.update!(update_attributes)
