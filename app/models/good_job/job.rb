@@ -773,8 +773,8 @@ module GoodJob
     # Retry a job that has errored and been discarded.
     # This action will create a new {Execution} record for the job.
     # If the job is in a batch, the batch is reopened and its callbacks run again.
-    # @return The new Active Job instance for the retry.
-    #: -> ActiveJob::Base?
+    # @return The new Active Job instance for the retry, or +false+ if an enqueue callback aborted it.
+    #: -> (ActiveJob::Base | false)?
     def retry_job
       Rails.application.executor.wrap do
         with_batch_lock do
@@ -788,8 +788,8 @@ module GoodJob
     # Retries the job without reopening its batch.
     # The caller must hold the batch's lock, and wrap this in the Rails executor.
     # @!visibility private
-    # @return The new Active Job instance for the retry.
-    #: -> ActiveJob::Base?
+    # @return The new Active Job instance for the retry, or +false+ if an enqueue callback aborted it.
+    #: -> (ActiveJob::Base | false)?
     def _retry_job
       with_appropriate_lock do |reloaded|
         reload unless reloaded
