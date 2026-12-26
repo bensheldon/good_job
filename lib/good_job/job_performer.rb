@@ -86,7 +86,7 @@ module GoodJob
     # @param after future jobs scheduled after this time
     # @param limit number of future timestamps to return
     # @param now_limit number of past timestamps to return
-    #: (?after: (DateTime | Time)?, ?limit: Integer?, ?now_limit: Integer?) -> Array[DateTime | Time]
+    #: (?after: (DateTime | Time | ActiveSupport::TimeWithZone)?, ?limit: Integer?, ?now_limit: Integer?) -> Array[Time | ActiveSupport::TimeWithZone]
     def next_at(after: nil, limit: nil, now_limit: nil)
       job_query.next_scheduled_at(after: after, limit: limit, now_limit: now_limit)
     end

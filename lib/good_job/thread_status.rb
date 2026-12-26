@@ -18,8 +18,8 @@ module GoodJob
       end
 
       # Whether the current job execution thread is shutting down
-      # (the opposite of running).
-      #: -> bool
+      # (the opposite of running). Returns +nil+ when the thread has no scheduler.
+      #: -> bool?
       def current_thread_shutting_down?
         scheduler = GoodJob::SafeState[:good_job_scheduler]
         scheduler && !scheduler.running?

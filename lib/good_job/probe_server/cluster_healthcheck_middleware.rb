@@ -1,6 +1,8 @@
 # typed: true
 # frozen_string_literal: true
 
+require "rack"
+
 module GoodJob
   class ProbeServer
     # Rack middleware that answers health checks for a {GoodJob::Supervisor} in

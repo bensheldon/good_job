@@ -249,7 +249,7 @@ module GoodJob
     # Round a time down to the start of its interval, in UTC.
     # @param time The time to round.
     # @param interval The interval in seconds.
-    #: (ActiveSupport::TimeWithZone time, ?Integer interval) -> ActiveSupport::TimeWithZone
+    #: (Time | ActiveSupport::TimeWithZone time, ?Integer interval) -> Time
     def align_time(time, interval = interval_seconds)
       # JRuby can misreport rational epochs for extreme years even when integer seconds are correct.
       (time - (time.to_i % interval) - time.to_time.subsec).utc
@@ -475,13 +475,13 @@ module GoodJob
     end
 
     # Start of the last time series bucket.
-    #: -> ActiveSupport::TimeWithZone
+    #: -> Time
     def series_end_time
       align_time(end_time - Rational(1, 1_000_000))
     end
 
     # Start of the first time series bucket.
-    #: -> ActiveSupport::TimeWithZone
+    #: -> Time
     def series_start_time
       align_time(start_time)
     end

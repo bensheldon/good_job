@@ -1,7 +1,8 @@
 # typed: true
 # frozen_string_literal: true
 
-require 'active_job/arguments'
+require "active_job/arguments"
+require "json"
 
 module GoodJob
   class BatchRecord < BaseRecord

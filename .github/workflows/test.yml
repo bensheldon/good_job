@@ -118,7 +118,8 @@ jobs:
           - { ruby: "4.0", gemfile: rails_8.0, pg: 18 }
           # Rails 8.1 (requires Ruby >= 3.2)
           - { ruby: 3.2, gemfile: rails_8.1, pg: 18 }
-          - { ruby: "4.0", gemfile: rails_8.1, pg: 18 }
+          # Also checks the RBS signature comments at runtime (spec/support/rbs_type_check.rb)
+          - { ruby: "4.0", gemfile: rails_8.1, pg: 18, type_check: true }
           # Rails head (requires Ruby >= 3.3)
           - { ruby: 3.3, gemfile: rails_head, pg: 18 }
           - { ruby: "4.0", gemfile: rails_head, pg: 18 }
@@ -137,6 +138,7 @@ jobs:
       BUNDLE_PATH: vendor/bundle
       BUNDLE_WITHOUT: debug:lint:demo:production
       RAILS_LOG_TO_STDOUT: false
+      GOOD_JOB_TYPE_CHECK: ${{ matrix.type_check && '1' || '' }}
     services:
       postgres:
         image: postgres:${{ matrix.pg }}

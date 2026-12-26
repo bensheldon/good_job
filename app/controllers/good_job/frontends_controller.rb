@@ -1,6 +1,8 @@
 # typed: true
 # frozen_string_literal: true
 
+require "action_controller"
+
 module GoodJob
   class FrontendsController < ActionController::Base # rubocop:disable Rails/ApplicationController
     protect_from_forgery with: :exception

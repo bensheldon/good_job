@@ -5,6 +5,7 @@ require 'rails_helper'
 RSpec.describe GoodJob::Supervisor do
   let(:configuration) { GoodJob::Configuration.new({ subprocesses: 2 }) }
   let(:supervisor) { described_class.new(configuration) }
+  let(:recipe) { instance_double(GoodJob::Configuration) }
 
   def track_subprocess(pid)
     supervisor.instance_variable_get(:@subprocesses)[pid] = GoodJob::Supervisor::SubprocessHandle.new(pid: pid, recipe: configuration)
@@ -12,23 +13,23 @@ RSpec.describe GoodJob::Supervisor do
 
   describe GoodJob::Supervisor::SubprocessHandle do
     it 'stores the pid, index, recipe, and restart count' do
-      handle = described_class.new(pid: 123, index: 1, recipe: :recipe, restart_count: 2)
+      handle = described_class.new(pid: 123, index: 1, recipe: recipe, restart_count: 2)
 
       expect(handle.pid).to eq(123)
       expect(handle.index).to eq(1)
-      expect(handle.recipe).to eq(:recipe)
+      expect(handle.recipe).to eq(recipe)
       expect(handle.restart_count).to eq(2)
     end
 
     it 'reports a small, non-negative uptime immediately after being forked' do
-      handle = described_class.new(pid: 123, recipe: :recipe)
+      handle = described_class.new(pid: 123, recipe: recipe)
 
       expect(handle.uptime).to be >= 0
       expect(handle.uptime).to be < 1
     end
 
     describe '#connected?' do
-      let(:handle) { described_class.new(pid: 1, recipe: :recipe) }
+      let(:handle) { described_class.new(pid: 1, recipe: recipe) }
       let(:now) { GoodJob::Supervisor.monotonic }
 
       it 'is not connected until it has reported readiness' do
@@ -94,14 +95,14 @@ RSpec.describe GoodJob::Supervisor do
 
   describe '#restart_count_after' do
     it 'increments the count for a subprocess that exited before it was healthy' do
-      handle = GoodJob::Supervisor::SubprocessHandle.new(pid: 1, recipe: :r, restart_count: 2)
+      handle = GoodJob::Supervisor::SubprocessHandle.new(pid: 1, recipe: recipe, restart_count: 2)
       allow(handle).to receive(:uptime).and_return(GoodJob::Supervisor::MIN_HEALTHY_UPTIME - 1)
 
       expect(supervisor.send(:restart_count_after, handle)).to eq(3)
     end
 
     it 'resets the count once a subprocess has run long enough to be healthy' do
-      handle = GoodJob::Supervisor::SubprocessHandle.new(pid: 1, recipe: :r, restart_count: 5)
+      handle = GoodJob::Supervisor::SubprocessHandle.new(pid: 1, recipe: recipe, restart_count: 5)
       allow(handle).to receive(:uptime).and_return(GoodJob::Supervisor::MIN_HEALTHY_UPTIME + 1)
 
       expect(supervisor.send(:restart_count_after, handle)).to eq(0)

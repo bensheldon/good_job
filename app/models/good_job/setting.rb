@@ -14,7 +14,7 @@ module GoodJob
     # Whether a cron entry is enabled.
     # @param key Key of the cron entry.
     # @param default Whether the cron entry is enabled when no setting exists for it.
-    #: (String | Symbol key, ?default: bool) -> bool
+    #: (String | Symbol key, ?default: bool?) -> bool
     def self.cron_key_enabled?(key, default: true)
       if default
         cron_disabled = find_by(key: CRON_KEYS_DISABLED)&.value || []
@@ -28,7 +28,7 @@ module GoodJob
     # Whether each of several cron entries is enabled, using one query per setting.
     # @param keys_with_defaults Pairs of cron entry key and whether it is enabled by default.
     # @return Whether each cron entry is enabled, keyed by cron entry key.
-    #: (Array[[String | Symbol, bool]] keys_with_defaults) -> Hash[String, bool]
+    #: (Array[[String | Symbol, bool?]] keys_with_defaults) -> Hash[String, bool]
     def self.cron_keys_enabled(keys_with_defaults)
       cron_disabled = find_by(key: CRON_KEYS_DISABLED)&.value || []
       cron_enabled = find_by(key: CRON_KEYS_ENABLED)&.value || []

@@ -1,6 +1,9 @@
 # typed: true
 # frozen_string_literal: true
 
+require "action_controller"
+require "securerandom"
+
 module GoodJob
   # Base controller for the GoodJob Dashboard.
   class ApplicationController < ActionController::Base

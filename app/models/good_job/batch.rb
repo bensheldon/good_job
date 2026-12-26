@@ -1,6 +1,11 @@
 # typed: true
 # frozen_string_literal: true
 
+require "active_support/core_ext/module/attribute_accessors_per_thread"
+require "global_id"
+require "securerandom"
+require "set"
+
 module GoodJob
   # NOTE: This class delegates to {GoodJob::BatchRecord} and is intended to be the public interface for Batches.
   class Batch
@@ -264,7 +269,7 @@ module GoodJob
             record.jobs_finished_at_will_change! if GoodJob::BatchRecord.jobs_finished_at_migrated?
             record.finished_at_will_change!
 
-            update_attributes = { discarded_at: nil, finished_at: nil }
+            update_attributes = { enqueued_at: nil, discarded_at: nil, finished_at: nil }
             update_attributes[:jobs_finished_at] = nil if GoodJob::BatchRecord.jobs_finished_at_migrated?
             record.update!(**update_attributes)
           end

@@ -1,12 +1,14 @@
 # typed: true
 # frozen_string_literal: true
 
-require 'active_support/core_ext/module/attribute_accessors_per_thread'
+require "active_support/core_ext/module/attribute_accessors_per_thread"
 require "concurrent/array"
-require 'concurrent/atomic/atomic_boolean'
+require "concurrent/atomic/atomic_boolean"
 require "concurrent/atomic/atomic_fixnum"
 require "concurrent/atomic/event"
 require "concurrent/scheduled_task"
+require "json"
+require "monitor"
 require "good_job/notifier/process_heartbeat"
 
 module GoodJob # :nodoc:
@@ -70,7 +72,7 @@ module GoodJob # :nodoc:
     # @param enable_listening Whether to LISTEN for messages.
     # @param capsule The capsule that owns this notifier.
     # @param executor The executor that runs the LISTEN thread.
-    #: (*untyped recipients, ?enable_listening: bool, ?capsule: GoodJob::Capsule, ?executor: Concurrent::ThreadPoolExecutor) -> void
+    #: (*untyped recipients, ?enable_listening: bool, ?capsule: GoodJob::Capsule, ?executor: Concurrent::ThreadPoolExecutor | GoodJob::SharedExecutor) -> void
     def initialize(*recipients, enable_listening: true, capsule: GoodJob.capsule, executor: Concurrent.global_io_executor)
       @recipients = Concurrent::Array.new(recipients)
       @enable_listening = enable_listening

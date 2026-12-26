@@ -13,7 +13,7 @@ module GoodJob
 
     # Batches are not filtered, so this returns the base query.
     # @param _filtered_params Ignored.
-    #: (?untyped _filtered_params) -> ActiveRecord::Relation
+    #: (?ActionController::Parameters _filtered_params) -> ActiveRecord::Relation
     def filtered_query(_filtered_params = params)
       base_query
     end

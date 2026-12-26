@@ -45,7 +45,7 @@ module GoodJob
     # @param class Extra CSS classes for the +svg+ element.
     # @param options HTML attributes for the +svg+ element.
     # @return HTML for the icon.
-    #: (String name, ?class: String?, **untyped options) -> ActiveSupport::SafeBuffer
+    #: (String | Symbol name, ?class: String?, **untyped options) -> ActiveSupport::SafeBuffer
     def render_icon(name, class: nil, **options)
       tag.svg(viewBox: "0 0 16 16", class: "svg-icon #{binding.local_variable_get(:class)}", **options) do
         tag.use(fill: "currentColor", href: "#{icons_path}##{name}")

@@ -44,11 +44,18 @@ Gem::Specification.new do |spec|
 
   spec.required_ruby_version = ">= 3.0.0"
 
-  spec.add_dependency "activejob", ">= 6.1.0"
-  spec.add_dependency "activerecord", ">= 6.1.0"
+  rails_version = ">= 6.1.0"
+  spec.add_dependency "actionpack", rails_version
+  spec.add_dependency "activejob", rails_version
+  spec.add_dependency "activemodel", rails_version
+  spec.add_dependency "activerecord", rails_version
+  spec.add_dependency "activesupport", rails_version
   spec.add_dependency "concurrent-ruby", ">= 1.3.1"
   spec.add_dependency "fugit", ">= 1.11.0"
-  spec.add_dependency "railties", ">= 6.1.0"
+  spec.add_dependency "globalid"
+  spec.add_dependency "i18n"
+  spec.add_dependency "rack"
+  spec.add_dependency "railties", rails_version
   spec.add_dependency "thor", ">= 1.0.0"
 
   spec.add_development_dependency "capybara"

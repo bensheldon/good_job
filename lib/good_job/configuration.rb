@@ -1,7 +1,10 @@
 # typed: true
 # frozen_string_literal: true
 
+require "active_model"
+require "active_record"
 require "active_support/core_ext/numeric/time"
+require "json"
 
 require_relative "configuration/validator"
 

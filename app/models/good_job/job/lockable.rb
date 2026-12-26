@@ -52,7 +52,7 @@ module GoodJob
         # @param lock_type Lock type identifier
         # @yield The claimed record, or nil if none found
         # @return The return value of the block
-        #: [R] (locked_by_id: String, locked_at: Time, lock_type: String | Symbol) ?{ (GoodJob::Job?) -> R } -> R
+        #: [R] (locked_by_id: String, locked_at: Time | ActiveSupport::TimeWithZone, lock_type: String | Symbol) ?{ (GoodJob::Job?) -> R } -> R
         def with_skip_locked_claim(locked_by_id:, locked_at:, lock_type:, &block)
           with_row_lock_claim(locked_by_id: locked_by_id, locked_at: locked_at, lock_type: lock_type, &block)
         end
@@ -67,7 +67,7 @@ module GoodJob
         # @param lock_type Lock type identifier
         # @yield The claimed record, or nil if none found
         # @return The return value of the block
-        #: [R] (locked_by_id: String, locked_at: Time, lock_type: String | Symbol) ?{ (GoodJob::Job?) -> R } -> R
+        #: [R] (locked_by_id: String, locked_at: Time | ActiveSupport::TimeWithZone, lock_type: String | Symbol) ?{ (GoodJob::Job?) -> R } -> R
         def with_hybrid_lock_claim(locked_by_id:, locked_at:, lock_type:, &block)
           with_row_lock_claim(locked_by_id: locked_by_id, locked_at: locked_at, lock_type: lock_type, advisory: true, &block)
         end
@@ -81,7 +81,7 @@ module GoodJob
         # @param advisory Whether to also take a session-level advisory lock
         # @yield The claimed record, or nil if none found
         # @return The return value of the block
-        #: [R] (locked_by_id: String, locked_at: Time, lock_type: String | Symbol, ?advisory: bool) ?{ (GoodJob::Job?) -> R } -> R
+        #: [R] (locked_by_id: String, locked_at: Time | ActiveSupport::TimeWithZone, lock_type: String | Symbol, ?advisory: bool) ?{ (GoodJob::Job?) -> R } -> R
         def with_row_lock_claim(locked_by_id:, locked_at:, lock_type:, advisory: false, &block)
           raise ArgumentError, "Must provide a block" unless block
 
@@ -131,7 +131,7 @@ module GoodJob
         # @param locked_by_id The process UUID that claimed the job
         # @param locked_at When the job was claimed
         # @return Whether the claim was released.
-        #: (GoodJob::Job record, locked_by_id: String, locked_at: Time) -> bool
+        #: (GoodJob::Job record, locked_by_id: String, locked_at: Time | ActiveSupport::TimeWithZone) -> bool
         def release_lock_claim(record, locked_by_id:, locked_at:)
           attempts = 0
           begin

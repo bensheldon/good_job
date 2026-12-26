@@ -4,6 +4,7 @@
 require "concurrent/atomic/atomic_boolean"
 require "concurrent/errors"
 require "concurrent/scheduled_task"
+require "securerandom"
 
 module GoodJob # :nodoc:
   # CapsuleTracker save a record in the database and periodically refreshes it. The intention is to
@@ -181,14 +182,14 @@ module GoodJob # :nodoc:
 
     private
 
-    # Seconds to wait before refreshing the process record.
-    #: -> Float
+    # How long to wait before refreshing the process record.
+    #: -> ActiveSupport::Duration
     def task_interval
       GoodJob::Process::STALE_INTERVAL + jitter
     end
 
     # Random extra delay that spreads out refreshes across processes.
-    #: -> Float
+    #: -> ActiveSupport::Duration
     def jitter
       GoodJob::Process::STALE_INTERVAL * 0.1 * Kernel.rand
     end
