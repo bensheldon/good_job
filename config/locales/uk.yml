@@ -67,6 +67,7 @@ uk:
       enable:
         notice: Cron-запис був увімкнений.
       enqueue:
+        alert: Cron-запис не був запущений.
         notice: Cron-запис був запущений.
       index:
         no_cron_schedules_found: Cron-розклади не знайдені.

@@ -67,6 +67,7 @@ tr:
       enable:
         notice: Cron girişi etkinleştirildi.
       enqueue:
+        alert: Cron girişi kuyruğa eklenmedi.
         notice: Cron girişi kuyruğa eklendi.
       index:
         no_cron_schedules_found: Planlanmış Cron bulunamadı.

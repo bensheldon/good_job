@@ -67,6 +67,7 @@ ru:
       enable:
         notice: Задача Cron включена.
       enqueue:
+        alert: Задача Cron не поставлена в очередь.
         notice: Задача Cron поставлена в очередь.
       index:
         no_cron_schedules_found: Расписания cron не найдены.

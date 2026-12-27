@@ -42,6 +42,20 @@ describe GoodJob::CronEntriesController do
         post good_job.enqueue_cron_entry_path(cron_key: 'example')
       end.to change(GoodJob::Job, :count).by(1)
       expect(response).to have_http_status(:see_other)
+      expect(flash.to_h).to eq("notice" => "Cron entry has been enqueued.")
+    end
+
+    it 'shows an alert when the job is not enqueued' do
+      stub_const 'AbortedJob', (Class.new(ActiveJob::Base) do
+        before_enqueue { throw :abort }
+      end)
+      allow(GoodJob.configuration).to receive(:cron).and_return(aborted: { cron: "* * * * *", class: "AbortedJob" })
+
+      expect do
+        post good_job.enqueue_cron_entry_path(cron_key: 'aborted')
+      end.not_to change(GoodJob::Job, :count)
+      expect(response).to have_http_status(:see_other)
+      expect(flash.to_h).to eq("alert" => "Cron entry was not enqueued.")
     end
 
     it 'uses the application I18n.default_locale' do
