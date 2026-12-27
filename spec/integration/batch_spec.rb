@@ -819,18 +819,19 @@ RSpec.describe 'Batches' do
     it 'saves a discarded job only once it holds the lock on its batch' do
       FAILING << 'a'
       batch = GoodJob::Batch.enqueue([FlakyJob.new('a')], **callbacks)
+      job = job_named('a')
       performing = nil
 
       GoodJob::BatchRecord.transaction do
         batch._record.with_advisory_lock(function: "pg_advisory_xact_lock") do
           performing = rails_promise { GoodJob::Job.perform_with_lock(lock_id: SecureRandom.uuid) }
           wait_until { expect(PgLock.current_database.advisory_lock.where(granted: false).count).to eq 1 }
-          expect(job_named('a').finished_at).to be_nil
+          expect(job.reload.finished_at).to be_nil
         end
       end
       performing.value!
 
-      expect(job_named('a')).to be_discarded
+      expect(job.reload).to be_discarded
       expect(callback_events(batch)).to contain_exactly(:discard, :finish)
     ensure
       performing&.wait(10)
