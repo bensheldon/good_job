@@ -952,7 +952,7 @@ Batch callbacks are Active Job jobs that are enqueued at certain events during t
 
 - `:finish` - Enqueued when all jobs in the batch have finished, after all retries. Jobs will either be discarded or succeeded.
 - `:success` - Enqueued only when all jobs in the batch have finished and succeeded.
-- `:discard` - Enqueued immediately the first time a job in the batch is discarded; resets on re-enqueue or retry.
+- `:discard` - Enqueued immediately the first time a job in the batch is discarded; resets on re-enqueue or once all are retried.
 
 Callback jobs must accept a `batch` and `context` argument in their `perform` method:
 
