@@ -32,7 +32,7 @@ module GoodJob
       column_names.include?('jobs_finished_at')
     end
 
-    # Whether the batch has finished with no jobs discarded since it was last enqueued.
+    # Whether the batch has finished and no jobs were discarded.
     # @return The finish time if the batch succeeded, otherwise a falsy value.
     #: -> (ActiveSupport::TimeWithZone | false | nil)
     def succeeded?
@@ -66,7 +66,7 @@ module GoodJob
     end
 
     # Marks the batch as finished when its jobs allow it, and enqueues the matching callback jobs.
-    # @param discarded Whether a job's discard just marked the batch as discarded, so on_discard is due.
+    # @param discarded Whether to enqueue the on_discard callback job.
     # @param lock Whether to take an advisory lock on the batch.
     #: (?discarded: bool, ?lock: bool) -> void
     def _continue_discard_or_finish(discarded: false, lock: true)
@@ -96,16 +96,15 @@ module GoodJob
       buffer.call
     end
 
-    # Reopens the batch after its jobs were retried, so that it finishes and runs its callbacks again.
-    # It stays discarded while a job of its current round is. Those jobs finished at discarded_at or later,
-    # because enqueuing the batch again clears it. The caller must hold the batch's lock.
+    # The caller must hold the batch's lock.
     #: () -> void
     def _reopen_after_retry
       update_attributes = { finished_at: nil }
       update_attributes[:jobs_finished_at] = nil if self.class.jobs_finished_at_migrated?
-      round_discarded_at = self.class.where(id: id).select(:discarded_at) # this instance may be stale
+      # Jobs discarded before the last enqueue finished before discarded_at. Query it, because this instance may be stale.
+      round_discarded_at = self.class.where(id: id).select(:discarded_at)
       unless jobs.discarded.exists?(["good_jobs.finished_at >= (?)", round_discarded_at])
-        discarded_at_will_change! # write it even if this instance is stale
+        discarded_at_will_change!
         update_attributes[:discarded_at] = nil
       end
       update!(update_attributes)

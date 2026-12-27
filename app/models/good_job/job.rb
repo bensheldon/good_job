@@ -772,8 +772,7 @@ module GoodJob
 
     # Retry a job that has errored and been discarded.
     # This action will create a new {Execution} record for the job.
-    # If the job is in a batch, the batch is reopened and its callbacks run again.
-    # @return The new Active Job instance for the retry, or +false+ if an enqueue callback aborted it.
+    # @return The new Active Job instance for the retry.
     #: -> (ActiveJob::Base | false)?
     def retry_job
       Rails.application.executor.wrap do
@@ -785,10 +784,7 @@ module GoodJob
       end
     end
 
-    # Retries the job without reopening its batch.
-    # The caller must hold the batch's lock, and wrap this in the Rails executor.
-    # @!visibility private
-    # @return The new Active Job instance for the retry, or +false+ if an enqueue callback aborted it.
+    # The caller must hold the batch's lock, and reopen the batch.
     #: -> (ActiveJob::Base | false)?
     def _retry_job
       with_appropriate_lock do |reloaded|
@@ -855,7 +851,7 @@ module GoodJob
         if self.class.effective_lock_strategy == :skiplocked
           with_batch_lock do
             transaction do
-              # Lock executions before the job's row, in the order that Job#perform does, so that they can't deadlock
+              # Lock executions before the job, as Job#perform does, so that they can't deadlock
               executions.where(finished_at: nil).lock("FOR NO KEY UPDATE").load
               with_appropriate_lock { _discard_job(message) }
             end
@@ -1078,8 +1074,7 @@ module GoodJob
         end
 
         if batch_id && discarded?
-          # Save the discard and mark the batch together, so that no other job can finish the batch in between.
-          # Enqueue on_discard later, once this job is unlocked, so that the callback can retry it.
+          # Save the job and mark the batch together, so that no other job can finish the batch in between
           with_batch_lock do
             save_result.call
             mark_batch_discarded
@@ -1164,11 +1159,7 @@ module GoodJob
       end
     end
 
-    # Runs the block in a transaction that holds the lock on the job's batch, if it has one.
     # Lock a batch before the rows of its jobs, as Batch#retry does, so that they can't deadlock.
-    # Inline jobs enqueued in the block run after the transaction commits.
-    # @yield Code that changes the job and its batch.
-    # @return The block's return value.
     #: [R] { () -> R } -> R
     def with_batch_lock(&block)
       return yield unless batch_id
@@ -1183,7 +1174,7 @@ module GoodJob
       result
     end
 
-    # Mark the job as discarded with a {DiscardJobError}, and continue its batch.
+    # Mark the job as discarded with a {DiscardJobError}.
     # @param message Error message to record on the job.
     # @raise [ActionForStateMismatchError] if the job has already finished.
     #: (String message) -> void
@@ -1201,7 +1192,7 @@ module GoodJob
         error = self.class.format_error(job_error)
 
         transaction do
-          # Update executions before the job, in the order that Job#perform does, so that they can't deadlock
+          # Update executions before the job, as Job#perform does, so that they can't deadlock
           executions.where(finished_at: nil).find_each do |execution|
             execution.update!(
               finished_at: now,
@@ -1234,10 +1225,7 @@ module GoodJob
       GoodJob::Batch.within_thread(batch_id: nil, batch_callback_id: nil, &block)
     end
 
-    # Mark the job's batch as discarded, and remember whether on_discard is due.
-    # The batch's discarded_at is the earliest finished_at of the jobs discarded in its current round,
-    # so that BatchRecord#_reopen_after_retry can tell them from jobs discarded in earlier rounds.
-    # The caller must hold the batch's lock, and have saved the job.
+    # Use the earliest finished_at, so that BatchRecord#_reopen_after_retry can tell which jobs were discarded since the last enqueue.
     #: -> void
     def mark_batch_discarded
       batch_scope = BatchRecord.where(id: batch_id)

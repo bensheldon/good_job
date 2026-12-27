@@ -692,7 +692,6 @@ RSpec.describe 'Batches' do
       GoodJob::Job.where(job_class: 'FlakyJob').find { |job| job.active_job.arguments == [name] }
     end
 
-    # Runs the block and then all jobs, and returns the callbacks that were enqueued.
     def new_callback_events(batch)
       previous_ids = GoodJob::Job.where(batch_callback_id: batch.id).ids
       yield

@@ -253,10 +253,6 @@ module GoodJob
     end
 
     # Saves the batch, adds jobs to it, and marks it as enqueued.
-    #
-    # - Never enqueued: starts the first round and clears nothing. Jobs already added, including discarded ones, belong to it.
-    # - Enqueued at least once: starts a fresh round, clears +discarded_at+ and +finished_at+, and lets the callbacks
-    #   run again. Jobs discarded in earlier rounds stay discarded, but don't hold back +on_success+.
     # @param active_jobs Jobs to add to the batch.
     # @param properties Properties to assign to the batch.
     # @yield Enqueue jobs within the block to add them to the batch.
@@ -275,7 +271,7 @@ module GoodJob
 
             update_attributes = { enqueued_at: nil, finished_at: nil }
             update_attributes[:jobs_finished_at] = nil if GoodJob::BatchRecord.jobs_finished_at_migrated?
-            # A batch that was never enqueued keeps a discard that happened while it was being filled.
+            # Keep a discard that happened while the batch was being filled, before it was first enqueued.
             if record.enqueued_at
               record.discarded_at_will_change! # clear it even if this instance is stale
               update_attributes[:discarded_at] = nil
