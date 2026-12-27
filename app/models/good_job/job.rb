@@ -853,7 +853,13 @@ module GoodJob
     def discard_job(message)
       Rails.application.executor.wrap do
         if self.class.effective_lock_strategy == :skiplocked
-          with_batch_lock { with_appropriate_lock { _discard_job(message) } }
+          with_batch_lock do
+            transaction do
+              # Lock executions before the job's row, in the order that Job#perform does, so that they can't deadlock
+              executions.where(finished_at: nil).lock("FOR NO KEY UPDATE").load
+              with_appropriate_lock { _discard_job(message) }
+            end
+          end
         else
           # Hold the job's lock until the discard commits, so that no worker starts the job
           with_appropriate_lock { with_batch_lock { _discard_job(message) } }
