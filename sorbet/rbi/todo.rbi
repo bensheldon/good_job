@@ -82,3 +82,6 @@ module ::FAILING; end
 module ::FlakyJob; end
 module ::OPEN_TRANSACTIONS; end
 module ::STARTED; end
+module ::UnhandledJob; end
+module ::RetryStoppedJob; end
+module ::InterruptedJob; end

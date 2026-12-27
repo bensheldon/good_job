@@ -764,6 +764,93 @@ RSpec.describe 'Batches' do
       end
     end
 
+    describe 'when another job finishes between a job being saved as discarded and its batch check' do
+      before do
+        stub_const 'UnhandledJob', Class.new(ActiveJob::Base) { def perform = raise("Unhandled") }
+        stub_const 'RetryStoppedJob', (Class.new(ActiveJob::Base) do
+          retry_on StandardError, attempts: 1
+          def perform = raise("Retry stopped")
+        end)
+        stub_const 'InterruptedJob', (Class.new(ActiveJob::Base) do
+          include GoodJob::ActiveJobExtensions::InterruptErrors
+
+          def perform = nil
+        end)
+        FAILING << 'bad'
+      end
+
+      # Job#perform saves the job. Its batch check only runs with the perform_unlocked callbacks.
+      def finish_other_job_before_batch_check(discarded_job)
+        batch = GoodJob::Batch.enqueue([discarded_job, FlakyJob.new('good')], **callbacks)
+        record = GoodJob::Job.find(discarded_job.job_id)
+        record.update!(performed_at: 1.minute.ago) if discarded_job.is_a?(InterruptedJob)
+        record.perform(lock_id: SecureRandom.uuid)
+        GoodJob::Job.find(job_named('good').id).tap { |job| job.perform(lock_id: SecureRandom.uuid) }.run_callbacks(:perform_unlocked)
+        events_before = callback_events(batch)
+        record.run_callbacks(:perform_unlocked)
+        [batch, events_before]
+      end
+
+      {
+        'discard_on' => -> { FlakyJob.new('bad') },
+        'an unhandled error' => -> { UnhandledJob.new },
+        'retry_on with no attempts left' => -> { RetryStoppedJob.new },
+        'an interrupt' => -> { InterruptedJob.new },
+      }.each do |description, build_job|
+        it "does not run on_success after #{description}" do
+          batch, events_before = finish_other_job_before_batch_check(build_job.call)
+
+          expect(events_before).to eq [:finish]
+          expect(callback_events(batch)).to contain_exactly(:finish, :discard)
+          expect(batch.reload).to be_discarded
+        end
+
+        it "does not run on_success after #{description} when jobs are not preserved" do
+          allow(GoodJob).to receive(:preserve_job_records).and_return(false)
+          batch, events_before = finish_other_job_before_batch_check(build_job.call)
+
+          expect(events_before).to eq [:finish]
+          expect(callback_events(batch)).to contain_exactly(:finish, :discard)
+          expect(batch.reload).to be_discarded
+        end
+      end
+    end
+
+    it 'saves a discarded job only once it holds the lock on its batch' do
+      FAILING << 'a'
+      batch = GoodJob::Batch.enqueue([FlakyJob.new('a')], **callbacks)
+      performing = nil
+
+      GoodJob::BatchRecord.transaction do
+        batch._record.with_advisory_lock(function: "pg_advisory_xact_lock") do
+          performing = rails_promise { GoodJob::Job.perform_with_lock(lock_id: SecureRandom.uuid) }
+          wait_until { expect(PgLock.current_database.advisory_lock.where(granted: false).count).to eq 1 }
+          expect(job_named('a').finished_at).to be_nil
+        end
+      end
+      performing.value!
+
+      expect(job_named('a')).to be_discarded
+      expect(callback_events(batch)).to contain_exactly(:discard, :finish)
+    ensure
+      performing&.wait(10)
+    end
+
+    it 'runs on_discard once when a discarded job is retried before its batch check' do
+      FAILING << 'a'
+      batch = GoodJob::Batch.enqueue([FlakyJob.new('a')], **callbacks)
+      stale_job = job_named('a')
+      stale_job.perform(lock_id: SecureRandom.uuid)
+      FAILING.clear
+      job_named('a').retry_job
+      stale_job.run_callbacks(:perform_unlocked)
+      expect(callback_events(batch)).to eq [:discard]
+      GoodJob.perform_inline
+
+      expect(callback_events(batch)).to contain_exactly(:discard, :success, :finish)
+      expect(batch.reload).to be_succeeded
+    end
+
     it 'runs on_success when a job discarded while the batch was filled is retried before the batch is enqueued' do
       FAILING << 'a'
       batch = GoodJob::Batch.new(**callbacks)

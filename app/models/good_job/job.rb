@@ -1060,13 +1060,26 @@ module GoodJob
           [execution, result, preserve]
         end
 
-        if preserve
-          transaction do
-            execution.save!
-            save!
+        save_result = proc do
+          if preserve
+            transaction do
+              execution.save!
+              save!
+            end
+          else
+            destroy!
+          end
+        end
+
+        if batch_id && discarded?
+          # Save the discard and mark the batch together, so that no other job can finish the batch in between.
+          # Enqueue on_discard later, once this job is unlocked, so that the callback can retry it.
+          with_batch_lock do
+            save_result.call
+            mark_batch_discarded
           end
         else
-          destroy!
+          save_result.call
         end
 
         release_concurrency_claims
@@ -1196,6 +1209,7 @@ module GoodJob
             error: error,
             error_event: :discarded
           )
+          mark_batch_discarded if batch_id
           continue_discard_or_finish_batch
         end
       end
@@ -1214,10 +1228,21 @@ module GoodJob
       GoodJob::Batch.within_thread(batch_id: nil, batch_callback_id: nil, &block)
     end
 
+    # Mark the job's batch as discarded, and remember whether on_discard is due.
+    # The caller must hold the batch's lock.
+    #: -> void
+    def mark_batch_discarded
+      now = Time.current
+      marked = BatchRecord.where(id: batch_id, discarded_at: nil).update_all(discarded_at: now, updated_at: now) # rubocop:disable Rails/SkipsModelValidations
+      @batch_newly_discarded = marked.positive?
+    end
+
     # Continue the job's batch and callback batch after the job finishes.
     #: -> void
     def continue_discard_or_finish_batch
-      batch&._continue_discard_or_finish(self)
+      newly_discarded = @batch_newly_discarded || false
+      @batch_newly_discarded = false
+      batch&._continue_discard_or_finish(discarded: newly_discarded)
       callback_batch&._continue_discard_or_finish
     end
 
