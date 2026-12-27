@@ -32,7 +32,7 @@ module GoodJob
       column_names.include?('jobs_finished_at')
     end
 
-    # Whether the batch has finished and no jobs were discarded.
+    # Whether the batch has finished with no jobs discarded since it was last enqueued.
     # @return The finish time if the batch succeeded, otherwise a falsy value.
     #: -> (ActiveSupport::TimeWithZone | false | nil)
     def succeeded?

@@ -924,7 +924,7 @@ batch = GoodJob::Batch.new
 batch.description = "My batch"
 batch.on_finish = "MyBatchCallbackJob" # Callback job when all jobs have finished
 batch.on_success = "MyBatchCallbackJob" # Callback job when/if all jobs have succeeded
-batch.on_discard = "MyBatchCallbackJob" # Callback job when the first job in the batch is discarded
+batch.on_discard = "MyBatchCallbackJob" # Callback job when the first job in the batch is discarded after the batch is enqueued
 batch.callback_queue_name = "special_queue" # Optional queue for callback jobs, otherwise will defer to job class
 batch.callback_priority = 10 # Optional priority name for callback jobs, otherwise will defer to job class
 batch.properties = { age: 42 } # Custom data and state to attach to the batch
@@ -1033,6 +1033,7 @@ GoodJob::Batch.enqueue(on_finish: BatchJob)
 
 - Whether to enqueue a callback job is evaluated once the batch is in an `enqueued?`-state by using `GoodJob::Batch.enqueue` or `batch.enqueue`.
 - Callback job enqueueing will be re-triggered if additional jobs are `enqueue`'d to the batch; use `add` to add jobs to the batch without retriggering callback jobs.
+- Calling /atch£enqueue a second or subsequent time will clear `discarded_at` and `finished_at`, and allows the callbacks run again. The `:success` callback will be triggered if all jobs after re-enqueue succeed, even if jobs prior to re-enqueue had been discarded.
 - Callback jobs will be enqueued even if the batch contains no jobs.
 - Callback jobs perform asynchronously. It's possible that `:finish` and `:success` or `:discard` callback jobs perform at the same time. Keep this in mind when updating batch properties.
 - Batch properties are serialized using Active Job serialization. This is flexible, but can lead to deserialization errors if a GlobalID record is directly referenced but is subsequently deleted and thus unloadable.

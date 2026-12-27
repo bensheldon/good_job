@@ -824,7 +824,7 @@ module GoodJob
                 # NOTE: I18n.with_locale necessary until fixed in rails https://github.com/rails/rails/pull/52121
                 I18n.with_locale(active_job.locale) do
                   new_active_jobs << if batch_id && Job.enqueue_after_commit?(active_job.class)
-                                       # What ActiveJob::Base#retry_job does, but immediately
+                                       # What ActiveJob::Base#retry_job does
                                        active_job.send(:instrument, :enqueue_retry, error: error, wait: 0) do
                                          GoodJob::Adapter._immediate_enqueue(active_job, wait: 0, error: error)
                                        end
@@ -851,7 +851,7 @@ module GoodJob
         if self.class.effective_lock_strategy == :skiplocked
           with_batch_lock do
             transaction do
-              # Lock executions before the job, as Job#perform does, so that they can't deadlock
+              # Lock executions before the job so that they can't deadlock
               executions.where(finished_at: nil).lock("FOR NO KEY UPDATE").load
               with_appropriate_lock { _discard_job(message) }
             end
