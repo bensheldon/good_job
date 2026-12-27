@@ -115,6 +115,57 @@ RSpec.describe GoodJob::Filterable do
       expect(model_class.search_text('w42')).to include(oversized_job)
     end
 
+    it 'does not raise when non-argument params exceed the tsvector size limit' do
+      oversized_job = model_class.create!(
+        active_job_id: SecureRandom.uuid,
+        queue_name: "default",
+        job_class: "ExampleJob",
+        scheduled_at: Time.current,
+        serialized_params: { arguments: [], metadata: Array.new(200_000) { |i| "w#{i}" }.join(' ') }
+      )
+
+      expect { model_class.search_text('anything').to_a }.not_to raise_error
+      expect(model_class.search_text('w42 w91')).to include(oversized_job)
+    end
+
+    it 'does not match JSON keys of non-argument params as full-text terms' do
+      skip 'negation requires websearch_to_tsquery' unless model_class.database_supports_websearch_to_tsquery?
+
+      multibyte_job = model_class.create!(
+        active_job_id: SecureRandom.uuid,
+        queue_name: "default",
+        job_class: "ExampleJob",
+        scheduled_at: Time.current,
+        serialized_params: { arguments: [], metadata: "invoice #{'あ' * 90_000}" }
+      )
+
+      oversized_job = model_class.create!(
+        active_job_id: SecureRandom.uuid,
+        queue_name: "default",
+        job_class: "ExampleJob",
+        scheduled_at: Time.current,
+        serialized_params: { arguments: [], metadata: "receipt #{'x' * 300_000}" }
+      )
+
+      expect(model_class.search_text('example_value -example_key')).to include(job)
+      expect(model_class.search_text('invoice -metadata')).to include(multibyte_job)
+      expect(model_class.search_text('receipt -metadata')).to include(oversized_job)
+    end
+
+    it 'does not add numbers from oversized non-argument params to the full-text document' do
+      words = ->(prefix) { Array.new(100_000) { |i| "#{prefix}#{i}" }.join(' ') }
+      model_class.create!(
+        active_job_id: SecureRandom.uuid,
+        queue_name: "default",
+        job_class: "ExampleJob",
+        scheduled_at: Time.current,
+        serialized_params: { arguments: [words.call('a')], metadata: (10_000..99_999).to_a },
+        error: words.call('e')
+      )
+
+      expect { model_class.search_text('anything').to_a }.not_to raise_error
+    end
+
     it 'is chainable and reversible' do
       expect(model_class.where.not(id: nil).search_text('example_value').reverse).to include(job)
     end
