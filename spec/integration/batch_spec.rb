@@ -981,7 +981,7 @@ RSpec.describe 'Batches' do
       batch = GoodJob::Batch.enqueue([FlakyJob.new('a'), FlakyJob.new('b')], **callbacks)
       extend ActiveSupport::Testing::TimeHelpers
 
-      travel_to(1.second.from_now) { job_named('b').perform(lock_id: SecureRandom.uuid) }
+      travel_to(1.minute.from_now) { job_named('b').perform(lock_id: SecureRandom.uuid) }
       job_named('a').perform(lock_id: SecureRandom.uuid)
       expect(batch.reload.discarded_at).to eq job_named('a').finished_at
       FAILING.clear
