@@ -272,7 +272,7 @@ module GoodJob
             update_attributes = { enqueued_at: nil, finished_at: nil }
             update_attributes[:jobs_finished_at] = nil if GoodJob::BatchRecord.jobs_finished_at_migrated?
             # Keep a discard that happened while the batch was being filled, before it was first enqueued.
-            if record.enqueued_at
+            if BatchRecord.where(id: id).lock.pick(:enqueued_at) # this instance may be stale
               record.discarded_at_will_change! # clear it even if this instance is stale
               update_attributes[:discarded_at] = nil
             end
@@ -290,7 +290,7 @@ module GoodJob
               record.update!(enqueued_at: Time.current)
 
               # During inline execution, this could enqueue and execute further jobs
-              record._continue_discard_or_finish(lock: false)
+              record._continue_discard_or_finish(enqueued: true, lock: false)
             end
           end
         end
