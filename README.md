@@ -924,7 +924,7 @@ batch = GoodJob::Batch.new
 batch.description = "My batch"
 batch.on_finish = "MyBatchCallbackJob" # Callback job when all jobs have finished
 batch.on_success = "MyBatchCallbackJob" # Callback job when/if all jobs have succeeded
-batch.on_discard = "MyBatchCallbackJob" # Callback job when the first job in the batch is discarded
+batch.on_discard = "MyBatchCallbackJob" # Callback job if a job is discarded after the batch is enqueued
 batch.callback_queue_name = "special_queue" # Optional queue for callback jobs, otherwise will defer to job class
 batch.callback_priority = 10 # Optional priority name for callback jobs, otherwise will defer to job class
 batch.properties = { age: 42 } # Custom data and state to attach to the batch
@@ -951,8 +951,8 @@ batch.reload
 Batch callbacks are Active Job jobs that are enqueued at certain events during the execution of jobs within the batch:
 
 - `:finish` - Enqueued when all jobs in the batch have finished, after all retries. Jobs will either be discarded or succeeded.
-- `:success` - Enqueued only when all jobs in the batch have finished and succeeded. It is not enqueued while a job in the batch is discarded, even if more jobs are enqueued to the batch. Retry the discarded job to clear it.
-- `:discard` - Enqueued immediately when a job in the batch is discarded, unless another job in the batch is already discarded.
+- `:success` - Enqueued when all jobs in the batch have finished and none was discarded since the batch was last enqueued.
+- `:discard` - Enqueued if a job is discarded after the batch is enqueued, unless another job in the same round is already discarded.
 
 Callback jobs must accept a `batch` and `context` argument in their `perform` method:
 
@@ -1033,7 +1033,9 @@ GoodJob::Batch.enqueue(on_finish: BatchJob)
 
 - Whether to enqueue a callback job is evaluated once the batch is in an `enqueued?`-state by using `GoodJob::Batch.enqueue` or `batch.enqueue`.
 - Callback job enqueueing will be re-triggered if additional jobs are `enqueue`'d to the batch; use `add` to add jobs to the batch without retriggering callback jobs.
-- Retrying a discarded job, or the batch with `batch.retry`, reopens the batch, and its callback jobs are enqueued again when its jobs finish. Discarding a job from the Dashboard counts the same as a job that is discarded while it runs.
+- What `batch.enqueue` does depends on whether the batch has been enqueued before:
+    - Never enqueued: it starts the first round and clears nothing. Jobs already added, including discarded ones, belong to this round.
+    - Enqueued at least once: it starts a fresh round, clears `discarded_at` and `finished_at`, and lets the callbacks run again. Jobs discarded in earlier rounds stay discarded, but don't hold back `:success`.
 - Callback jobs will be enqueued even if the batch contains no jobs.
 - Callback jobs perform asynchronously. It's possible that `:finish` and `:success` or `:discard` callback jobs perform at the same time. Keep this in mind when updating batch properties.
 - Batch properties are serialized using Active Job serialization. This is flexible, but can lead to deserialization errors if a GlobalID record is directly referenced but is subsequently deleted and thus unloadable.

@@ -1235,12 +1235,17 @@ module GoodJob
     end
 
     # Mark the job's batch as discarded, and remember whether on_discard is due.
-    # The caller must hold the batch's lock.
+    # The batch's discarded_at is the earliest finished_at of the jobs discarded in its current round,
+    # so that BatchRecord#_reopen_after_retry can tell them from jobs discarded in earlier rounds.
+    # The caller must hold the batch's lock, and have saved the job.
     #: -> void
     def mark_batch_discarded
-      now = Time.current
-      marked = BatchRecord.where(id: batch_id, discarded_at: nil).update_all(discarded_at: now, updated_at: now) # rubocop:disable Rails/SkipsModelValidations
-      @batch_newly_discarded = marked.positive?
+      batch_scope = BatchRecord.where(id: batch_id)
+      batch_discarded_at = batch_scope.pick(:discarded_at)
+      @batch_newly_discarded = batch_discarded_at.nil?
+      return if batch_discarded_at && batch_discarded_at <= finished_at
+
+      batch_scope.update_all(discarded_at: finished_at, updated_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
     end
 
     # Continue the job's batch and callback batch after the job finishes.
