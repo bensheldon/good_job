@@ -270,15 +270,14 @@ module GoodJob
             record.enqueued_at_will_change!
             record.jobs_finished_at_will_change! if GoodJob::BatchRecord.jobs_finished_at_migrated?
             record.finished_at_will_change!
+            record.discarded_at_will_change! if previously_enqueued_at # clear it even if this instance is stale
 
-            update_attributes = { enqueued_at: nil, finished_at: nil }
-            update_attributes[:jobs_finished_at] = nil if GoodJob::BatchRecord.jobs_finished_at_migrated?
+            record.enqueued_at = nil
+            record.finished_at = nil
+            record.jobs_finished_at = nil if GoodJob::BatchRecord.jobs_finished_at_migrated?
             # Keep a discard that happened while the batch was being filled, before it was first enqueued.
-            if previously_enqueued_at
-              record.discarded_at_will_change! # clear it even if this instance is stale
-              update_attributes[:discarded_at] = nil
-            end
-            record.update!(**update_attributes)
+            record.discarded_at = nil if previously_enqueued_at
+            record.save!
           end
         end
       end
@@ -289,7 +288,8 @@ module GoodJob
         buffer = GoodJob::Adapter::InlineBuffer.capture do
           record.transaction do
             record.with_advisory_lock(function: "pg_advisory_xact_lock") do
-              record.update!(enqueued_at: Time.current)
+              record.enqueued_at = Time.current #: as ActiveSupport::TimeWithZone
+              record.save!
 
               # During inline execution, this could enqueue and execute further jobs
               record._continue_discard_or_finish(enqueued: true, lock: false)
