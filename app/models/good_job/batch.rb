@@ -265,6 +265,8 @@ module GoodJob
       else
         record.transaction do
           record.with_advisory_lock(function: "pg_advisory_xact_lock") do
+            previously_enqueued_at = BatchRecord.where(id: id).lock.pick(:enqueued_at) # this instance may be stale
+
             record.enqueued_at_will_change!
             record.jobs_finished_at_will_change! if GoodJob::BatchRecord.jobs_finished_at_migrated?
             record.finished_at_will_change!
@@ -272,7 +274,7 @@ module GoodJob
             update_attributes = { enqueued_at: nil, finished_at: nil }
             update_attributes[:jobs_finished_at] = nil if GoodJob::BatchRecord.jobs_finished_at_migrated?
             # Keep a discard that happened while the batch was being filled, before it was first enqueued.
-            if BatchRecord.where(id: id).lock.pick(:enqueued_at) # this instance may be stale
+            if previously_enqueued_at
               record.discarded_at_will_change! # clear it even if this instance is stale
               update_attributes[:discarded_at] = nil
             end

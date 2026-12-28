@@ -495,6 +495,15 @@ describe GoodJob::Batch do
       end
     end
 
+    it 'keeps unsaved changes to a saved batch' do
+      batch.save
+      batch.on_finish = "CallbackJob"
+      batch.properties[:stage] = 2
+      batch.enqueue(TestJob.new, on_success: "CallbackJob", user: 1)
+
+      expect(described_class.find(batch.id)).to have_attributes(on_finish: "CallbackJob", on_success: "CallbackJob", properties: { stage: 2, user: 1 })
+    end
+
     it 'can assign callback jobs' do
       batch = described_class.new
       batch.enqueue(on_finish: TestJob, on_success: TestJob, on_discard: TestJob)
