@@ -652,8 +652,6 @@ RSpec.describe 'Batches' do
 
   describe 'discarding a job from the dashboard' do
     it 'finishes the batch when it was the last unfinished job' do
-      pending 'discard_job does not check the batch (#1941)'
-
       batch = GoodJob::Batch.enqueue { TestJob.perform_later }
       GoodJob::Job.find_by(batch_id: batch.id).discard_job("Discarded manually")
 
@@ -661,8 +659,6 @@ RSpec.describe 'Batches' do
     end
 
     it 'does not leave the batch succeeded after its other jobs finish' do
-      pending 'discard_job does not mark the batch discarded (#1941)'
-
       batch = GoodJob::Batch.enqueue do
         TestJob.perform_later
         TestJob.perform_later
@@ -671,6 +667,381 @@ RSpec.describe 'Batches' do
       GoodJob.perform_inline
 
       expect(batch.reload).to have_attributes(discarded_at: be_present, finished_at: be_present)
+    end
+  end
+
+  describe 'callbacks when jobs are discarded and retried' do
+    let(:callbacks) { { on_discard: "BatchCallbackJob", on_success: "BatchCallbackJob", on_finish: "BatchCallbackJob" } }
+
+    before do
+      stub_const 'FAILING', Concurrent::Array.new
+      stub_const 'FlakyJob', (Class.new(ActiveJob::Base) do
+        discard_on StandardError
+
+        def perform(name)
+          raise "Discard me" if FAILING.include?(name)
+        end
+      end)
+    end
+
+    def callback_events(batch)
+      GoodJob::Job.where(batch_callback_id: batch.id).map { |job| job.active_job.arguments.last[:event] }
+    end
+
+    def job_named(name)
+      GoodJob::Job.where(job_class: 'FlakyJob').find { |job| job.active_job.arguments == [name] }
+    end
+
+    def new_callback_events(batch)
+      previous_ids = GoodJob::Job.where(batch_callback_id: batch.id).ids
+      yield
+      GoodJob.perform_inline
+      GoodJob::Job.where(batch_callback_id: batch.id).where.not(id: previous_ids).map { |job| job.active_job.arguments.last[:event] }
+    end
+
+    GoodJob::Configuration::LOCK_STRATEGIES.each do |lock_strategy|
+      context "with the #{lock_strategy} lock strategy" do
+        before { allow(GoodJob.configuration).to receive(:lock_strategy).and_return(lock_strategy) }
+
+        it 'runs on_success only once every discarded job was retried and succeeded' do
+          FAILING.push('a', 'b')
+          batch = GoodJob::Batch.new
+          expect(new_callback_events(batch) { batch.enqueue([FlakyJob.new('a'), FlakyJob.new('b')], **callbacks) }).to contain_exactly(:discard, :finish)
+
+          FAILING.clear
+          expect(new_callback_events(batch) { job_named('a').retry_job }).to eq [:finish]
+          expect(batch.reload).to be_discarded
+
+          expect(new_callback_events(batch) { job_named('b').retry_job }).to contain_exactly(:success, :finish)
+          expect(batch.reload).to be_succeeded
+        end
+
+        it 'finishes the batch when its last unfinished job is discarded' do
+          batch = GoodJob::Batch.enqueue(**callbacks) { FlakyJob.perform_later('a') }
+
+          expect(new_callback_events(batch) { job_named('a').discard_job("Discarded manually") }).to contain_exactly(:discard, :finish)
+          expect(batch.reload).to have_attributes(discarded_at: be_present, finished_at: be_present)
+        end
+
+        it 'runs each callback once when a running continuation is force discarded' do
+          skip "ActiveJob::Continuable is not available in this Rails version" unless defined?(ActiveJob::Continuable)
+
+          stub_const 'STARTED', Concurrent::Event.new
+          stub_const 'DISCARDED', Concurrent::Event.new
+          stub_const 'RESULTS', Concurrent::Array.new
+          stub_const 'ContinuableJob', (Class.new(ActiveJob::Base) do
+            include ActiveJob::Continuable
+
+            self.resume_options = { wait: 0 }
+
+            def perform
+              step :process do |step|
+                STARTED.set
+                DISCARDED.wait(10)
+                step.checkpoint!
+                RESULTS << :completed
+              end
+            end
+          end)
+          batch = GoodJob::Batch.enqueue(**callbacks) { ContinuableJob.perform_later }
+
+          performing = rails_promise { GoodJob::Job.perform_with_lock(lock_id: SecureRandom.uuid, lock_strategy: lock_strategy) }
+          expect(STARTED.wait(10)).to be true
+          GoodJob::Job.find_by!(batch_id: batch.id).force_discard_job("Discarded manually")
+          expect(callback_events(batch)).to contain_exactly(:discard, :finish)
+          DISCARDED.set
+          performing.value!
+          GoodJob.perform_inline
+
+          expect(RESULTS).to be_empty
+          expect(callback_events(batch)).to contain_exactly(:discard, :finish)
+          expect(batch.reload).to have_attributes(discarded_at: be_present, finished_at: be_present)
+        ensure
+          DISCARDED.set if defined?(DISCARDED)
+          performing&.wait(10)
+        end
+      end
+    end
+
+    describe 'when another job finishes between a job being saved as discarded and its batch check' do
+      before do
+        stub_const 'UnhandledJob', Class.new(ActiveJob::Base) { def perform = raise("Unhandled") }
+        stub_const 'RetryStoppedJob', (Class.new(ActiveJob::Base) do
+          retry_on StandardError, attempts: 1
+          def perform = raise("Retry stopped")
+        end)
+        stub_const 'InterruptedJob', (Class.new(ActiveJob::Base) do
+          include GoodJob::ActiveJobExtensions::InterruptErrors
+
+          def perform = nil
+        end)
+        FAILING << 'bad'
+      end
+
+      # Job#perform saves the job. Its batch check only runs with the perform_unlocked callbacks.
+      def finish_other_job_before_batch_check(discarded_job)
+        batch = GoodJob::Batch.enqueue([discarded_job, FlakyJob.new('good')], **callbacks)
+        record = GoodJob::Job.find(discarded_job.job_id)
+        record.update!(performed_at: 1.minute.ago) if discarded_job.is_a?(InterruptedJob)
+        record.perform(lock_id: SecureRandom.uuid)
+        GoodJob::Job.find(job_named('good').id).tap { |job| job.perform(lock_id: SecureRandom.uuid) }.run_callbacks(:perform_unlocked)
+        events_before = callback_events(batch)
+        record.run_callbacks(:perform_unlocked)
+        [batch, events_before]
+      end
+
+      {
+        'discard_on' => -> { FlakyJob.new('bad') },
+        'an unhandled error' => -> { UnhandledJob.new },
+        'retry_on with no attempts left' => -> { RetryStoppedJob.new },
+        'an interrupt' => -> { InterruptedJob.new },
+      }.each do |description, build_job|
+        it "does not run on_success after #{description}" do
+          batch, events_before = finish_other_job_before_batch_check(build_job.call)
+
+          expect(events_before).to eq [:finish]
+          expect(callback_events(batch)).to contain_exactly(:finish, :discard)
+          expect(batch.reload).to be_discarded
+        end
+
+        it "does not run on_success after #{description} when jobs are not preserved" do
+          allow(GoodJob).to receive(:preserve_job_records).and_return(false)
+          batch, events_before = finish_other_job_before_batch_check(build_job.call)
+
+          expect(events_before).to eq [:finish]
+          expect(callback_events(batch)).to contain_exactly(:finish, :discard)
+          expect(batch.reload).to be_discarded
+        end
+      end
+    end
+
+    it 'saves a discarded job only once it holds the lock on its batch' do
+      FAILING << 'a'
+      batch = GoodJob::Batch.enqueue([FlakyJob.new('a')], **callbacks)
+      job = job_named('a')
+      performing = nil
+
+      GoodJob::BatchRecord.transaction do
+        batch._record.with_advisory_lock(function: "pg_advisory_xact_lock") do
+          performing = rails_promise { GoodJob::Job.perform_with_lock(lock_id: SecureRandom.uuid) }
+          wait_until { expect(PgLock.current_database.advisory_lock.where(granted: false).count).to eq 1 }
+          expect(job.reload.finished_at).to be_nil
+        end
+      end
+      performing.value!
+
+      expect(job.reload).to be_discarded
+      expect(callback_events(batch)).to contain_exactly(:discard, :finish)
+    ensure
+      performing&.wait(10)
+    end
+
+    it 'runs on_discard once when a discarded job is retried before its batch check' do
+      FAILING << 'a'
+      batch = GoodJob::Batch.enqueue([FlakyJob.new('a')], **callbacks)
+      stale_job = job_named('a')
+      stale_job.perform(lock_id: SecureRandom.uuid)
+      FAILING.clear
+      job_named('a').retry_job
+      stale_job.run_callbacks(:perform_unlocked)
+      expect(callback_events(batch)).to eq [:discard]
+      GoodJob.perform_inline
+
+      expect(callback_events(batch)).to contain_exactly(:discard, :success, :finish)
+      expect(batch.reload).to be_succeeded
+    end
+
+    it 'runs on_discard again only after no job was discarded' do
+      FAILING.push('a', 'b')
+      batch = GoodJob::Batch.enqueue([FlakyJob.new('a'), FlakyJob.new('b')], **callbacks)
+      GoodJob.perform_inline
+
+      expect(new_callback_events(batch) { job_named('a').retry_job }).to eq [:finish]
+      expect(new_callback_events(batch) { batch.retry }).to contain_exactly(:discard, :finish)
+    end
+
+    it 'clears the discard when the last discarded job is retried while another retried job is unfinished' do
+      FAILING.push('a', 'b')
+      batch = GoodJob::Batch.enqueue([FlakyJob.new('a'), FlakyJob.new('b')], **callbacks)
+      GoodJob.perform_inline
+      FAILING.clear
+
+      job_named('a').retry_job
+      expect(batch.reload).to have_attributes(discarded_at: be_present, jobs_finished_at: nil, finished_at: nil)
+      job_named('b').retry_job
+      expect(batch.reload).to have_attributes(discarded_at: nil, jobs_finished_at: nil, finished_at: nil)
+      expect(new_callback_events(batch) { nil }).to contain_exactly(:success, :finish)
+    end
+
+    it 'keeps the batch discarded when a retry is aborted by an enqueue callback' do
+      FAILING << 'a'
+      batch = GoodJob::Batch.enqueue([FlakyJob.new('a')], **callbacks)
+      GoodJob.perform_inline
+      FlakyJob.before_enqueue { throw :abort }
+
+      expect(new_callback_events(batch) { job_named('a').retry_job }).to be_empty
+      expect(new_callback_events(batch) { batch.retry }).to eq [:finish]
+      expect(batch.reload).to be_discarded
+    end
+
+    context 'when the batch has never been enqueued' do
+      it 'runs on_success when an already discarded job is retried before the batch is enqueued' do
+        FAILING << 'a'
+        batch = GoodJob::Batch.new(**callbacks)
+        expect(new_callback_events(batch) { batch.add { FlakyJob.perform_later('a') } }).to eq [:discard]
+
+        FAILING.clear
+        expect(new_callback_events(batch) { job_named('a').retry_job }).to be_empty
+        expect(new_callback_events(batch) { batch.enqueue }).to contain_exactly(:success, :finish)
+      end
+
+      it 'counts an already discarded job in the first round' do
+        FAILING.push('a', 'b')
+        batch = GoodJob::Batch.new(**callbacks)
+        new_callback_events(batch) { batch.add([FlakyJob.new('a')]) }
+        new_callback_events(batch) { batch.enqueue([FlakyJob.new('b')]) }
+        FAILING.clear
+
+        expect(new_callback_events(batch) { job_named('b').retry_job }).to eq [:finish]
+        expect(new_callback_events(batch) { job_named('a').retry_job }).to contain_exactly(:success, :finish)
+      end
+    end
+
+    context 'when the batch has been enqueued at least once and an earlier job is discarded' do
+      let(:batch) { GoodJob::Batch.new(**callbacks) }
+
+      before do
+        FAILING.push('a', 'b', 'c')
+        new_callback_events(batch) { batch.enqueue([FlakyJob.new('a')]) }
+      end
+
+      it 'runs on_success once every job discarded in this round was retried' do
+        expect(new_callback_events(batch) { batch.enqueue([FlakyJob.new('b'), FlakyJob.new('c')]) }).to contain_exactly(:discard, :finish)
+        FAILING.clear
+
+        expect(new_callback_events(batch) { job_named('b').retry_job }).to eq [:finish]
+        expect(new_callback_events(batch) { job_named('c').retry_job }).to contain_exactly(:success, :finish)
+        expect(job_named('a')).to be_discarded
+        expect(batch.reload).to be_succeeded
+      end
+
+      it 'counts jobs that are discarded before enqueue returns or added afterwards' do
+        allow(batch).to receive(:add).and_wrap_original do |original, *args|
+          original.call(*args).tap { GoodJob.perform_inline }
+        end
+        events = new_callback_events(batch) do
+          batch.enqueue([FlakyJob.new('b')])
+          batch.add([FlakyJob.new('c')])
+        end
+        expect(events).to contain_exactly(:discard, :finish)
+        expect(batch.reload.discarded_at).to be < batch.enqueued_at
+        FAILING.clear
+
+        expect(new_callback_events(batch) { job_named('c').retry_job }).to eq [:finish]
+        expect(new_callback_events(batch) { job_named('b').retry_job }).to contain_exactly(:success, :finish)
+      end
+
+      it 'counts the earlier job in this round when it is retried during the round' do
+        batch.enqueue([FlakyJob.new('good')])
+        job_named('a').retry_job
+        expect(new_callback_events(batch) { nil }).to contain_exactly(:discard, :finish)
+        FAILING.clear
+
+        expect(new_callback_events(batch) { job_named('a').retry_job }).to contain_exactly(:success, :finish)
+      end
+
+      it 'runs the callbacks again when the earlier job is retried after the round finished' do
+        expect(new_callback_events(batch) { batch.enqueue([FlakyJob.new('good')]) }).to contain_exactly(:success, :finish)
+        expect(new_callback_events(batch) { job_named('a').retry_job }).to contain_exactly(:discard, :finish)
+      end
+
+      it 'keeps the batch discarded when the earlier job is retried while a job of this round is discarded' do
+        new_callback_events(batch) { batch.enqueue([FlakyJob.new('b')]) }
+        FAILING.clear
+
+        expect(new_callback_events(batch) { job_named('a').retry_job }).to eq [:finish]
+        expect(batch.reload).to be_discarded
+      end
+
+      it 'retries jobs from every round with Batch#retry' do
+        new_callback_events(batch) { batch.enqueue([FlakyJob.new('b')]) }
+        FAILING.clear
+
+        expect(new_callback_events(batch) { batch.retry }).to contain_exactly(:success, :finish)
+        expect(job_named('a')).to be_succeeded
+      end
+
+      it 'runs on_success when no jobs are added' do
+        expect(new_callback_events(batch) { batch.enqueue }).to contain_exactly(:success, :finish)
+      end
+    end
+
+    it 'counts a discarded job that finished first but was saved last' do
+      FAILING.push('a', 'b')
+      batch = GoodJob::Batch.enqueue([FlakyJob.new('a'), FlakyJob.new('b')], **callbacks)
+      extend ActiveSupport::Testing::TimeHelpers
+
+      travel_to(1.minute.from_now) { job_named('b').perform(lock_id: SecureRandom.uuid) }
+      job_named('a').perform(lock_id: SecureRandom.uuid)
+      expect(batch.reload.discarded_at).to eq job_named('a').finished_at
+      FAILING.clear
+
+      expect(new_callback_events(batch) { job_named('b').retry_job }).to eq [:finish]
+      expect(batch.reload).to be_discarded
+    end
+
+    it 'retries jobs in the same transaction when their class enqueues after commit', skip: !ActiveRecord.respond_to?(:after_all_transactions_commit) do
+      FlakyJob.enqueue_after_transaction_commit = Rails.gem_version < Gem::Version.new('8.0.0.alpha') ? :always : true
+      FAILING << 'a'
+      batch = GoodJob::Batch.enqueue([FlakyJob.new('a')], **callbacks)
+      GoodJob.perform_inline
+
+      [-> { batch.retry }, -> { job_named('a').retry_job }].each do |retry_it|
+        retries = []
+        ActiveSupport::Notifications.subscribed(->(event) { retries << event.payload[:job].job_id }, 'enqueue_retry.active_job') do
+          GoodJob::Job.transaction do
+            retry_it.call
+            expect(job_named('a')).to have_attributes(finished_at: nil, batch_id: batch.id)
+          end
+        end
+        expect(retries).to eq [job_named('a').id]
+        GoodJob.perform_inline
+        expect(batch.reload).to be_discarded
+      end
+    end
+
+    it 'does not discard a job that finished while the discard waited for the batch' do
+      batch = GoodJob::Batch.enqueue([FlakyJob.new('a')], **callbacks)
+      stale_jobs = Array.new(2) { job_named('a') }
+      GoodJob.perform_inline
+
+      expect { stale_jobs[0].discard_job("Discarded manually") }.to raise_error(GoodJob::Job::ActionForStateMismatchError)
+      expect { stale_jobs[1].force_discard_job("Discarded manually") }.to raise_error(GoodJob::Job::ActionForStateMismatchError)
+      expect(callback_events(batch)).to contain_exactly(:success, :finish)
+      expect(batch.reload).to be_succeeded
+    end
+
+    it 'finishes the batch when its last unfinished callback job is discarded' do
+      batch = GoodJob::Batch.enqueue([FlakyJob.new('a')], on_finish: "BatchCallbackJob")
+      GoodJob.perform_inline(limit: 1)
+      GoodJob::Job.find_by!(batch_callback_id: batch.id).discard_job("Discarded manually")
+
+      expect(batch.reload).to be_finished
+    end
+
+    context 'when running inline' do
+      let(:adapter) { GoodJob::Adapter.new(execution_mode: :inline) }
+
+      it 'runs callbacks after the discard commits' do
+        stub_const 'OPEN_TRANSACTIONS', []
+        BatchCallbackJob.before_perform { OPEN_TRANSACTIONS << GoodJob::Job.connection.transaction_open? }
+        batch = GoodJob::Batch.enqueue(**callbacks) { FlakyJob.set(wait: 1.hour).perform_later('a') }
+
+        job_named('a').discard_job("Discarded manually")
+
+        expect(OPEN_TRANSACTIONS).to eq [false, false]
+        expect(batch.reload).to be_finished
+      end
     end
   end
 

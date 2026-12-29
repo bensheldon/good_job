@@ -32,7 +32,7 @@ module GoodJob
       column_names.include?('jobs_finished_at')
     end
 
-    # Whether the batch has finished and no jobs were discarded.
+    # Whether the batch has finished with no jobs discarded since it was last enqueued.
     # @return The finish time if the batch succeeded, otherwise a falsy value.
     #: -> (ActiveSupport::TimeWithZone | false | nil)
     def succeeded?
@@ -65,20 +65,16 @@ module GoodJob
       end
     end
 
-    # Marks the batch as discarded or finished when its jobs allow it,
-    # and enqueues the matching callback jobs.
-    # @param job The job that just finished, if any.
+    # Marks the batch as finished when its jobs allow it, and enqueues the matching callback jobs.
+    # @param discarded Whether to enqueue the on_discard callback job.
     # @param lock Whether to take an advisory lock on the batch.
-    #: (?GoodJob::Job? job, ?lock: bool) -> void
-    def _continue_discard_or_finish(job = nil, lock: true)
-      job_discarded = job && job.finished_at.present? && job.error.present?
+    #: (?discarded: bool, ?lock: bool) -> void
+    def _continue_discard_or_finish(discarded: false, lock: true)
       buffer = GoodJob::Adapter::InlineBuffer.capture do
         advisory_lock_maybe(lock) do
           reload
 
-          if job_discarded && !discarded_at
-            update(discarded_at: Time.current)
-
+          if discarded
             discard_job_class = on_discard.presence&.constantize
             enqueue_callback_job(discard_job_class, :discard) if discard_job_class
           end
@@ -98,6 +94,20 @@ module GoodJob
       end
 
       buffer.call
+    end
+
+    # The caller must hold the batch's lock.
+    #: () -> void
+    def _reopen_after_retry
+      update_attributes = { finished_at: nil }
+      update_attributes[:jobs_finished_at] = nil if self.class.jobs_finished_at_migrated?
+      # Jobs discarded before the last enqueue finished before discarded_at. Query it, because this instance may be stale.
+      round_discarded_at = self.class.where(id: id).select(:discarded_at)
+      unless jobs.discarded.exists?(["good_jobs.finished_at >= (?)", round_discarded_at])
+        discarded_at_will_change!
+        update_attributes[:discarded_at] = nil
+      end
+      update!(update_attributes)
     end
 
     class PropertySerializer

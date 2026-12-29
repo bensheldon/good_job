@@ -132,6 +132,19 @@ describe GoodJob::JobsController do
         expect(job.finished_at).to be_present
         expect(job.error).to include "Discarded through dashboard"
       end
+
+      it 'finishes a batch whose jobs are all discarded' do
+        batch = GoodJob::Batch.enqueue(on_discard: "ExampleJob", on_success: "ExampleJob", on_finish: "ExampleJob") do
+          2.times { ExampleJob.set(wait: 1.hour).perform_later }
+        end
+
+        put good_job.mass_update_jobs_path, params: { mass_action: 'discard', job_ids: batch._record.jobs.ids }
+
+        expect(flash[:notice]).to eq('Successfully discarded 2 jobs')
+        expect(batch.reload).to have_attributes(discarded_at: be_present, jobs_finished_at: be_present)
+        events = GoodJob::Job.where(batch_callback_id: batch.id).map { |callback_job| callback_job.serialized_params["arguments"].last["event"]["value"] }
+        expect(events).to contain_exactly("discard", "finish")
+      end
     end
 
     describe 'mass_action=reschedule' do

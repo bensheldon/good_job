@@ -75,3 +75,13 @@ module ::ImmediateJob; end
 module ::MovingJob; end
 module ::LateCallbackJob; end
 module ::ProbeJob; end
+module ::BatchCallbackJob; end
+module ::ContinuableJob; end
+module ::DISCARDED; end
+module ::FAILING; end
+module ::FlakyJob; end
+module ::OPEN_TRANSACTIONS; end
+module ::STARTED; end
+module ::UnhandledJob; end
+module ::RetryStoppedJob; end
+module ::InterruptedJob; end
