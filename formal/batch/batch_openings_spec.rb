@@ -98,17 +98,17 @@ RSpec.describe "A batch that changes after it is created" do # rubocop:disable R
     expect(events(batch)).to contain_exactly("discard", "finish")
   end
 
-  # SuccessMeansNoneDiscarded, DiscardCallbackMeansDiscard. A job discarded in an earlier stage stays
-  # discarded after the batch is enqueued again: on_success does not run, and on_discard does not run again.
-  it "runs no on_success while a job from an earlier stage stays discarded", gap: "reenqueue-clears-discard" do
+  # SuccessMeansNoneDiscarded, EventuallyCallbacks. Enqueuing the batch again starts a fresh round, and a
+  # job discarded in an earlier round does not count in it.
+  it "runs on_success in a fresh round after a job of an earlier round was discarded" do
     batch = GoodJob::Batch.enqueue(**callbacks) { FailJob.perform_later }
     GoodJob.perform_inline
     batch.reload
     batch.enqueue { OkJob.perform_later }
     GoodJob.perform_inline
 
-    expect(events(batch)).to contain_exactly("discard", "finish", "finish")
-    expect(batch.reload).to be_discarded
+    expect(events(batch)).to contain_exactly("discard", "finish", "success", "finish")
+    expect(batch.reload).not_to be_discarded
   end
 
   # SuccessMeansNoneDiscarded. Two jobs are discarded, and only one is retried with Job#retry_job.
@@ -123,7 +123,7 @@ RSpec.describe "A batch that changes after it is created" do # rubocop:disable R
 
   describe "when a job is discarded from the dashboard" do
     # EventuallyJobsFinished, EventuallyFinished. It was the last unfinished job.
-    it "finishes the batch", gap: "dashboard-discard-skips-batch" do
+    it "finishes the batch" do
       batch = GoodJob::Batch.enqueue(**callbacks) { OkJob.perform_later }
       GoodJob::Job.find_by(batch_id: batch.id).discard_job("manual")
       GoodJob.perform_inline
@@ -133,7 +133,7 @@ RSpec.describe "A batch that changes after it is created" do # rubocop:disable R
     end
 
     # SuccessMeansNoneDiscarded. Another job of the batch finishes later.
-    it "does not run on_success", gap: "dashboard-discard-skips-batch" do
+    it "does not run on_success" do
       batch = GoodJob::Batch.enqueue(**callbacks) { 2.times { OkJob.perform_later } }
       GoodJob::Job.where(batch_id: batch.id).first.discard_job("manual")
       GoodJob.perform_inline
@@ -155,27 +155,28 @@ RSpec.describe "A batch that changes after it is created" do # rubocop:disable R
     expect(events(batch)).to contain_exactly("success", "finish")
   end
 
-  # NoCallbacksWhileFilling. Batch#retry when the job class enqueues after the transaction commits:
-  # a callback job finishes between the reset and the retry of the jobs.
-  it "runs no callback before a retry has retried its jobs", gap: "retry-deferred-window" do
+  # NoCallbacksWhileFilling. Batch#retry when the job class enqueues after the transaction commits.
+  # A pass that runs as soon as the retry's transaction commits must find the retried job queued.
+  it "runs no callback before a retry has retried its jobs" do
     skip "needs enqueue_after_transaction_commit" unless FailOnceJob.respond_to?(:enqueue_after_transaction_commit=)
 
     FailOnceJob.enqueue_after_transaction_commit = true
     batch = GoodJob::Batch.enqueue(**callbacks) { FailOnceJob.perform_later }
     GoodJob.perform_inline("default")
     batch.reload
-    fired = false
-    allow_any_instance_of(GoodJob::Job).to receive(:retry_job).and_wrap_original do |original, *args|
-      unless fired
-        fired = true
-        Thread.new { Rails.application.executor.wrap { GoodJob::BatchRecord.find(batch.id)._continue_discard_or_finish } }.join
+
+    pass = -> { Thread.new { Rails.application.executor.wrap { GoodJob::BatchRecord.find(batch.id)._continue_discard_or_finish } }.join }
+    allow(ActiveRecord).to receive(:after_all_transactions_commit).and_wrap_original do |original, &block|
+      original.call do
+        pass.call # another job's pass, between the commit and a deferred insert
+        block.call
       end
-      original.call(*args)
     end
     batch.retry
+    pass.call
 
-    expect(fired).to be true
     expect(events(batch)).to contain_exactly("discard", "finish")
+    expect(GoodJob::Job.where(batch_id: batch.id, finished_at: nil)).to exist
   end
 
   # An accepted limit, not specified. A callback class that was renamed or removed: the pass
@@ -188,7 +189,7 @@ RSpec.describe "A batch that changes after it is created" do # rubocop:disable R
   end
 
   # JobsFinishedRecorded. One discarded job is retried with Job#retry_job.
-  it "is opened again when one of its discarded jobs is retried", gap: "retry-job-does-not-reopen-batch" do
+  it "is opened again when one of its discarded jobs is retried" do
     batch = GoodJob::Batch.enqueue(**callbacks) { FailOnceJob.perform_later }
     GoodJob.perform_inline
     GoodJob::Job.find_by(batch_id: batch.id).retry_job

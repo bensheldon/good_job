@@ -56,7 +56,7 @@ RSpec.describe "Cleanup" do
   end
 
   # BatchOutlivesJobs. A job of a finished batch is retried.
-  it "keeps a batch while it still has a job", gap: "cleanup-deletes-batch-with-job" do
+  it "keeps a batch while it still has a job" do
     batch = GoodJob::Batch.enqueue { DiscardedJob.perform_later }
     GoodJob.perform_inline
     expect(GoodJob::BatchRecord.find(batch.id)).to be_finished

@@ -84,17 +84,15 @@
 # --- batches ----------------------------------------------------------------
 
 - id: batch-learns-of-discard-from-one-pass
-  title: A batch only finds out about a discarded job from that job's own check.
+  title: on_discard can be lost, or run after its batch has finished, because it is enqueued after the discarded job is unlocked.
   cause: code
-  properties: [SuccessMeansNoneDiscarded, FinishedAfterCallbacks, CallbackFindsBatch, EventuallyCallbacks]
+  properties: [FinishedAfterCallbacks, CallbackFindsBatch, EventuallyCallbacks]
   issue: "#1941, item 6"
   notes: >-
-    Needs no fault, only two jobs that finish at about the same time. It can
-    enqueue on_success for a batch with a discarded job, enqueue on_discard on
-    a batch that is already finished, or never enqueue on_discard. #1937 does
-    not change this. The specification records the discard on the batch in the
-    transaction that saves the discarded job, so that finishing a job needs no
-    extra query.
+    #1974 closed the on_success part: the discarded job marks its batch in the
+    transaction that saves it. on_discard is still enqueued afterwards, so that
+    the callback can retry the job. Another job's pass can finish the batch in
+    between, and on_discard is lost if the worker dies in that moment.
 
 - id: batch-pass-lost-with-its-process
   title: A batch never finishes if a process is killed between saving a job and checking the batch.
@@ -105,15 +103,6 @@
     Needs a kill at one moment. Only the worker that finished a job checks the
     batch for it, and it does so once.
 
-- id: on-discard-before-batch-is-enqueued
-  title: on_discard runs for a batch that has not been enqueued yet.
-  cause: code
-  properties: [NoCallbacksWhileFilling]
-  issue: "#1941, item 9"
-  notes: >-
-    Needs no fault. on_finish and on_success wait until the batch is enqueued,
-    and on_discard does not.
-
 - id: late-job-triggers-on-discard
   title: A job that is added to a finished batch can still trigger on_discard.
   cause: code
@@ -122,29 +111,6 @@
   notes: >-
     Needs no fault. The README says that `add` adds a job without running the
     batch's callbacks again.
-
-- id: reenqueue-clears-discard
-  title: Enqueuing a batch again clears discarded_at while one of its jobs is still discarded.
-  cause: code
-  properties: [SuccessMeansNoneDiscarded]
-  issue: "#1941"
-  notes: >-
-    Needs no fault. The maintainer decided that on_success never runs while a
-    job of the batch is discarded, also after the batch is enqueued again. The
-    reset of Batch#enqueue clears discarded_at whatever the jobs are, so the
-    next stage runs on_success. The fix is for that reset never to clear
-    discarded_at, and to set it if a job of the batch is discarded, in the
-    same transaction and under the batch's lock. #1957 does not change this.
-
-- id: dashboard-discard-skips-batch
-  title: Discarding a job from the dashboard never checks its batch.
-  cause: code
-  properties: [EventuallyJobsFinished, EventuallyFinished, SuccessMeansNoneDiscarded]
-  issue: "#1941, comment of 2026-12-22"
-  notes: >-
-    Needs no fault. If it was the last unfinished job, the batch never
-    finishes. Otherwise a later pass finds no discard and runs on_success.
-    #1957 adds pending specs and does not fix it.
 
 - id: enqueue-all-enqueued-before-jobs
   title: Batch.enqueue_all can run callbacks before it has added all of the batch's jobs.
@@ -176,16 +142,6 @@
     the batch that the job left. #1957 adds a pending spec. #1962 only logs a
     warning when a running job is moved; the job still moves, so this stays.
 
-- id: retry-deferred-window
-  title: Batch#retry can run callbacks before it retries the jobs, when their class enqueues after commit.
-  cause: code
-  properties: [NoCallbacksWhileFilling]
-  issue: "#1941, comment of 2026-12-22"
-  notes: >-
-    The reset commits before the jobs are retried, and a pass in between finds
-    no unfinished jobs. It enqueues on_success and on_finish early. No PR
-    changes it.
-
 - id: missing-callback-class-strands-batch
   title: A batch whose callback class cannot be loaded never records that its jobs finished.
   cause: accepted
@@ -196,20 +152,6 @@
     nothing makes it again, so the batch never records that its jobs finished.
     The specification does not cover it. Its example asserts what GoodJob does
     today, and passes.
-
-- id: retry-job-does-not-reopen-batch
-  title: Retrying one discarded job of a batch with Job#retry_job does not open the batch again.
-  cause: code
-  properties: [JobsFinishedRecorded, EventuallyCallbacks]
-  issue: "Found in the review of #1953; not on #1941"
-  notes: >-
-    Needs no fault. Retrying one discarded job of a batch whose jobs had
-    finished leaves the batch discarded and finished while the job runs again,
-    so its callbacks never run again. Job#retry_job should open the batch
-    again, as Batch#retry does, and clear discarded_at in the same transaction
-    if no other job of the batch is discarded. That includes a batch whose
-    jobs have not finished, such as when a second discarded job is retried
-    before the first retried job finishes.
 
 # --- concurrency controls ---------------------------------------------------
 
@@ -266,15 +208,6 @@
   notes: >-
     Needs a retry from the dashboard at one moment. Cleanup collects the ids of
     finished jobs, and then deletes by id without looking again.
-
-- id: cleanup-deletes-batch-with-job
-  title: Cleanup can delete a batch that still has a job.
-  cause: code
-  properties: [BatchOutlivesJobs]
-  issue: "#1941, item 16"
-  notes: >-
-    Needs a job of a finished batch to be retried. Cleanup chooses batches by
-    their own finished_at and does not look at their jobs.
 
 # --- schedulers -------------------------------------------------------------
 

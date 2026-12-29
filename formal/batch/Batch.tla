@@ -53,6 +53,15 @@ variables
   enq = [e \in Events |-> 0],
   openDiscard = FALSE,
   discardDue = FALSE,
+  \* the round: the first enqueue starts round 1, with the jobs added before
+  \* it, and every later enqueue starts a fresh one. For each discarded job,
+  \* the round in which it was discarded, which the code tells apart by
+  \* comparing its finished_at with the batch's discarded_at.
+  round = 1,
+  discIn = [j \in AllJobs |-> 0],
+  \* only in the mutant discard_callback_after_unlock: discarded jobs whose
+  \* worker still has to enqueue on_discard
+  owed = {},
   retried = 0,
   jobRetried = 0,
   \* the columns as the in-memory instance of whoever enqueues or retries the
@@ -94,12 +103,14 @@ define
   \* on_success and on_finish wait for every job.
   CallbacksAfterJobs == enq["success"] > 0 \/ enq["finish"] > 0 => JobsDone
 
-  \* A job of the batch that is discarded now. A retried job is not, until it
-  \* is discarded again.
-  AnyDiscarded == \E j \in Members : job[j] = "discarded"
+  \* A job of the batch that was discarded in this round and is discarded now.
+  \* A retried job is not, until it is discarded again, and then it counts in
+  \* this round.
+  AnyDiscarded == \E j \in Members : job[j] = "discarded" /\ discIn[j] = round
 
-  \* on_success never runs while a job of the batch is discarded. That holds
-  \* after a retry and after the batch is enqueued again.
+  \* Within a round, on_success never runs while one of the round's jobs is
+  \* discarded. That holds after a retry. A discard from an earlier round does
+  \* not count.
   SuccessMeansNoneDiscarded == enq["success"] > 0 => ~AnyDiscarded
 
   \* on_discard means that a job was discarded since the batch was opened. A
@@ -141,6 +152,7 @@ define
     /\ cb \in [Events -> {"none", "pending", "queued", "done"}]
     /\ enq \in [Events -> Nat] /\ openDiscard \in BOOLEAN /\ discardDue \in BOOLEAN
     /\ jobRetried \in 0..JobRetries
+    /\ round \in Nat /\ discIn \in [AllJobs -> Nat] /\ owed \subseteq AllJobs
     /\ mem \in [{"discardedAt", "jobsFinishedAt", "finishedAt"} -> BOOLEAN]
     /\ due \in [Tasks -> BOOLEAN]
     /\ missing \in BOOLEAN /\ kills \in 0..MaxKills
@@ -177,6 +189,7 @@ define
         again     == Mutant = "discard_while_marked" /\ isDiscard /\ counts /\ st.discardedAt
         callNow   == /\ marks \/ again
                      /\ OnDiscard /\ Mutant # "no_discard_callback"
+                     /\ Mutant # "discard_callback_after_unlock"
                      /\ st.enqueuedAt \/ Mutant = "callbacks_while_filling"
         saved     == [st EXCEPT !.job = [st.job EXCEPT ![t] = outcome],
                                 !.discardedAt = st.discardedAt \/ marks]
@@ -211,21 +224,26 @@ define
 
   \* Whether another job of the batch than t is discarded. The batch's lock is
   \* held, so this is one query that nothing can change under it.
-  OthersDiscarded(st, t) == \E k \in AllJobs \ {t} : st.job[k] = "discarded"
+  OthersDiscarded(st, t) == \E k \in AllJobs \ {t} : st.job[k] = "discarded" /\ discIn[k] = round
 
   \* For the properties: job t is discarded while no other job of the batch is.
-  FirstDiscard(t) == ~\E k \in Members \ {t} : job[k] = "discarded"
+  \* Only in the mutant discard_callback_after_unlock: the save marked the
+  \* batch, and leaves on_discard to the worker.
+  Owes(t, outcome) ==
+    /\ Mutant = "discard_callback_after_unlock" /\ OnDiscard
+    /\ outcome = "discarded" /\ t \notin late /\ ~discardedAt /\ enqueuedAt
+
+  FirstDiscard(t) == ~\E k \in Members \ {t} : job[k] = "discarded" /\ discIn[k] = round
 
   \* Batch#enqueue: the first transaction. On a batch that was enqueued
-  \* before, it clears enqueued_at, jobs_finished_at and finished_at. On any
-  \* batch, it sets discarded_at if a job of the batch is discarded, and never
-  \* clears it: only a retry does. That includes a job that was added after
-  \* the batch's jobs had finished, which is part of the batch from now on.
+  \* before, it starts a fresh round: it clears enqueued_at, discarded_at,
+  \* jobs_finished_at and finished_at. The first enqueue clears nothing, so a
+  \* discard from while the batch was filled counts in the first round.
   EnqueueReset(st) ==
-    LET clear == \/ Mutant = "clear_on_reopen" /\ st.enqueuedAt
-                 \/ Mutant = "reset_clears_filling_discard" /\ ~st.enqueuedAt
+    LET clear == IF st.enqueuedAt THEN Mutant # "keep_discard_on_reopen"
+                                  ELSE Mutant = "reset_clears_filling_discard"
     IN [st EXCEPT !.enqueuedAt = st.enqueuedAt /\ Mutant = "keep_enqueued_at",
-                  !.discardedAt = (st.discardedAt \/ OthersDiscarded(st, "none")) /\ ~clear,
+                  !.discardedAt = st.discardedAt /\ ~clear,
                   !.jobsFinishedAt = FALSE, !.finishedAt = FALSE,
                   !.enq = IF st.enqueuedAt THEN [e \in Events |-> 0] ELSE st.enq]
 
@@ -285,6 +303,8 @@ Perform:
       apply(Save(self, outcome, Cur));
       openDiscard := openDiscard \/ (outcome = "discarded" /\ self \notin late);
       discardDue := discardDue \/ (outcome = "discarded" /\ self \notin late /\ FirstDiscard(self));
+      discIn[self] := IF outcome = "discarded" THEN round ELSE discIn[self];
+      owed := IF Owes(self, outcome) THEN owed \cup {self} ELSE owed;
     end with;
     due[self] := TRUE;
   or
@@ -295,9 +315,11 @@ Perform:
     else
       apply(Save(self, "discarded", Cur));
       due[self] := TRUE;
+      owed := IF Owes(self, "discarded") THEN owed \cup {self} ELSE owed;
     end if;
     openDiscard := openDiscard \/ self \notin late;
     discardDue := discardDue \/ (self \notin late /\ FirstDiscard(self));
+    discIn[self] := round;
   end either;
 Pass:
   \* The perform_unlocked callback: the worker's pass over the batch that the
@@ -305,8 +327,15 @@ Pass:
   await due[self];
   due[self] := FALSE;
   if exists /\ ~(Mutant = "pass_old_batch" /\ elsewhere) then
-    apply(PassOn(self, Cur, FALSE));
+    if self \in owed then
+      \* Only in the mutant: the worker enqueues on_discard after the job is
+      \* unlocked, and then makes its pass.
+      apply(PassOn(self, Enqueued(Cur, IF OnDiscard THEN {"discard"} ELSE {}), FALSE));
+    else
+      apply(PassOn(self, Cur, FALSE));
+    end if;
   end if;
+  owed := owed \ {self};
   \* A retried job is performed again.
   goto Perform;
 end process;
@@ -339,16 +368,16 @@ end process;
 
 \* Whoever calls Batch#enqueue, or Batch.enqueue_all.
 fair process enqueuer = "enqueuer"
-variables toAdd = EnqueuedJobs, wasDiscarded = FALSE;
+variable toAdd = EnqueuedJobs;
 begin
 Enqueue:
   while TRUE do
     await exists /\ opens < MaxOpens /\ (opens = 0 \/ ~filling);
     if opens > 0 then
-      \* A batch that was enqueued before. The first transaction. on_discard
-      \* already ran for a discard that it keeps.
+      \* A batch that was enqueued before. The first transaction starts a
+      \* fresh round.
       apply(EnqueueReset(Cur));
-      wasDiscarded := EnqueueReset(Cur).discardedAt;
+      round := round + 1;
       filling := TRUE;
       late := {};
       openDiscard := FALSE;
@@ -360,7 +389,6 @@ Enqueue:
       \* A batch that is still being filled was saved by `add`, so it gets
       \* the same first transaction.
       apply(EnqueueReset(Cur));
-      wasDiscarded := FALSE;
     end if;
 AddJobs:
     \* add, or Batch.enqueue_all for concurrency-limited jobs: the jobs are
@@ -383,8 +411,8 @@ Final:
       enqueuedAt := TRUE;
     else
       \* on_discard runs for a discard that happened while the batch was filled.
-      apply(PassOn(Sweeper, [Cur EXCEPT !.enqueuedAt = TRUE], ~wasDiscarded));
-      mem := IF Stale THEN Columns(PassOn(Sweeper, [Cur EXCEPT !.enqueuedAt = TRUE], ~wasDiscarded)) ELSE mem;
+      apply(PassOn(Sweeper, [Cur EXCEPT !.enqueuedAt = TRUE], TRUE));
+      mem := IF Stale THEN Columns(PassOn(Sweeper, [Cur EXCEPT !.enqueuedAt = TRUE], TRUE)) ELSE mem;
     end if;
   end while;
 end process;
@@ -424,7 +452,8 @@ fair process jobRetrier = "jobRetrier"
 begin
 RetryOne:
   while jobRetried < JobRetries do
-    await exists /\ ~filling /\ \E j \in AllJobs : job[j] = "discarded";
+    \* It may be called while the batch is still being filled, too.
+    await exists /\ \E j \in AllJobs : job[j] = "discarded";
     jobRetried := jobRetried + 1;
     with j \in {k \in AllJobs : job[k] = "discarded"},
          reopen = jobsFinishedAt,
@@ -499,10 +528,10 @@ Trouble:
 end process;
 
 end algorithm; *)
-\* BEGIN TRANSLATION (chksum(pcal) = "77481903" /\ chksum(tla) = "b2f36c83")
+\* BEGIN TRANSLATION (chksum(pcal) = "73087917" /\ chksum(tla) = "55779ab0")
 VARIABLES job, late, enqueuedAt, discardedAt, jobsFinishedAt, finishedAt, 
-          exists, opens, filling, cb, enq, openDiscard, discardDue, retried, 
-          jobRetried, mem, due, missing, kills, pc
+          exists, opens, filling, cb, enq, openDiscard, discardDue, round, 
+          discIn, owed, retried, jobRetried, mem, due, missing, kills, pc
 
 (* define statement *)
 Members      == AllJobs \ late
@@ -531,7 +560,9 @@ CallbacksAfterJobs == enq["success"] > 0 \/ enq["finish"] > 0 => JobsDone
 
 
 
-AnyDiscarded == \E j \in Members : job[j] = "discarded"
+
+AnyDiscarded == \E j \in Members : job[j] = "discarded" /\ discIn[j] = round
+
 
 
 
@@ -576,6 +607,7 @@ TypeOK ==
   /\ cb \in [Events -> {"none", "pending", "queued", "done"}]
   /\ enq \in [Events -> Nat] /\ openDiscard \in BOOLEAN /\ discardDue \in BOOLEAN
   /\ jobRetried \in 0..JobRetries
+  /\ round \in Nat /\ discIn \in [AllJobs -> Nat] /\ owed \subseteq AllJobs
   /\ mem \in [{"discardedAt", "jobsFinishedAt", "finishedAt"} -> BOOLEAN]
   /\ due \in [Tasks -> BOOLEAN]
   /\ missing \in BOOLEAN /\ kills \in 0..MaxKills
@@ -612,6 +644,7 @@ Save(t, outcome, st) ==
       again     == Mutant = "discard_while_marked" /\ isDiscard /\ counts /\ st.discardedAt
       callNow   == /\ marks \/ again
                    /\ OnDiscard /\ Mutant # "no_discard_callback"
+                   /\ Mutant # "discard_callback_after_unlock"
                    /\ st.enqueuedAt \/ Mutant = "callbacks_while_filling"
       saved     == [st EXCEPT !.job = [st.job EXCEPT ![t] = outcome],
                               !.discardedAt = st.discardedAt \/ marks]
@@ -646,21 +679,26 @@ PassOn(t, st, final) ==
 
 
 
-OthersDiscarded(st, t) == \E k \in AllJobs \ {t} : st.job[k] = "discarded"
+OthersDiscarded(st, t) == \E k \in AllJobs \ {t} : st.job[k] = "discarded" /\ discIn[k] = round
 
 
-FirstDiscard(t) == ~\E k \in Members \ {t} : job[k] = "discarded"
 
+
+Owes(t, outcome) ==
+  /\ Mutant = "discard_callback_after_unlock" /\ OnDiscard
+  /\ outcome = "discarded" /\ t \notin late /\ ~discardedAt /\ enqueuedAt
+
+FirstDiscard(t) == ~\E k \in Members \ {t} : job[k] = "discarded" /\ discIn[k] = round
 
 
 
 
 
 EnqueueReset(st) ==
-  LET clear == \/ Mutant = "clear_on_reopen" /\ st.enqueuedAt
-               \/ Mutant = "reset_clears_filling_discard" /\ ~st.enqueuedAt
+  LET clear == IF st.enqueuedAt THEN Mutant # "keep_discard_on_reopen"
+                                ELSE Mutant = "reset_clears_filling_discard"
   IN [st EXCEPT !.enqueuedAt = st.enqueuedAt /\ Mutant = "keep_enqueued_at",
-                !.discardedAt = (st.discardedAt \/ OthersDiscarded(st, "none")) /\ ~clear,
+                !.discardedAt = st.discardedAt /\ ~clear,
                 !.jobsFinishedAt = FALSE, !.finishedAt = FALSE,
                 !.enq = IF st.enqueuedAt THEN [e \in Events |-> 0] ELSE st.enq]
 
@@ -682,12 +720,12 @@ Retried(st) ==
 
 Sweeps == MaxKills > 0
 
-VARIABLES elsewhere, toAdd, wasDiscarded
+VARIABLES elsewhere, toAdd
 
 vars == << job, late, enqueuedAt, discardedAt, jobsFinishedAt, finishedAt, 
-           exists, opens, filling, cb, enq, openDiscard, discardDue, retried, 
-           jobRetried, mem, due, missing, kills, pc, elsewhere, toAdd, 
-           wasDiscarded >>
+           exists, opens, filling, cb, enq, openDiscard, discardDue, round, 
+           discIn, owed, retried, jobRetried, mem, due, missing, kills, pc, 
+           elsewhere, toAdd >>
 
 ProcSet == (AllJobs) \cup (Events) \cup {"enqueuer"} \cup {"retrier"} \cup {"jobRetrier"} \cup {"holder"} \cup {Sweeper} \cup {"cleanup"} \cup {"trouble"}
 
@@ -705,6 +743,9 @@ Init == (* Global variables *)
         /\ enq = [e \in Events |-> 0]
         /\ openDiscard = FALSE
         /\ discardDue = FALSE
+        /\ round = 1
+        /\ discIn = [j \in AllJobs |-> 0]
+        /\ owed = {}
         /\ retried = 0
         /\ jobRetried = 0
         /\ mem = [discardedAt |-> FALSE, jobsFinishedAt |-> FALSE, finishedAt |-> FALSE]
@@ -715,7 +756,6 @@ Init == (* Global variables *)
         /\ elsewhere = [self \in AllJobs |-> FALSE]
         (* Process enqueuer *)
         /\ toAdd = EnqueuedJobs
-        /\ wasDiscarded = FALSE
         /\ pc = [self \in ProcSet |-> CASE self \in AllJobs -> "Join"
                                         [] self \in Events -> "Callback"
                                         [] self = "enqueuer" -> "Enqueue"
@@ -741,8 +781,9 @@ Join(self) == /\ pc[self] = "Join"
               /\ pc' = [pc EXCEPT ![self] = "Perform"]
               /\ UNCHANGED << enqueuedAt, discardedAt, jobsFinishedAt, 
                               finishedAt, exists, opens, filling, cb, enq, 
-                              openDiscard, discardDue, retried, jobRetried, 
-                              mem, due, missing, kills, toAdd, wasDiscarded >>
+                              openDiscard, discardDue, round, discIn, owed, 
+                              retried, jobRetried, mem, due, missing, kills, 
+                              toAdd >>
 
 Perform(self) == /\ pc[self] = "Perform"
                  /\ job[self] = "queued"
@@ -756,13 +797,15 @@ Perform(self) == /\ pc[self] = "Perform"
                             /\ enq' = (Save(self, outcome, Cur)).enq
                             /\ openDiscard' = (openDiscard \/ (outcome = "discarded" /\ self \notin late))
                             /\ discardDue' = (discardDue \/ (outcome = "discarded" /\ self \notin late /\ FirstDiscard(self)))
+                            /\ discIn' = [discIn EXCEPT ![self] = IF outcome = "discarded" THEN round ELSE discIn[self]]
+                            /\ owed' = (IF Owes(self, outcome) THEN owed \cup {self} ELSE owed)
                        /\ due' = [due EXCEPT ![self] = TRUE]
                     \/ /\ Dashboard
                        /\ IF Mutant = "dashboard_skips_batch"
                              THEN /\ job' = [job EXCEPT ![self] = "discarded"]
                                   /\ UNCHANGED << enqueuedAt, discardedAt, 
                                                   jobsFinishedAt, finishedAt, 
-                                                  cb, enq, due >>
+                                                  cb, enq, owed, due >>
                              ELSE /\ job' = (Save(self, "discarded", Cur)).job
                                   /\ enqueuedAt' = (Save(self, "discarded", Cur)).enqueuedAt
                                   /\ discardedAt' = (Save(self, "discarded", Cur)).discardedAt
@@ -771,31 +814,42 @@ Perform(self) == /\ pc[self] = "Perform"
                                   /\ cb' = (Save(self, "discarded", Cur)).cb
                                   /\ enq' = (Save(self, "discarded", Cur)).enq
                                   /\ due' = [due EXCEPT ![self] = TRUE]
+                                  /\ owed' = (IF Owes(self, "discarded") THEN owed \cup {self} ELSE owed)
                        /\ openDiscard' = (openDiscard \/ self \notin late)
                        /\ discardDue' = (discardDue \/ (self \notin late /\ FirstDiscard(self)))
+                       /\ discIn' = [discIn EXCEPT ![self] = round]
                  /\ pc' = [pc EXCEPT ![self] = "Pass"]
-                 /\ UNCHANGED << late, exists, opens, filling, retried, 
+                 /\ UNCHANGED << late, exists, opens, filling, round, retried, 
                                  jobRetried, mem, missing, kills, elsewhere, 
-                                 toAdd, wasDiscarded >>
+                                 toAdd >>
 
 Pass(self) == /\ pc[self] = "Pass"
               /\ due[self]
               /\ due' = [due EXCEPT ![self] = FALSE]
               /\ IF exists /\ ~(Mutant = "pass_old_batch" /\ elsewhere[self])
-                    THEN /\ job' = (PassOn(self, Cur, FALSE)).job
-                         /\ enqueuedAt' = (PassOn(self, Cur, FALSE)).enqueuedAt
-                         /\ discardedAt' = (PassOn(self, Cur, FALSE)).discardedAt
-                         /\ jobsFinishedAt' = (PassOn(self, Cur, FALSE)).jobsFinishedAt
-                         /\ finishedAt' = (PassOn(self, Cur, FALSE)).finishedAt
-                         /\ cb' = (PassOn(self, Cur, FALSE)).cb
-                         /\ enq' = (PassOn(self, Cur, FALSE)).enq
+                    THEN /\ IF self \in owed
+                               THEN /\ job' = (PassOn(self, Enqueued(Cur, IF OnDiscard THEN {"discard"} ELSE {}), FALSE)).job
+                                    /\ enqueuedAt' = (PassOn(self, Enqueued(Cur, IF OnDiscard THEN {"discard"} ELSE {}), FALSE)).enqueuedAt
+                                    /\ discardedAt' = (PassOn(self, Enqueued(Cur, IF OnDiscard THEN {"discard"} ELSE {}), FALSE)).discardedAt
+                                    /\ jobsFinishedAt' = (PassOn(self, Enqueued(Cur, IF OnDiscard THEN {"discard"} ELSE {}), FALSE)).jobsFinishedAt
+                                    /\ finishedAt' = (PassOn(self, Enqueued(Cur, IF OnDiscard THEN {"discard"} ELSE {}), FALSE)).finishedAt
+                                    /\ cb' = (PassOn(self, Enqueued(Cur, IF OnDiscard THEN {"discard"} ELSE {}), FALSE)).cb
+                                    /\ enq' = (PassOn(self, Enqueued(Cur, IF OnDiscard THEN {"discard"} ELSE {}), FALSE)).enq
+                               ELSE /\ job' = (PassOn(self, Cur, FALSE)).job
+                                    /\ enqueuedAt' = (PassOn(self, Cur, FALSE)).enqueuedAt
+                                    /\ discardedAt' = (PassOn(self, Cur, FALSE)).discardedAt
+                                    /\ jobsFinishedAt' = (PassOn(self, Cur, FALSE)).jobsFinishedAt
+                                    /\ finishedAt' = (PassOn(self, Cur, FALSE)).finishedAt
+                                    /\ cb' = (PassOn(self, Cur, FALSE)).cb
+                                    /\ enq' = (PassOn(self, Cur, FALSE)).enq
                     ELSE /\ TRUE
                          /\ UNCHANGED << job, enqueuedAt, discardedAt, 
                                          jobsFinishedAt, finishedAt, cb, enq >>
+              /\ owed' = owed \ {self}
               /\ pc' = [pc EXCEPT ![self] = "Perform"]
               /\ UNCHANGED << late, exists, opens, filling, openDiscard, 
-                              discardDue, retried, jobRetried, mem, missing, 
-                              kills, elsewhere, toAdd, wasDiscarded >>
+                              discardDue, round, discIn, retried, jobRetried, 
+                              mem, missing, kills, elsewhere, toAdd >>
 
 member(self) == Join(self) \/ Perform(self) \/ Pass(self)
 
@@ -825,8 +879,8 @@ Callback(self) == /\ pc[self] = "Callback"
                         /\ UNCHANGED missing
                   /\ pc' = [pc EXCEPT ![self] = "Callback"]
                   /\ UNCHANGED << late, exists, opens, filling, openDiscard, 
-                                  discardDue, retried, jobRetried, mem, kills, 
-                                  elsewhere, toAdd, wasDiscarded >>
+                                  discardDue, round, discIn, owed, retried, 
+                                  jobRetried, mem, kills, elsewhere, toAdd >>
 
 callback(self) == Callback(self)
 
@@ -840,7 +894,7 @@ Enqueue == /\ pc["enqueuer"] = "Enqueue"
                       /\ finishedAt' = (EnqueueReset(Cur)).finishedAt
                       /\ cb' = (EnqueueReset(Cur)).cb
                       /\ enq' = (EnqueueReset(Cur)).enq
-                      /\ wasDiscarded' = EnqueueReset(Cur).discardedAt
+                      /\ round' = round + 1
                       /\ filling' = TRUE
                       /\ late' = {}
                       /\ openDiscard' = FALSE
@@ -854,16 +908,15 @@ Enqueue == /\ pc["enqueuer"] = "Enqueue"
                                  /\ finishedAt' = (EnqueueReset(Cur)).finishedAt
                                  /\ cb' = (EnqueueReset(Cur)).cb
                                  /\ enq' = (EnqueueReset(Cur)).enq
-                                 /\ wasDiscarded' = FALSE
                             ELSE /\ TRUE
                                  /\ UNCHANGED << job, enqueuedAt, discardedAt, 
                                                  jobsFinishedAt, finishedAt, 
-                                                 cb, enq, wasDiscarded >>
+                                                 cb, enq >>
                       /\ UNCHANGED << late, filling, openDiscard, discardDue, 
-                                      mem >>
+                                      round, mem >>
            /\ pc' = [pc EXCEPT !["enqueuer"] = "AddJobs"]
-           /\ UNCHANGED << exists, opens, retried, jobRetried, due, missing, 
-                           kills, elsewhere, toAdd >>
+           /\ UNCHANGED << exists, opens, discIn, owed, retried, jobRetried, 
+                           due, missing, kills, elsewhere, toAdd >>
 
 AddJobs == /\ pc["enqueuer"] = "AddJobs"
            /\ IF toAdd # {}
@@ -877,8 +930,9 @@ AddJobs == /\ pc["enqueuer"] = "AddJobs"
                       /\ UNCHANGED << job, toAdd >>
            /\ UNCHANGED << late, enqueuedAt, discardedAt, jobsFinishedAt, 
                            finishedAt, exists, opens, filling, cb, enq, 
-                           openDiscard, discardDue, retried, jobRetried, mem, 
-                           due, missing, kills, elsewhere, wasDiscarded >>
+                           openDiscard, discardDue, round, discIn, owed, 
+                           retried, jobRetried, mem, due, missing, kills, 
+                           elsewhere >>
 
 Final == /\ pc["enqueuer"] = "Final"
          /\ opens' = opens + 1
@@ -887,18 +941,18 @@ Final == /\ pc["enqueuer"] = "Final"
                THEN /\ enqueuedAt' = TRUE
                     /\ UNCHANGED << job, discardedAt, jobsFinishedAt, 
                                     finishedAt, cb, enq, mem >>
-               ELSE /\ job' = (PassOn(Sweeper, [Cur EXCEPT !.enqueuedAt = TRUE], ~wasDiscarded)).job
-                    /\ enqueuedAt' = (PassOn(Sweeper, [Cur EXCEPT !.enqueuedAt = TRUE], ~wasDiscarded)).enqueuedAt
-                    /\ discardedAt' = (PassOn(Sweeper, [Cur EXCEPT !.enqueuedAt = TRUE], ~wasDiscarded)).discardedAt
-                    /\ jobsFinishedAt' = (PassOn(Sweeper, [Cur EXCEPT !.enqueuedAt = TRUE], ~wasDiscarded)).jobsFinishedAt
-                    /\ finishedAt' = (PassOn(Sweeper, [Cur EXCEPT !.enqueuedAt = TRUE], ~wasDiscarded)).finishedAt
-                    /\ cb' = (PassOn(Sweeper, [Cur EXCEPT !.enqueuedAt = TRUE], ~wasDiscarded)).cb
-                    /\ enq' = (PassOn(Sweeper, [Cur EXCEPT !.enqueuedAt = TRUE], ~wasDiscarded)).enq
-                    /\ mem' = IF Stale THEN Columns(PassOn(Sweeper, [Cur EXCEPT !.enqueuedAt = TRUE], ~wasDiscarded)) ELSE mem
+               ELSE /\ job' = (PassOn(Sweeper, [Cur EXCEPT !.enqueuedAt = TRUE], TRUE)).job
+                    /\ enqueuedAt' = (PassOn(Sweeper, [Cur EXCEPT !.enqueuedAt = TRUE], TRUE)).enqueuedAt
+                    /\ discardedAt' = (PassOn(Sweeper, [Cur EXCEPT !.enqueuedAt = TRUE], TRUE)).discardedAt
+                    /\ jobsFinishedAt' = (PassOn(Sweeper, [Cur EXCEPT !.enqueuedAt = TRUE], TRUE)).jobsFinishedAt
+                    /\ finishedAt' = (PassOn(Sweeper, [Cur EXCEPT !.enqueuedAt = TRUE], TRUE)).finishedAt
+                    /\ cb' = (PassOn(Sweeper, [Cur EXCEPT !.enqueuedAt = TRUE], TRUE)).cb
+                    /\ enq' = (PassOn(Sweeper, [Cur EXCEPT !.enqueuedAt = TRUE], TRUE)).enq
+                    /\ mem' = IF Stale THEN Columns(PassOn(Sweeper, [Cur EXCEPT !.enqueuedAt = TRUE], TRUE)) ELSE mem
          /\ pc' = [pc EXCEPT !["enqueuer"] = "Enqueue"]
-         /\ UNCHANGED << late, exists, openDiscard, discardDue, retried, 
-                         jobRetried, due, missing, kills, elsewhere, toAdd, 
-                         wasDiscarded >>
+         /\ UNCHANGED << late, exists, openDiscard, discardDue, round, discIn, 
+                         owed, retried, jobRetried, due, missing, kills, 
+                         elsewhere, toAdd >>
 
 enqueuer == Enqueue \/ AddJobs \/ Final
 
@@ -930,8 +984,8 @@ Retry == /\ pc["retrier"] = "Retry"
                     /\ mem' = IF Stale THEN Columns(PassOn(Sweeper, Retried(RetryReset(Cur)), FALSE)) ELSE mem
                     /\ pc' = [pc EXCEPT !["retrier"] = "RetryDone"]
                     /\ UNCHANGED filling
-         /\ UNCHANGED << exists, opens, jobRetried, due, missing, kills, 
-                         elsewhere, toAdd, wasDiscarded >>
+         /\ UNCHANGED << exists, opens, round, discIn, owed, jobRetried, due, 
+                         missing, kills, elsewhere, toAdd >>
 
 RetryJobs == /\ pc["retrier"] = "RetryJobs"
              /\ job' = (PassOn(Sweeper, Retried(Cur), FALSE)).job
@@ -944,23 +998,23 @@ RetryJobs == /\ pc["retrier"] = "RetryJobs"
              /\ filling' = FALSE
              /\ pc' = [pc EXCEPT !["retrier"] = "RetryDone"]
              /\ UNCHANGED << late, exists, opens, openDiscard, discardDue, 
-                             retried, jobRetried, mem, due, missing, kills, 
-                             elsewhere, toAdd, wasDiscarded >>
+                             round, discIn, owed, retried, jobRetried, mem, 
+                             due, missing, kills, elsewhere, toAdd >>
 
 RetryDone == /\ pc["retrier"] = "RetryDone"
              /\ TRUE
              /\ pc' = [pc EXCEPT !["retrier"] = "Done"]
              /\ UNCHANGED << job, late, enqueuedAt, discardedAt, 
                              jobsFinishedAt, finishedAt, exists, opens, 
-                             filling, cb, enq, openDiscard, discardDue, 
-                             retried, jobRetried, mem, due, missing, kills, 
-                             elsewhere, toAdd, wasDiscarded >>
+                             filling, cb, enq, openDiscard, discardDue, round, 
+                             discIn, owed, retried, jobRetried, mem, due, 
+                             missing, kills, elsewhere, toAdd >>
 
 retrier == Retry \/ RetryJobs \/ RetryDone
 
 RetryOne == /\ pc["jobRetrier"] = "RetryOne"
             /\ IF jobRetried < JobRetries
-                  THEN /\ exists /\ ~filling /\ \E j \in AllJobs : job[j] = "discarded"
+                  THEN /\ exists /\ \E j \in AllJobs : job[j] = "discarded"
                        /\ jobRetried' = jobRetried + 1
                        /\ \E j \in {k \in AllJobs : job[k] = "discarded"}:
                             LET reopen == jobsFinishedAt IN
@@ -1037,8 +1091,9 @@ RetryOne == /\ pc["jobRetrier"] = "RetryOne"
                        /\ UNCHANGED << job, late, enqueuedAt, discardedAt, 
                                        jobsFinishedAt, finishedAt, cb, enq, 
                                        openDiscard, discardDue, jobRetried >>
-            /\ UNCHANGED << exists, opens, filling, retried, mem, due, missing, 
-                            kills, elsewhere, toAdd, wasDiscarded >>
+            /\ UNCHANGED << exists, opens, filling, round, discIn, owed, 
+                            retried, mem, due, missing, kills, elsewhere, 
+                            toAdd >>
 
 jobRetrier == RetryOne
 
@@ -1048,8 +1103,9 @@ Reload == /\ pc["holder"] = "Reload"
           /\ pc' = [pc EXCEPT !["holder"] = "Reload"]
           /\ UNCHANGED << job, late, enqueuedAt, discardedAt, jobsFinishedAt, 
                           finishedAt, exists, opens, filling, cb, enq, 
-                          openDiscard, discardDue, retried, jobRetried, due, 
-                          missing, kills, elsewhere, toAdd, wasDiscarded >>
+                          openDiscard, discardDue, round, discIn, owed, 
+                          retried, jobRetried, due, missing, kills, elsewhere, 
+                          toAdd >>
 
 holder == Reload
 
@@ -1064,8 +1120,8 @@ Sweep == /\ pc[Sweeper] = "Sweep"
          /\ enq' = (PassOn(Sweeper, Cur, FALSE)).enq
          /\ pc' = [pc EXCEPT ![Sweeper] = "Sweep"]
          /\ UNCHANGED << late, exists, opens, filling, openDiscard, discardDue, 
-                         retried, jobRetried, mem, due, missing, kills, 
-                         elsewhere, toAdd, wasDiscarded >>
+                         round, discIn, owed, retried, jobRetried, mem, due, 
+                         missing, kills, elsewhere, toAdd >>
 
 sweeper == Sweep
 
@@ -1075,8 +1131,8 @@ Clean == /\ pc["cleanup"] = "Clean"
          /\ pc' = [pc EXCEPT !["cleanup"] = "Done"]
          /\ UNCHANGED << job, late, enqueuedAt, discardedAt, jobsFinishedAt, 
                          finishedAt, opens, filling, cb, enq, openDiscard, 
-                         discardDue, retried, jobRetried, mem, due, missing, 
-                         kills, elsewhere, toAdd, wasDiscarded >>
+                         discardDue, round, discIn, owed, retried, jobRetried, 
+                         mem, due, missing, kills, elsewhere, toAdd >>
 
 cleanup == Clean
 
@@ -1089,8 +1145,8 @@ Trouble == /\ pc["trouble"] = "Trouble"
            /\ pc' = [pc EXCEPT !["trouble"] = "Trouble"]
            /\ UNCHANGED << job, late, enqueuedAt, discardedAt, jobsFinishedAt, 
                            finishedAt, exists, opens, filling, cb, enq, 
-                           openDiscard, discardDue, retried, jobRetried, mem, 
-                           missing, elsewhere, toAdd, wasDiscarded >>
+                           openDiscard, discardDue, round, discIn, owed, 
+                           retried, jobRetried, mem, missing, elsewhere, toAdd >>
 
 trouble == Trouble
 
@@ -1125,5 +1181,6 @@ NeverAllAdded        == \E j \in EnqueuedJobs : job[j] # "succeeded"
 NeverRejected        == ~(finishedAt /\ \E j \in EnqueuedJobs : job[j] = "absent")
 NeverBothRetried     == ~(jobRetried = 2 /\ \A j \in Jobs : job[j] = "queued" /\ ~discardedAt /\ ~jobsFinishedAt)
 NeverJobRetried      == ~(jobRetried = 2 /\ enq["success"] > 0)
+NeverRetriedWhileFilling == ~(filling /\ jobRetried > 0 /\ ~discardedAt /\ \E j \in AllJobs : job[j] = "queued" /\ discIn[j] > 0)
 NeverStaleReset      == ~(retried > 0 /\ mem.discardedAt)
 =============================================================================

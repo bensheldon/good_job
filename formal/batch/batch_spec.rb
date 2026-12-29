@@ -56,11 +56,11 @@ RSpec.describe "A batch" do # rubocop:disable RSpec/DescribeClass
 
     before { GoodJob.perform_inline }
 
-    # SuccessMeansNoneDiscarded
-    it "runs on_discard and not on_success", gap: "batch-learns-of-discard-from-one-pass" do
+    # SuccessMeansNoneDiscarded. The discarded job's own pass has not run yet.
+    it "does not run on_success" do
       passes.fetch("OkJob").call
 
-      expect(callback_events).to contain_exactly("discard", "finish")
+      expect(callback_events).to contain_exactly("finish")
     end
 
     # FinishedAfterCallbacks, CallbackFindsBatch
@@ -113,7 +113,7 @@ RSpec.describe "A batch" do # rubocop:disable RSpec/DescribeClass
   end
 
   # NoCallbacksWhileFilling
-  it "runs no callback while it is still being filled", gap: "on-discard-before-batch-is-enqueued" do
+  it "runs no callback while it is still being filled" do
     batch = GoodJob::Batch.new(on_discard: "CallbackJob", on_finish: "CallbackJob")
     batch.add { DiscardedJob.perform_later }
     GoodJob.perform_inline("default")

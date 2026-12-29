@@ -89,7 +89,9 @@ batch:
     - { model: retry_job, mutant: retry_job_no_reopen, violates: EventuallyCallbacks }
     - { model: retry_job, mutant: retry_job_clears_always, violates: SuccessMeansNoneDiscarded }
     - { model: retry_job, mutant: retry_job_keeps_mark, violates: EventuallyCallbacks }
-    - { model: restage, mutant: clear_on_reopen, violates: SuccessMeansNoneDiscarded }
+    - { model: restage, mutant: keep_discard_on_reopen, violates: EventuallyCallbacks }
+    - { model: in_transaction, mutant: discard_callback_after_unlock, violates: FinishedAfterCallbacks }
+    - { model: kills, mutant: discard_callback_after_unlock, violates: EventuallyCallbacks }
     - { model: retry_job, mutant: discard_while_marked, violates: DiscardOnFirst }
   reach:
     - { model: deferred_kills, invariant: NeverFinished }
@@ -107,6 +109,7 @@ batch:
     - { model: moved, invariant: NeverFinished }
     - { model: retry_job, invariant: NeverJobRetried }
     - { model: retry_job, invariant: NeverBothRetried }
+    - { model: retry_filling, invariant: NeverRetriedWhileFilling }
 
 concurrency:
   module: Concurrency
