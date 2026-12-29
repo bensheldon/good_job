@@ -284,7 +284,7 @@ describe GoodJob::CronEntry do
       cron_at = Time.current
 
       entry = described_class.new(params.merge(class: -> { TestJob.set(queue: "direct").perform_later(42, name: 'Direct') }))
-      entry.enqueue(cron_at)
+      expect(entry.enqueue(cron_at)).to be_a(TestJob)
 
       job = GoodJob::Job.last
       expect(job).to have_attributes(
@@ -292,6 +292,19 @@ describe GoodJob::CronEntry do
         cron_at: be_within(0.001.seconds).of(cron_at),
         queue_name: 'direct'
       )
+    end
+
+    it 'returns false when a callback aborts the enqueue' do
+      TestJob.before_enqueue { throw :abort }
+
+      expect(entry.enqueue).to be false
+    end
+
+    it 'returns false when a callback aborts the enqueue of a job that a proc enqueues directly' do
+      TestJob.before_enqueue { throw :abort }
+
+      entry = described_class.new(params.merge(class: -> { TestJob.perform_later(42, name: 'Direct') }))
+      expect(entry.enqueue).to be false
     end
 
     describe 'job execution' do

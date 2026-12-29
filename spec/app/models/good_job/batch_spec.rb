@@ -432,50 +432,76 @@ describe GoodJob::Batch do
       expect { batch.enqueue(TestJob.new) }.to change(batch, :enqueued_at).and change(batch, :finished_at).to(nil)
     end
 
-    it 'does not finish a re-enqueued batch before its new jobs are added' do
-      batch = described_class.new(on_finish: "CallbackJob")
-      batch.enqueue { TestJob.perform_later }
-      GoodJob.perform_inline(limit: 1) # the job finishes and enqueues the first on_finish callback job
-      expect(batch.callback_active_jobs.count).to eq 1
+    context 'when the batch has never been enqueued' do
+      it 'keeps the discard of a job that was already added' do
+        batch = described_class.new(on_success: "CallbackJob", on_finish: "CallbackJob")
+        batch.add { DiscardOnceJob.perform_later }
+        GoodJob.perform_inline
+        batch.reload
 
-      # The first callback job finishes after the re-enqueue has reset the batch but before it adds the new job.
-      allow(batch).to receive(:add).and_wrap_original do |original, *args, &block|
-        GoodJob.perform_inline(limit: 1)
-        original.call(*args, &block)
+        batch.enqueue
+
+        expect(batch.reload).to be_discarded
+        expect(callback_events(batch)).to eq [:finish]
       end
-      batch.enqueue { TestJob.perform_later }
-
-      expect(batch.callback_active_jobs.count).to eq 1
-      expect(batch.reload.jobs_finished_at).to be_nil
-
-      GoodJob.perform_inline
-      expect(batch.callback_active_jobs.count).to eq 2
     end
 
-    it 'keeps a discard that happened before the batch was first enqueued' do
-      batch = described_class.new(on_success: "CallbackJob", on_finish: "CallbackJob")
-      batch.add { DiscardOnceJob.perform_later }
-      GoodJob.perform_inline
-      batch.reload
+    context 'when the batch has been enqueued at least once' do
+      it 'does not finish a re-enqueued batch before its new jobs are added' do
+        batch = described_class.new(on_finish: "CallbackJob")
+        batch.enqueue { TestJob.perform_later }
+        GoodJob.perform_inline(limit: 1) # the job finishes and enqueues the first on_finish callback job
+        expect(batch.callback_active_jobs.count).to eq 1
 
-      batch.enqueue
+        # The first callback job finishes after the re-enqueue has reset the batch but before it adds the new job.
+        allow(batch).to receive(:add).and_wrap_original do |original, *args, &block|
+          GoodJob.perform_inline(limit: 1)
+          original.call(*args, &block)
+        end
+        batch.enqueue { TestJob.perform_later }
 
-      expect(batch.reload).to be_discarded
-      expect(callback_events(batch)).to eq [:finish]
+        expect(batch.callback_active_jobs.count).to eq 1
+        expect(batch.reload.jobs_finished_at).to be_nil
+
+        GoodJob.perform_inline
+        expect(batch.callback_active_jobs.count).to eq 2
+      end
+
+      it 'starts a fresh round while an earlier job is still discarded' do
+        batch = described_class.enqueue(on_discard: "CallbackJob", on_success: "CallbackJob", on_finish: "CallbackJob") { DiscardOnceJob.perform_later }
+        GoodJob.perform_inline
+        expect(callback_events(batch)).to contain_exactly(:discard, :finish)
+
+        batch.reload
+        batch.enqueue { TestJob.perform_later }
+        expect(batch).to have_attributes(discarded_at: nil, jobs_finished_at: nil, finished_at: nil)
+        GoodJob.perform_inline
+
+        expect(callback_events(batch)).to contain_exactly(:discard, :finish, :success, :finish)
+        expect(batch.reload).to be_succeeded
+      end
+
+      it 'clears an earlier discard when called on a stale instance' do
+        batch.enqueue(on_success: "CallbackJob") { DiscardOnceJob.perform_later }
+        GoodJob.perform_inline
+        expect(described_class.find(batch.id)).to be_discarded
+        expect(batch).not_to be_discarded # stale
+
+        batch.enqueue { TestJob.perform_later }
+        GoodJob.perform_inline
+
+        expect(batch.reload).to be_succeeded
+        expect(callback_events(batch)).to eq [:success]
+      end
     end
 
-    it 'does not run on_success or repeat on_discard when re-enqueued while one of its jobs is still discarded' do
-      pending 'enqueue clears discarded_at even if a job in the batch is still discarded'
+    it 'keeps unsaved changes to a saved batch' do
+      batch.save
+      batch.on_finish = "CallbackJob"
+      batch.properties[:stage] = 2
+      batch.enqueue(TestJob.new, on_success: "CallbackJob", user: 1)
 
-      batch = described_class.enqueue(on_discard: "CallbackJob", on_success: "CallbackJob", on_finish: "CallbackJob") { DiscardOnceJob.perform_later }
-      GoodJob.perform_inline
-      expect(callback_events(batch)).to contain_exactly(:discard, :finish)
-
-      batch.reload
-      batch.enqueue { TestJob.perform_later }
-      GoodJob.perform_inline
-
-      expect(callback_events(batch)).to contain_exactly(:discard, :finish, :finish)
+      expect(described_class.find(batch.id)).to have_attributes(on_finish: "CallbackJob", on_success: "CallbackJob", properties: { stage: 2, user: 1 })
     end
 
     it 'can assign callback jobs' do

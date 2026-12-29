@@ -57,7 +57,8 @@ module GoodJob
 
     # Runs the block with the app's original I18n config.
     # @yield Block to run.
-    #: { () -> void } -> void
+    # @return The block's result.
+    #: [T] { () -> T } -> T
     def use_original_locale(&block)
       prev_config = I18n.config
       I18n.config = @original_i18n_config if @original_i18n_config

@@ -67,6 +67,7 @@ nl:
       enable:
         notice: Cron-invoer is ingeschakeld.
       enqueue:
+        alert: Cron-invoer is niet in de wachtrij geplaatst.
         notice: Cron-invoer is in de wachtrij geplaatst.
       index:
         no_cron_schedules_found: Geen cron-schema's gevonden.

@@ -67,6 +67,7 @@ pt-BR:
       enable:
         notice: A tarefa programada foi ativada.
       enqueue:
+        alert: A tarefa programada não foi enfileirada.
         notice: A tarefa programada foi enfileirada.
       index:
         no_cron_schedules_found: Nenhuma tarefa programada encontrada.

@@ -773,54 +773,72 @@ module GoodJob
     # Retry a job that has errored and been discarded.
     # This action will create a new {Execution} record for the job.
     # @return The new Active Job instance for the retry.
-    #: -> ActiveJob::Base?
+    #: -> (ActiveJob::Base | false)?
     def retry_job
       Rails.application.executor.wrap do
-        with_appropriate_lock do |reloaded|
-          reload unless reloaded
-          active_job = self.active_job(ignore_deserialization_errors: true)
+        with_batch_lock do
+          retried_job = _retry_job
+          batch&._reopen_after_retry unless finished?
+          retried_job
+        end
+      end
+    end
 
-          raise ActiveJobDeserializationError if active_job.nil?
-          raise AdapterNotGoodJobError unless active_job.class.queue_adapter.is_a? GoodJob::Adapter
-          raise ActionForStateMismatchError if finished_at.blank? || error.blank?
+    # The caller must hold the batch's lock, and reopen the batch.
+    #: -> (ActiveJob::Base | false)?
+    def _retry_job
+      with_appropriate_lock do |reloaded|
+        reload unless reloaded
+        active_job = self.active_job(ignore_deserialization_errors: true)
 
-          # Update the executions count because the previous execution will not have been preserved
-          # Do not update `exception_executions` because that comes from rescue_from's arguments
-          active_job.executions = (active_job.executions || 0) + 1
+        raise ActiveJobDeserializationError if active_job.nil?
+        raise AdapterNotGoodJobError unless active_job.class.queue_adapter.is_a? GoodJob::Adapter
+        raise ActionForStateMismatchError if finished_at.blank? || error.blank?
 
-          begin
-            error_class, error_message = error.to_s.split(ERROR_MESSAGE_SEPARATOR).map(&:strip)
-            error = error_class ? error_class.constantize.new(error_message) : StandardError.new(error)
-          rescue StandardError
-            error = StandardError.new(error)
-          end
+        # Update the executions count because the previous execution will not have been preserved
+        # Do not update `exception_executions` because that comes from rescue_from's arguments
+        active_job.executions = (active_job.executions || 0) + 1
 
-          # Populated by a block that may be deferred until after the transaction commits
-          new_active_jobs = []
+        begin
+          error_class, error_message = error.to_s.split(ERROR_MESSAGE_SEPARATOR).map(&:strip)
+          error = error_class ? error_class.constantize.new(error_message) : StandardError.new(error)
+        rescue StandardError
+          error = StandardError.new(error)
+        end
 
-          # Run an inline retry after the transaction commits, so the job doesn't run inside GoodJob's transaction
-          buffer = GoodJob::Adapter::InlineBuffer.capture do
-            transaction do
-              self.error_event = :retried if error
-              save!
+        # Populated by a block that may be deferred until after the transaction commits
+        new_active_jobs = []
 
-              Job.defer_after_commit_maybe(active_job.class) do
-                GoodJob::CurrentThread.within do |current_thread|
-                  current_thread.job = self
-                  current_thread.retry_now = true
+        # Run an inline retry after the transaction commits, so the job doesn't run inside GoodJob's transaction
+        buffer = GoodJob::Adapter::InlineBuffer.capture do
+          transaction do
+            self.error_event = :retried if error
+            save!
 
-                  # NOTE: I18n.with_locale necessary until fixed in rails https://github.com/rails/rails/pull/52121
-                  I18n.with_locale(active_job.locale) do
-                    new_active_jobs << active_job.retry_job(wait: 0, error: error)
-                  end
+            # A batch must not be unlocked before its job is retried, so don't defer those
+            Job.defer_after_commit_maybe(batch_id ? [] : active_job.class) do
+              GoodJob::CurrentThread.within do |current_thread|
+                current_thread.job = self
+                current_thread.retry_now = true
+
+                # NOTE: I18n.with_locale necessary until fixed in rails https://github.com/rails/rails/pull/52121
+                I18n.with_locale(active_job.locale) do
+                  new_active_jobs << if batch_id && Job.enqueue_after_commit?(active_job.class)
+                                       # What ActiveJob::Base#retry_job does
+                                       active_job.send(:instrument, :enqueue_retry, error: error, wait: 0) do
+                                         GoodJob::Adapter._immediate_enqueue(active_job, wait: 0, error: error)
+                                       end
+                                     else
+                                       active_job.retry_job(wait: 0, error: error)
+                                     end
                 end
               end
             end
           end
-          buffer.call
-
-          new_active_jobs.first
         end
+        buffer.call
+
+        new_active_jobs.first
       end
     end
 
@@ -829,8 +847,19 @@ module GoodJob
     # @param message Error message to record on the job.
     #: (String message) -> void
     def discard_job(message)
-      with_appropriate_lock do
-        _discard_job(message)
+      Rails.application.executor.wrap do
+        if self.class.effective_lock_strategy == :skiplocked
+          with_batch_lock do
+            transaction do
+              # Lock executions before the job so that they can't deadlock
+              executions.where(finished_at: nil).lock("FOR NO KEY UPDATE").load
+              with_appropriate_lock { _discard_job(message) }
+            end
+          end
+        else
+          # Hold the job's lock until the discard commits, so that no worker starts the job
+          with_appropriate_lock { with_batch_lock { _discard_job(message) } }
+        end
       end
     end
 
@@ -840,7 +869,9 @@ module GoodJob
     # @param message Error message to record on the job.
     #: (String message) -> void
     def force_discard_job(message)
-      _discard_job(message)
+      Rails.application.executor.wrap do
+        with_batch_lock { _discard_job(message) }
+      end
     end
 
     # Reschedule a scheduled job so that it executes immediately (or later) by the next available execution thread.
@@ -1031,13 +1062,25 @@ module GoodJob
           [execution, result, preserve]
         end
 
-        if preserve
-          transaction do
-            execution.save!
-            save!
+        save_result = proc do
+          if preserve
+            transaction do
+              execution.save!
+              save!
+            end
+          else
+            destroy!
+          end
+        end
+
+        if batch_id && discarded?
+          # Save the job and mark the batch together, so that no other job can finish the batch in between
+          with_batch_lock do
+            save_result.call
+            mark_batch_discarded
           end
         else
-          destroy!
+          save_result.call
         end
 
         release_concurrency_claims
@@ -1116,6 +1159,21 @@ module GoodJob
       end
     end
 
+    # Lock a batch before the rows of its jobs, as Batch#retry does, so that they can't deadlock.
+    #: [R] { () -> R } -> R
+    def with_batch_lock(&block)
+      return yield unless batch_id
+
+      result = nil #: untyped
+      buffer = GoodJob::Adapter::InlineBuffer.capture do
+        transaction do
+          BatchRecord.new(id: batch_id).with_advisory_lock(function: "pg_advisory_xact_lock") { result = yield }
+        end
+      end
+      buffer.call
+      result
+    end
+
     # Mark the job as discarded with a {DiscardJobError}.
     # @param message Error message to record on the job.
     # @raise [ActionForStateMismatchError] if the job has already finished.
@@ -1124,6 +1182,8 @@ module GoodJob
       active_job = self.active_job(ignore_deserialization_errors: true)
 
       raise ActionForStateMismatchError if finished_at.present?
+      # The job may have finished, or moved, before its batch was locked
+      raise ActionForStateMismatchError if batch_id && !self.class.unfinished.exists?(id: id, batch_id: batch_id)
 
       job_error = GoodJob::Job::DiscardJobError.new(message)
 
@@ -1132,11 +1192,7 @@ module GoodJob
         error = self.class.format_error(job_error)
 
         transaction do
-          update(
-            finished_at: now,
-            error: error,
-            error_event: :discarded
-          )
+          # Update executions before the job, as Job#perform does, so that they can't deadlock
           executions.where(finished_at: nil).find_each do |execution|
             execution.update!(
               finished_at: now,
@@ -1145,6 +1201,13 @@ module GoodJob
               duration: (now - execution.created_at).seconds
             )
           end
+          update(
+            finished_at: now,
+            error: error,
+            error_event: :discarded
+          )
+          mark_batch_discarded if batch_id
+          continue_discard_or_finish_batch
         end
       end
 
@@ -1162,10 +1225,24 @@ module GoodJob
       GoodJob::Batch.within_thread(batch_id: nil, batch_callback_id: nil, &block)
     end
 
+    # Use the earliest finished_at, so that BatchRecord#_reopen_after_retry can tell which jobs were discarded since the last enqueue.
+    #: -> void
+    def mark_batch_discarded
+      batch_scope = BatchRecord.where(id: batch_id)
+      batch_discarded_at, batch_enqueued_at = batch_scope.pick(:discarded_at, :enqueued_at)
+      # Batch#enqueue runs on_discard if the batch isn't enqueued yet
+      @batch_newly_discarded = batch_discarded_at.nil? && batch_enqueued_at.present?
+      return if batch_discarded_at && batch_discarded_at <= finished_at
+
+      batch_scope.update_all(discarded_at: finished_at, updated_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
+    end
+
     # Continue the job's batch and callback batch after the job finishes.
     #: -> void
     def continue_discard_or_finish_batch
-      batch&._continue_discard_or_finish(self)
+      newly_discarded = @batch_newly_discarded || false
+      @batch_newly_discarded = false
+      batch&._continue_discard_or_finish(discarded: newly_discarded)
       callback_batch&._continue_discard_or_finish
     end
 
