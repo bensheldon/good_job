@@ -885,10 +885,65 @@ RSpec.describe 'Batches' do
     end
 
     context 'when the batch has never been enqueued' do
+      it 'runs no callbacks until the batch is enqueued' do
+        FAILING.push('a', 'b')
+        batch = GoodJob::Batch.new(**callbacks)
+        batch.add([FlakyJob.new('a'), FlakyJob.new('good')])
+        batch.add([FlakyJob.set(wait: 1.hour).perform_later('b'), FlakyJob.set(wait: 1.hour).perform_later('c')])
+
+        events = new_callback_events(batch) do
+          GoodJob.perform_inline
+          job_named('b').discard_job("Discarded manually")
+          job_named('c').force_discard_job("Discarded manually")
+          job_named('a').retry_job
+          GoodJob.perform_inline
+          batch.retry
+        end
+        expect(events).to be_empty
+        expect(batch.reload).to have_attributes(discarded_at: be_present, finished_at: nil)
+
+        expect(new_callback_events(batch) { batch.enqueue }).to contain_exactly(:discard, :finish)
+      end
+
+      it 'runs on_discard at enqueue while other jobs are unfinished' do
+        FAILING.push('a', 'b')
+        batch = GoodJob::Batch.new(**callbacks)
+        new_callback_events(batch) { batch.add([FlakyJob.new('a')]) }
+
+        batch.enqueue([FlakyJob.new('b')])
+        expect(callback_events(batch)).to eq [:discard]
+        expect(new_callback_events(batch) { nil }).to eq [:finish]
+      end
+
+      it 'runs on_discard once when the batch is enqueued between a job being saved as discarded and its batch check' do
+        FAILING << 'a'
+        batch = GoodJob::Batch.new(**callbacks)
+        batch.add([FlakyJob.new('a')])
+        job = job_named('a')
+        job.perform(lock_id: SecureRandom.uuid)
+
+        batch.enqueue
+        job.run_callbacks(:perform_unlocked)
+        expect(callback_events(batch)).to contain_exactly(:discard, :finish)
+      end
+
+      it 'runs on_discard once when a job is discarded while enqueue adds jobs' do
+        FAILING << 'a'
+        batch = GoodJob::Batch.new(**callbacks)
+        allow(batch).to receive(:add).and_wrap_original do |original, *args|
+          original.call(*args).tap do
+            GoodJob.perform_inline
+            expect(callback_events(batch)).to be_empty
+          end
+        end
+
+        expect(new_callback_events(batch) { batch.enqueue([FlakyJob.new('a')]) }).to contain_exactly(:discard, :finish)
+      end
+
       it 'runs on_success when an already discarded job is retried before the batch is enqueued' do
         FAILING << 'a'
         batch = GoodJob::Batch.new(**callbacks)
-        expect(new_callback_events(batch) { batch.add { FlakyJob.perform_later('a') } }).to eq [:discard]
+        expect(new_callback_events(batch) { batch.add { FlakyJob.perform_later('a') } }).to be_empty
 
         FAILING.clear
         expect(new_callback_events(batch) { job_named('a').retry_job }).to be_empty
@@ -905,6 +960,24 @@ RSpec.describe 'Batches' do
         expect(new_callback_events(batch) { job_named('b').retry_job }).to eq [:finish]
         expect(new_callback_events(batch) { job_named('a').retry_job }).to contain_exactly(:success, :finish)
       end
+    end
+
+    it 'does not run on_discard again when enqueued from an instance loaded before the first enqueue' do
+      FAILING << 'a'
+      stale_batch = GoodJob::Batch.new(**callbacks)
+      stale_batch.save
+      new_callback_events(stale_batch) { GoodJob::Batch.find(stale_batch.id).enqueue([FlakyJob.new('a')]) }
+
+      expect(new_callback_events(stale_batch) { stale_batch.enqueue([FlakyJob.new('good')]) }).to contain_exactly(:success, :finish)
+    end
+
+    it 'runs on_discard once for each batch from enqueue_all' do
+      FAILING.push('a', 'b')
+      batches = %w[a b].map { |name| [GoodJob::Batch.new(**callbacks), [FlakyJob.new(name)]] }
+      GoodJob::Batch.enqueue_all(batches)
+      GoodJob.perform_inline
+
+      expect(batches.map { |batch, _jobs| callback_events(batch) }).to all contain_exactly(:discard, :finish)
     end
 
     context 'when the batch has been enqueued at least once and an earlier job is discarded' do
@@ -1040,6 +1113,17 @@ RSpec.describe 'Batches' do
         job_named('a').discard_job("Discarded manually")
 
         expect(OPEN_TRANSACTIONS).to eq [false, false]
+        expect(batch.reload).to be_finished
+      end
+
+      it 'runs on_discard once after enqueue with a block' do
+        FAILING << 'a'
+        batch = GoodJob::Batch.enqueue(**callbacks) do
+          FlakyJob.perform_later('a')
+          FlakyJob.perform_later('good')
+        end
+
+        expect(callback_events(batch)).to contain_exactly(:discard, :finish)
         expect(batch.reload).to be_finished
       end
     end

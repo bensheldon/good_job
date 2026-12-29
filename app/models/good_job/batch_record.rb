@@ -68,13 +68,13 @@ module GoodJob
     # Marks the batch as finished when its jobs allow it, and enqueues the matching callback jobs.
     # @param discarded Whether to enqueue the on_discard callback job.
     # @param lock Whether to take an advisory lock on the batch.
-    #: (?discarded: bool, ?lock: bool) -> void
-    def _continue_discard_or_finish(discarded: false, lock: true)
+    #: (?discarded: bool, ?enqueued: bool, ?lock: bool) -> void
+    def _continue_discard_or_finish(discarded: false, enqueued: false, lock: true)
       buffer = GoodJob::Adapter::InlineBuffer.capture do
         advisory_lock_maybe(lock) do
           reload
 
-          if discarded
+          if discarded || (enqueued && discarded_at)
             discard_job_class = on_discard.presence&.constantize
             enqueue_callback_job(discard_job_class, :discard) if discard_job_class
           end

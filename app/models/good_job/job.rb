@@ -1229,8 +1229,9 @@ module GoodJob
     #: -> void
     def mark_batch_discarded
       batch_scope = BatchRecord.where(id: batch_id)
-      batch_discarded_at = batch_scope.pick(:discarded_at)
-      @batch_newly_discarded = batch_discarded_at.nil?
+      batch_discarded_at, batch_enqueued_at = batch_scope.pick(:discarded_at, :enqueued_at)
+      # Batch#enqueue runs on_discard if the batch isn't enqueued yet
+      @batch_newly_discarded = batch_discarded_at.nil? && batch_enqueued_at.present?
       return if batch_discarded_at && batch_discarded_at <= finished_at
 
       batch_scope.update_all(discarded_at: finished_at, updated_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
