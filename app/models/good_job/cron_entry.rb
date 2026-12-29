@@ -185,7 +185,7 @@ module GoodJob # :nodoc:
 
         I18n.with_locale(I18n.default_locale) do
           job_klass = resolve_job_class
-          next unless job_klass.is_a?(Class)
+          next job_klass unless job_klass.is_a?(Class)
 
           configured_job = job_klass.set(resolve_set)
           job_args = resolve_args
@@ -281,8 +281,8 @@ module GoodJob # :nodoc:
       end
     end
 
-    # The job class, or a job instance or nil when a configured proc enqueues the job itself.
-    #: -> (singleton(ActiveJob::Base) | ActiveJob::Base)?
+    # The job class, or the result of enqueuing when a configured proc enqueues the job itself.
+    #: -> (singleton(ActiveJob::Base) | ActiveJob::Base | bool)?
     def resolve_job_class
       value = job_class
       value = value.call if value.respond_to?(:call)

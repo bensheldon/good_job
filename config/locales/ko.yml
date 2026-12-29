@@ -67,6 +67,7 @@ ko:
       enable:
         notice: cron 엔트리가 활성화되었습니다.
       enqueue:
+        alert: cron 엔트리가 큐에 넣어지지 않았습니다.
         notice: cron 엔트리가 큐에 넣어졌습니다.
       index:
         no_cron_schedules_found: cron 스케줄을 찾을 수 없습니다.

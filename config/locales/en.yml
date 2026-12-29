@@ -67,6 +67,7 @@ en:
       enable:
         notice: Cron entry has been enabled.
       enqueue:
+        alert: Cron entry was not enqueued.
         notice: Cron entry has been enqueued.
       index:
         no_cron_schedules_found: No cron schedules found.

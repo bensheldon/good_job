@@ -67,6 +67,7 @@ ja:
       enable:
         notice: cronエントリが有効化されました。
       enqueue:
+        alert: cronエントリはキューに入れられませんでした。
         notice: cronエントリがキューに入れられました。
       index:
         no_cron_schedules_found: cronスケジュールが見つかりませんでした。

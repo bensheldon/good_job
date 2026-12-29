@@ -67,6 +67,7 @@ it:
       enable:
         notice: Voce cron è stata abilitata.
       enqueue:
+        alert: Voce cron non è stata messa in coda.
         notice: Voce cron è stata messa in coda.
       index:
         no_cron_schedules_found: Nessuna pianificazione cron trovata.
