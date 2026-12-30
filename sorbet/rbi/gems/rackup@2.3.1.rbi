@@ -5,6 +5,11 @@
 # Please instead update this file by running `bin/tapioca gem rackup`.
 
 
+# Released under the MIT License.
+# Copyright, 2022-2023, by Samuel Williams.
+# Released under the MIT License.
+# Copyright, 2023-2024, by Samuel Williams.
+#
 # pkg:gem/rackup#lib/rackup/handler.rb:6
 module Rackup; end
 
@@ -33,8 +38,6 @@ module Rackup::Handler
     #
     #   > pick ['puma', 'webrick']
     #   => Rackup::Handler::WEBrick
-    #
-    # @raise [LoadError]
     #
     # pkg:gem/rackup#lib/rackup/handler.rb:69
     def pick(server_names); end
@@ -72,8 +75,6 @@ Rackup::Handler::SERVER_NAMES = T.let(T.unsafe(nil), Array)
 
 # pkg:gem/rackup#lib/rackup/handler/webrick.rb:18
 class Rackup::Handler::WEBrick < ::WEBrick::HTTPServlet::AbstractServlet
-  # @return [WEBrick] a new instance of WEBrick
-  #
   # pkg:gem/rackup#lib/rackup/handler/webrick.rb:66
   def initialize(server, app); end
 
@@ -81,8 +82,6 @@ class Rackup::Handler::WEBrick < ::WEBrick::HTTPServlet::AbstractServlet
   def service(req, res); end
 
   class << self
-    # @yield [@server]
-    #
     # pkg:gem/rackup#lib/rackup/handler/webrick.rb:32
     def run(app, **options); end
 
@@ -100,8 +99,6 @@ end
 class Rackup::Handler::WEBrick::Input
   include ::Rackup::Stream::Reader
 
-  # @return [Input] a new instance of Input
-  #
   # pkg:gem/rackup#lib/rackup/handler/webrick.rb:75
   def initialize(request); end
 
@@ -121,8 +118,6 @@ end
 #
 # pkg:gem/rackup#lib/rackup/handler/webrick.rb:21
 class Rackup::Handler::WEBrick::Server < ::WEBrick::HTTPServer
-  # @return [Server] a new instance of Server
-  #
   # pkg:gem/rackup#lib/rackup/handler/webrick.rb:22
   def initialize(app, config); end
 
@@ -176,8 +171,6 @@ class Rackup::Server
   # * :profile_mode
   #     StackProf profile mode (cpu|wall|object)
   #
-  # @return [Server] a new instance of Server
-  #
   # pkg:gem/rackup#lib/rackup/server.rb:230
   def initialize(options = T.unsafe(nil)); end
 
@@ -193,10 +186,6 @@ class Rackup::Server
   # pkg:gem/rackup#lib/rackup/server.rb:243
   def options; end
 
-  # Sets the attribute options
-  #
-  # @param value the value to set the attribute options to.
-  #
   # pkg:gem/rackup#lib/rackup/server.rb:185
   def options=(_arg0); end
 
@@ -292,9 +281,6 @@ end
 class Rackup::Stream
   include ::Rackup::Stream::Reader
 
-  # @raise [ArgumentError]
-  # @return [Stream] a new instance of Stream
-  #
   # pkg:gem/rackup#lib/rackup/stream.rb:9
   def initialize(input = T.unsafe(nil), output = T.unsafe(nil)); end
 
@@ -316,14 +302,10 @@ class Rackup::Stream
 
   # Whether the stream has been closed.
   #
-  # @return [Boolean]
-  #
   # pkg:gem/rackup#lib/rackup/stream.rb:179
   def closed?; end
 
   # Whether there are any output chunks remaining?
-  #
-  # @return [Boolean]
   #
   # pkg:gem/rackup#lib/rackup/stream.rb:184
   def empty?; end
@@ -331,13 +313,9 @@ class Rackup::Stream
   # pkg:gem/rackup#lib/rackup/stream.rb:151
   def flush; end
 
-  # Returns the value of attribute input.
-  #
   # pkg:gem/rackup#lib/rackup/stream.rb:20
   def input; end
 
-  # Returns the value of attribute output.
-  #
   # pkg:gem/rackup#lib/rackup/stream.rb:21
   def output; end
 
@@ -364,9 +342,8 @@ module Rackup::Stream::Reader
   def gets; end
 
   # read behaves like IO#read. Its signature is read([length, [buffer]]). If given, length must be a non-negative Integer (>= 0) or nil, and buffer must be a String and may not be nil. If length is given and not nil, then this method reads at most length bytes from the input stream. If length is not given or nil, then this method reads all data until EOF. When EOF is reached, this method returns nil if length is given and not nil, or “” if length is not given or is nil. If buffer is given, then the read data will be placed into buffer instead of a newly created String object.
-  #
-  # @param buffer [String] the buffer which will receive the data
   # @param length [Integer] the amount of data to read
+  # @param buffer [String] the buffer which will receive the data
   # @return a buffer containing the data
   #
   # pkg:gem/rackup#lib/rackup/stream.rb:32

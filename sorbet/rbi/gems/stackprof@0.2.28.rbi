@@ -14,8 +14,6 @@ module StackProf
     # pkg:gem/stackprof#lib/stackprof.rb:4
     def run(*_arg0); end
 
-    # @return [Boolean]
-    #
     # pkg:gem/stackprof#lib/stackprof.rb:4
     def running?; end
 
@@ -35,8 +33,6 @@ end
 
 # pkg:gem/stackprof#lib/stackprof/middleware.rb:4
 class StackProf::Middleware
-  # @return [Middleware] a new instance of Middleware
-  #
   # pkg:gem/stackprof#lib/stackprof/middleware.rb:5
   def initialize(app, options = T.unsafe(nil)); end
 
@@ -44,80 +40,42 @@ class StackProf::Middleware
   def call(env); end
 
   class << self
-    # Returns the value of attribute enabled.
-    #
     # pkg:gem/stackprof#lib/stackprof/middleware.rb:40
     def enabled; end
 
-    # Sets the attribute enabled
-    #
-    # @param value the value to set the attribute enabled to.
-    #
     # pkg:gem/stackprof#lib/stackprof/middleware.rb:40
     def enabled=(_arg0); end
 
-    # @return [Boolean]
-    #
     # pkg:gem/stackprof#lib/stackprof/middleware.rb:42
     def enabled?(env); end
 
-    # Returns the value of attribute interval.
-    #
     # pkg:gem/stackprof#lib/stackprof/middleware.rb:40
     def interval; end
 
-    # Sets the attribute interval
-    #
-    # @param value the value to set the attribute interval to.
-    #
     # pkg:gem/stackprof#lib/stackprof/middleware.rb:40
     def interval=(_arg0); end
 
-    # Returns the value of attribute metadata.
-    #
     # pkg:gem/stackprof#lib/stackprof/middleware.rb:40
     def metadata; end
 
-    # Sets the attribute metadata
-    #
-    # @param value the value to set the attribute metadata to.
-    #
     # pkg:gem/stackprof#lib/stackprof/middleware.rb:40
     def metadata=(_arg0); end
 
-    # Returns the value of attribute mode.
-    #
     # pkg:gem/stackprof#lib/stackprof/middleware.rb:40
     def mode; end
 
-    # Sets the attribute mode
-    #
-    # @param value the value to set the attribute mode to.
-    #
     # pkg:gem/stackprof#lib/stackprof/middleware.rb:40
     def mode=(_arg0); end
 
-    # Returns the value of attribute path.
-    #
     # pkg:gem/stackprof#lib/stackprof/middleware.rb:40
     def path; end
 
-    # Sets the attribute path
-    #
-    # @param value the value to set the attribute path to.
-    #
     # pkg:gem/stackprof#lib/stackprof/middleware.rb:40
     def path=(_arg0); end
 
-    # Returns the value of attribute raw.
-    #
     # pkg:gem/stackprof#lib/stackprof/middleware.rb:40
     def raw; end
 
-    # Sets the attribute raw
-    #
-    # @param value the value to set the attribute raw to.
-    #
     # pkg:gem/stackprof#lib/stackprof/middleware.rb:40
     def raw=(_arg0); end
 
@@ -128,13 +86,9 @@ end
 
 # pkg:gem/stackprof#lib/stackprof/report.rb:8
 class StackProf::Report
-  # @return [Report] a new instance of Report
-  #
   # pkg:gem/stackprof#lib/stackprof/report.rb:46
   def initialize(data); end
 
-  # @raise [ArgumentError]
-  #
   # pkg:gem/stackprof#lib/stackprof/report.rb:622
   def +(other); end
 
@@ -144,8 +98,6 @@ class StackProf::Report
   # pkg:gem/stackprof#lib/stackprof/report.rb:216
   def convert_to_d3_flame_graph_format(name, stacks, depth); end
 
-  # Returns the value of attribute data.
-  #
   # pkg:gem/stackprof#lib/stackprof/report.rb:49
   def data; end
 

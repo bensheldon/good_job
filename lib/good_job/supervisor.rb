@@ -183,7 +183,9 @@ module GoodJob # :nodoc:
     # Whether the supervisor is currently supervising subprocesses.
     #: -> bool
     def running?
-      !@stopped && @supervisor_pid == ::Process.pid
+      return false if @stopped
+
+      @supervisor_pid == ::Process.pid
     end
 
     # Whether the cluster is ready: the supervisor is running and every
@@ -204,7 +206,9 @@ module GoodJob # :nodoc:
 
       now = Supervisor.monotonic
       subprocesses = @subprocesses.values
-      !subprocesses.empty? && subprocesses.all? { |handle| handle.connected?(now, CONNECTED_TIMEOUT) }
+      return false if subprocesses.empty?
+
+      subprocesses.all? { |handle| handle.connected?(now, CONNECTED_TIMEOUT) }
     end
 
     private

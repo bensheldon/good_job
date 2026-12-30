@@ -31,7 +31,7 @@ jobs:
   development_demo:
     name: Tests for Development and Demo
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     env:
       PGHOST: localhost
       PGUSER: good_job
@@ -118,8 +118,9 @@ jobs:
           - { ruby: "4.0", gemfile: rails_8.0, pg: 18 }
           # Rails 8.1 (requires Ruby >= 3.2)
           - { ruby: 3.2, gemfile: rails_8.1, pg: 18 }
-          # Also checks the RBS signature comments at runtime (spec/support/rbs_type_check.rb)
+          # These also check the RBS signature comments at runtime (spec/support/rbs_type_check.rb)
           - { ruby: "4.0", gemfile: rails_8.1, pg: 18, type_check: true }
+          - { ruby: "4.1", gemfile: rails_8.1, pg: 18, type_check: true }
           # Rails head (requires Ruby >= 3.3)
           - { ruby: 3.3, gemfile: rails_head, pg: 18 }
           - { ruby: "4.0", gemfile: rails_head, pg: 18 }

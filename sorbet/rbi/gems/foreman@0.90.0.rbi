@@ -8,16 +8,12 @@
 # pkg:gem/foreman#lib/foreman/version.rb:1
 module Foreman
   class << self
-    # @return [Boolean]
-    #
     # pkg:gem/foreman#lib/foreman.rb:9
     def ruby_18?; end
 
     # pkg:gem/foreman#lib/foreman.rb:5
     def runner; end
 
-    # @return [Boolean]
-    #
     # pkg:gem/foreman#lib/foreman.rb:13
     def windows?; end
   end

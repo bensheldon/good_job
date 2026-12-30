@@ -9,6 +9,10 @@ gem:
   # herb's inline RBS uses `(...)`, which rbi can't parse
   - herb
   prerequire: sorbet/tapioca/prerequire.rb
+  typed_overrides:
+    activesupport: "false" # Tapioca's default
+    # globalid 1.5 forwards all arguments with `...`, which conflicts with the signatures in sorbet/rbi/annotations
+    globalid: "false"
 dsl:
   # Add your `dsl` command parameters here:
   #

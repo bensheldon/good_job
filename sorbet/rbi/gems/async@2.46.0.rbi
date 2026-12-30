@@ -109,8 +109,8 @@ class Async::Cancel < ::Exception; end
 # pkg:gem/async#lib/async/cancel.rb:10
 class Async::Cancel::Cause < ::Exception
   class << self
-    # @returns [Array(String)] The backtrace of the caller.
     # @returns [Array(Thread::Backtrace::Location)] The backtrace of the caller.
+    # @returns [Array(String)] The backtrace of the caller.
     #
     # pkg:gem/async#lib/async/cancel.rb:13
     def backtrace; end

@@ -5,6 +5,8 @@
 # Please instead update this file by running `bin/tapioca gem fiber-storage`.
 
 
+# @namespace
+#
 # pkg:gem/fiber-storage#lib/fiber/storage.rb:9
 class Fiber
   class << self

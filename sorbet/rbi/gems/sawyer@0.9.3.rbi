@@ -25,26 +25,15 @@ class Sawyer::Agent
   #
   # Yields the Faraday::Connection if a block is given.
   #
-  # @return [Agent] a new instance of Agent
-  # @yield [@conn]
-  #
   # pkg:gem/sawyer#lib/sawyer/agent.rb:41
   def initialize(endpoint, options = T.unsafe(nil)); end
 
-  # Returns the value of attribute allow_undefined_methods.
-  #
   # pkg:gem/sawyer#lib/sawyer/agent.rb:9
   def allow_undefined_methods; end
 
-  # Sets the attribute allow_undefined_methods
-  #
-  # @param value the value to set the attribute allow_undefined_methods to.
-  #
   # pkg:gem/sawyer#lib/sawyer/agent.rb:9
   def allow_undefined_methods=(_arg0); end
 
-  # @return [Boolean]
-  #
   # pkg:gem/sawyer#lib/sawyer/agent.rb:142
   def allow_undefined_methods?; end
 
@@ -94,15 +83,9 @@ class Sawyer::Agent
   # pkg:gem/sawyer#lib/sawyer/agent.rb:146
   def inspect; end
 
-  # Returns the value of attribute links_parser.
-  #
   # pkg:gem/sawyer#lib/sawyer/agent.rb:8
   def links_parser; end
 
-  # Sets the attribute links_parser
-  #
-  # @param value the value to set the attribute links_parser to.
-  #
   # pkg:gem/sawyer#lib/sawyer/agent.rb:8
   def links_parser=(_arg0); end
 
@@ -151,10 +134,6 @@ class Sawyer::Agent
     # pkg:gem/sawyer#lib/sawyer/agent.rb:15
     def serializer; end
 
-    # Sets the attribute serializer
-    #
-    # @param value the value to set the attribute serializer to.
-    #
     # pkg:gem/sawyer#lib/sawyer/agent.rb:12
     def serializer=(_arg0); end
   end
@@ -199,18 +178,12 @@ class Sawyer::Relation
   # href   - The String URL of the location of the next action.
   # method - The Symbol HTTP method.  Default: :get
   #
-  # @return [Relation] a new instance of Relation
-  #
   # pkg:gem/sawyer#lib/sawyer/relation.rb:108
   def initialize(agent, name, href, method = T.unsafe(nil)); end
 
-  # Returns the value of attribute agent.
-  #
   # pkg:gem/sawyer#lib/sawyer/relation.rb:56
   def agent; end
 
-  # Returns the value of attribute available_methods.
-  #
   # pkg:gem/sawyer#lib/sawyer/relation.rb:56
   def available_methods; end
 
@@ -276,21 +249,15 @@ class Sawyer::Relation
   # pkg:gem/sawyer#lib/sawyer/relation.rb:242
   def href(options = T.unsafe(nil)); end
 
-  # Returns the value of attribute href_template.
-  #
   # pkg:gem/sawyer#lib/sawyer/relation.rb:56
   def href_template; end
 
   # pkg:gem/sawyer#lib/sawyer/relation.rb:268
   def inspect; end
 
-  # Returns the value of attribute method.
-  #
   # pkg:gem/sawyer#lib/sawyer/relation.rb:56
   def method; end
 
-  # Returns the value of attribute name.
-  #
   # pkg:gem/sawyer#lib/sawyer/relation.rb:56
   def name; end
 
@@ -381,8 +348,6 @@ class Sawyer::Relation::Map
   # Tracks the available next actions for a resource, and
   # issues requests for them.
   #
-  # @return [Map] a new instance of Map
-  #
   # pkg:gem/sawyer#lib/sawyer/relation.rb:6
   def initialize; end
 
@@ -438,8 +403,6 @@ class Sawyer::Resource
   # agent - The Sawyer::Agent that made the API request.
   # data  - Hash of key/value properties.
   #
-  # @return [Resource] a new instance of Resource
-  #
   # pkg:gem/sawyer#lib/sawyer/resource.rb:15
   def initialize(agent, data = T.unsafe(nil)); end
 
@@ -462,34 +425,26 @@ class Sawyer::Resource
   # pkg:gem/sawyer#lib/sawyer/resource.rb:69
   def []=(method, value); end
 
-  # Returns the value of attribute _agent.
-  #
   # pkg:gem/sawyer#lib/sawyer/resource.rb:6
   def _agent; end
 
-  # Returns the value of attribute _fields.
-  #
   # pkg:gem/sawyer#lib/sawyer/resource.rb:6
   def _fields; end
 
-  # Returns the value of attribute _rels.
-  #
   # pkg:gem/sawyer#lib/sawyer/resource.rb:6
   def _rels; end
 
-  # Returns the value of attribute attrs.
-  #
   # pkg:gem/sawyer#lib/sawyer/resource.rb:7
   def attrs; end
 
   # pkg:gem/sawyer#lib/sawyer/resource.rb:75
-  def dig(*_arg0, **_arg1, &_arg2); end
+  def dig(*, **, &); end
 
   # pkg:gem/sawyer#lib/sawyer/resource.rb:127
   def each(&block); end
 
   # pkg:gem/sawyer#lib/sawyer/resource.rb:75
-  def fetch(*_arg0, **_arg1, &_arg2); end
+  def fetch(*, **, &); end
 
   # pkg:gem/sawyer#lib/sawyer/resource.rb:123
   def inspect; end
@@ -499,8 +454,6 @@ class Sawyer::Resource
   # key - A Symbol key.
   #
   # Returns true if the key exists, or false.
-  #
-  # @return [Boolean]
   #
   # pkg:gem/sawyer#lib/sawyer/resource.rb:48
   def key?(key); end
@@ -564,31 +517,21 @@ class Sawyer::Response
   # agent - The Sawyer::Agent that is managing the API connection.
   # res   - A Faraday::Response.
   #
-  # @return [Response] a new instance of Response
-  #
   # pkg:gem/sawyer#lib/sawyer/response.rb:14
   def initialize(agent, res, options = T.unsafe(nil)); end
 
-  # Returns the value of attribute agent.
-  #
   # pkg:gem/sawyer#lib/sawyer/response.rb:3
   def agent; end
 
-  # Returns the value of attribute body.
-  #
   # pkg:gem/sawyer#lib/sawyer/response.rb:3
   def body; end
 
   # pkg:gem/sawyer#lib/sawyer/response.rb:25
   def data; end
 
-  # Returns the value of attribute env.
-  #
   # pkg:gem/sawyer#lib/sawyer/response.rb:3
   def env; end
 
-  # Returns the value of attribute headers.
-  #
   # pkg:gem/sawyer#lib/sawyer/response.rb:3
   def headers; end
 
@@ -612,13 +555,9 @@ class Sawyer::Response
   # pkg:gem/sawyer#lib/sawyer/response.rb:50
   def process_rels; end
 
-  # Returns the value of attribute rels.
-  #
   # pkg:gem/sawyer#lib/sawyer/response.rb:3
   def rels; end
 
-  # Returns the value of attribute status.
-  #
   # pkg:gem/sawyer#lib/sawyer/response.rb:3
   def status; end
 
@@ -634,8 +573,6 @@ class Sawyer::Serializer
   # Public: Wraps a serialization format for Sawyer.  Nested objects are
   # prepared for serialization (such as changing Times to ISO 8601 Strings).
   # Any serialization format that responds to #dump and #load will work.
-  #
-  # @return [Serializer] a new instance of Serializer
   #
   # pkg:gem/sawyer#lib/sawyer/serializer.rb:39
   def initialize(format, dump_method_name = T.unsafe(nil), load_method_name = T.unsafe(nil)); end
@@ -659,12 +596,6 @@ class Sawyer::Serializer
   # pkg:gem/sawyer#lib/sawyer/serializer.rb:88
   def decode_object(data); end
 
-  # Public: Encodes an Object (usually a Hash or Array of Hashes).
-  #
-  # data - Object to be encoded.
-  #
-  # Returns an encoded String.
-  #
   # pkg:gem/sawyer#lib/sawyer/serializer.rb:54
   def dump(data); end
 
@@ -683,18 +614,9 @@ class Sawyer::Serializer
   # pkg:gem/sawyer#lib/sawyer/serializer.rb:69
   def encode_object(data); end
 
-  # Public: Decodes a String into an Object (usually a Hash or Array of
-  # Hashes).
-  #
-  # data - An encoded String.
-  #
-  # Returns a decoded Object.
-  #
   # pkg:gem/sawyer#lib/sawyer/serializer.rb:67
   def load(data); end
 
-  # @return [Boolean]
-  #
   # pkg:gem/sawyer#lib/sawyer/serializer.rb:125
   def time_field?(key, value); end
 

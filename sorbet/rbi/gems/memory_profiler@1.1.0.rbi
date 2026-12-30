@@ -53,8 +53,6 @@ MemoryProfiler::CLI::VERSION_INFO = T.let(T.unsafe(nil), String)
 
 # pkg:gem/memory_profiler#lib/memory_profiler/helpers.rb:4
 class MemoryProfiler::Helpers
-  # @return [Helpers] a new instance of Helpers
-  #
   # pkg:gem/memory_profiler#lib/memory_profiler/helpers.rb:6
   def initialize; end
 
@@ -161,23 +159,17 @@ end
 #
 # @example Measure object allocation in a block
 #   report = Reporter.report(top: 50) do
-#   5.times { "foo" }
+#     5.times { "foo" }
 #   end
 #
 # pkg:gem/memory_profiler#lib/memory_profiler/reporter.rb:11
 class MemoryProfiler::Reporter
-  # @return [Reporter] a new instance of Reporter
-  #
   # pkg:gem/memory_profiler#lib/memory_profiler/reporter.rb:18
   def initialize(opts = T.unsafe(nil)); end
 
-  # Returns the value of attribute generation.
-  #
   # pkg:gem/memory_profiler#lib/memory_profiler/reporter.rb:16
   def generation; end
 
-  # Returns the value of attribute report_results.
-  #
   # pkg:gem/memory_profiler#lib/memory_profiler/reporter.rb:16
   def report_results; end
 
@@ -192,13 +184,9 @@ class MemoryProfiler::Reporter
   # pkg:gem/memory_profiler#lib/memory_profiler/reporter.rb:45
   def stop; end
 
-  # Returns the value of attribute top.
-  #
   # pkg:gem/memory_profiler#lib/memory_profiler/reporter.rb:16
   def top; end
 
-  # Returns the value of attribute trace.
-  #
   # pkg:gem/memory_profiler#lib/memory_profiler/reporter.rb:16
   def trace; end
 
@@ -211,25 +199,18 @@ class MemoryProfiler::Reporter
   def object_list(generation); end
 
   class << self
-    # Returns the value of attribute current_reporter.
-    #
     # pkg:gem/memory_profiler#lib/memory_profiler/reporter.rb:13
     def current_reporter; end
 
-    # Sets the attribute current_reporter
-    #
-    # @param value the value to set the attribute current_reporter to.
-    #
     # pkg:gem/memory_profiler#lib/memory_profiler/reporter.rb:13
     def current_reporter=(_arg0); end
 
     # Helper for generating new reporter and running against block.
-    #
-    # @option opts
-    # @option opts
-    # @option opts
-    # @option opts
-    # @param opts [Hash] the options to create a report with
+    # @param [Hash] opts the options to create a report with
+    # @option opts :top max number of entries to output
+    # @option opts :trace a class or an array of classes you explicitly want to trace
+    # @option opts :ignore_files a regular expression used to exclude certain files from tracing
+    # @option opts :allow_files a string or array of strings to selectively include in tracing
     # @return [MemoryProfiler::Results]
     #
     # pkg:gem/memory_profiler#lib/memory_profiler/reporter.rb:32
@@ -239,8 +220,6 @@ end
 
 # pkg:gem/memory_profiler#lib/memory_profiler/results.rb:4
 class MemoryProfiler::Results
-  # @return [Results] a new instance of Results
-  #
   # pkg:gem/memory_profiler#lib/memory_profiler/results.rb:50
   def initialize; end
 
@@ -272,16 +251,14 @@ class MemoryProfiler::Results
   def normalize_path(path); end
 
   # Output the results of the report
-  #
-  # @option opts
-  # @option opts
-  # @option opts
-  # @option opts
-  # @option opts
-  # @option opts
-  # @option opts
-  # @param options [Hash] the options for output
-  # @param opts [Hash] a customizable set of options
+  # @param [Hash] options the options for output
+  # @option opts [String] :to_file a path to your log file
+  # @option opts [Boolean] :color_output a flag for whether to colorize output
+  # @option opts [Integer] :retained_strings how many retained strings to print
+  # @option opts [Integer] :allocated_strings how many allocated strings to print
+  # @option opts [Boolean] :detailed_report should report include detailed information
+  # @option opts [Boolean] :scale_bytes calculates unit prefixes for the numbers of bytes
+  # @option opts [Boolean] :normalize_paths print location paths relative to gem's source directory.
   #
   # pkg:gem/memory_profiler#lib/memory_profiler/results.rb:123
   def pretty_print(io = T.unsafe(nil), **options); end
@@ -325,68 +302,36 @@ class MemoryProfiler::Results
   # pkg:gem/memory_profiler#lib/memory_profiler/results.rb:69
   def strings_allocated; end
 
-  # Sets the attribute strings_allocated
-  #
-  # @param value the value to set the attribute strings_allocated to.
-  #
   # pkg:gem/memory_profiler#lib/memory_profiler/results.rb:46
   def strings_allocated=(_arg0); end
 
   # pkg:gem/memory_profiler#lib/memory_profiler/results.rb:73
   def strings_retained; end
 
-  # Sets the attribute strings_retained
-  #
-  # @param value the value to set the attribute strings_retained to.
-  #
   # pkg:gem/memory_profiler#lib/memory_profiler/results.rb:46
   def strings_retained=(_arg0); end
 
-  # Returns the value of attribute total_allocated.
-  #
   # pkg:gem/memory_profiler#lib/memory_profiler/results.rb:47
   def total_allocated; end
 
-  # Sets the attribute total_allocated
-  #
-  # @param value the value to set the attribute total_allocated to.
-  #
   # pkg:gem/memory_profiler#lib/memory_profiler/results.rb:47
   def total_allocated=(_arg0); end
 
-  # Returns the value of attribute total_allocated_memsize.
-  #
   # pkg:gem/memory_profiler#lib/memory_profiler/results.rb:48
   def total_allocated_memsize; end
 
-  # Sets the attribute total_allocated_memsize
-  #
-  # @param value the value to set the attribute total_allocated_memsize to.
-  #
   # pkg:gem/memory_profiler#lib/memory_profiler/results.rb:48
   def total_allocated_memsize=(_arg0); end
 
-  # Returns the value of attribute total_retained.
-  #
   # pkg:gem/memory_profiler#lib/memory_profiler/results.rb:47
   def total_retained; end
 
-  # Sets the attribute total_retained
-  #
-  # @param value the value to set the attribute total_retained to.
-  #
   # pkg:gem/memory_profiler#lib/memory_profiler/results.rb:47
   def total_retained=(_arg0); end
 
-  # Returns the value of attribute total_retained_memsize.
-  #
   # pkg:gem/memory_profiler#lib/memory_profiler/results.rb:48
   def total_retained_memsize; end
 
-  # Sets the attribute total_retained_memsize
-  #
-  # @param value the value to set the attribute total_retained_memsize to.
-  #
   # pkg:gem/memory_profiler#lib/memory_profiler/results.rb:48
   def total_retained_memsize=(_arg0); end
 
@@ -427,38 +372,24 @@ MemoryProfiler::Results::UNIT_PREFIXES = T.let(T.unsafe(nil), Hash)
 
 # pkg:gem/memory_profiler#lib/memory_profiler/stat.rb:4
 class MemoryProfiler::Stat
-  # @return [Stat] a new instance of Stat
-  #
   # pkg:gem/memory_profiler#lib/memory_profiler/stat.rb:8
   def initialize(class_name, gem, file, location, memsize, string_value); end
 
-  # Returns the value of attribute class_name.
-  #
   # pkg:gem/memory_profiler#lib/memory_profiler/stat.rb:6
   def class_name; end
 
-  # Returns the value of attribute file.
-  #
   # pkg:gem/memory_profiler#lib/memory_profiler/stat.rb:6
   def file; end
 
-  # Returns the value of attribute gem.
-  #
   # pkg:gem/memory_profiler#lib/memory_profiler/stat.rb:6
   def gem; end
 
-  # Returns the value of attribute location.
-  #
   # pkg:gem/memory_profiler#lib/memory_profiler/stat.rb:6
   def location; end
 
-  # Returns the value of attribute memsize.
-  #
   # pkg:gem/memory_profiler#lib/memory_profiler/stat.rb:6
   def memsize; end
 
-  # Returns the value of attribute string_value.
-  #
   # pkg:gem/memory_profiler#lib/memory_profiler/stat.rb:6
   def string_value; end
 end

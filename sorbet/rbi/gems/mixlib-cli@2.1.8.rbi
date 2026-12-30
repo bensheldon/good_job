@@ -162,8 +162,6 @@ module Mixlib::CLI
   def parse_options(argv = T.unsafe(nil), show_deprecations: T.unsafe(nil)); end
 
   class << self
-    # @private
-    #
     # pkg:gem/mixlib-cli#lib/mixlib/cli.rb:448
     def included(receiver); end
   end
@@ -237,10 +235,8 @@ module Mixlib::CLI::ClassMethods
   #     :on :head OR :tail - force this option to display at the beginning or end of the
   #                          option list, respectively
   # =
+  # @return <Hash> :: the config hash for the created option
   # i
-  #
-  # @raise [ArgumentError]
-  # @return [Hash] :: the config hash for the created option
   #
   # pkg:gem/mixlib-cli#lib/mixlib/cli.rb:123
   def option(name, args); end
@@ -261,8 +257,6 @@ module Mixlib::CLI::ClassMethods
   # === Returns
   # @options<Hash>:: The current options hash.
   #
-  # @raise [ArgumentError]
-  #
   # pkg:gem/mixlib-cli#lib/mixlib/cli.rb:196
   def options=(val); end
 
@@ -272,8 +266,6 @@ module Mixlib::CLI::ClassMethods
   # pkg:gem/mixlib-cli#lib/mixlib/cli.rb:84
   def use_separate_default_options(true_or_false); end
 
-  # @return [Boolean]
-  #
   # pkg:gem/mixlib-cli#lib/mixlib/cli.rb:88
   def use_separate_defaults?; end
 end
@@ -284,14 +276,15 @@ class Mixlib::CLI::Formatter
     # Create a string that includes both versions (short/long) of a flag name
     # based on on whether short/long/both/neither are provided
     #
-    # @param long [String] the long name of the option. Can be nil.
     # @param short [String] the short name of the option. Can be nil.
+    # @param long [String] the long name of the option. Can be nil.
     # @return [String] the formatted flag name as described above
     #
     # pkg:gem/mixlib-cli#lib/mixlib/cli/formatter.rb:11
     def combined_option_display_name(short, long); end
 
     # @param opt_array [Array]
+    #
     # @return [String] a friendly quoted list of items complete with "or"
     #
     # pkg:gem/mixlib-cli#lib/mixlib/cli/formatter.rb:25

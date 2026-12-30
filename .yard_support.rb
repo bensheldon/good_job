@@ -124,6 +124,17 @@ module YardRbsSignatures
   end
 end
 
+# YARD 0.9.48 and later also read types from +#:+ comments, but not from the +#|+ lines
+# that continue them. This hides both from YARD so that YardRbsSignatures is the only reader.
+module YardIgnoreInlineRbs
+  def register_docstring(object, docstring = statement.comments, stmt = statement)
+    docstring = docstring.join("\n") if docstring.is_a?(Array)
+    super(object, docstring&.lines&.grep_v(/^[:|](\s|$)/)&.join, stmt)
+  end
+end
+YARD::Handlers::Ruby::MethodHandler.prepend(YardIgnoreInlineRbs)
+YARD::Handlers::Ruby::AttributeHandler.prepend(YardIgnoreInlineRbs)
+
 # Concerns define class methods in a plain +module ClassMethods+, because Sorbet can't
 # type a +class_methods do+ block. This documents those methods as class methods of the
 # concern, the same way that yard-activesupport-concern documents +class_methods do+.

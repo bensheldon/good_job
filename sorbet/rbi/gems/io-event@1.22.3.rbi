@@ -21,45 +21,39 @@ end
 class IO::Buffer
   include ::Comparable
 
-  def initialize(*_arg0); end
-
   def &(_arg0); end
   def <=>(_arg0); end
+  def ==(_arg0); end
   def ^(_arg0); end
+  def advance(_arg0); end
   def and!(_arg0); end
+  def bit_count(*_arg0); end
   def clear(*_arg0); end
   def copy(*_arg0); end
   def each(*_arg0); end
   def each_byte(*_arg0); end
   def empty?; end
-  def external?; end
-  def free; end
   def get_string(*_arg0); end
   def get_value(_arg0, _arg1); end
   def get_values(_arg0, _arg1); end
   def hexdump(*_arg0); end
   def inspect; end
-  def internal?; end
   def locked; end
   def locked?; end
-  def mapped?; end
   def not!; end
   def null?; end
   def or!(_arg0); end
   def pread(*_arg0); end
-  def private?; end
   def pwrite(*_arg0); end
   def read(*_arg0); end
   def readonly?; end
-  def resize(_arg0); end
   def set_string(*_arg0); end
   def set_value(_arg0, _arg1, _arg2); end
   def set_values(_arg0, _arg1, _arg2); end
-  def shared?; end
   def size; end
   def slice(*_arg0); end
+  def source; end
   def to_s; end
-  def transfer; end
   def valid?; end
   def values(*_arg0); end
   def write(*_arg0); end
@@ -67,13 +61,10 @@ class IO::Buffer
   def |(_arg0); end
   def ~; end
 
-  private
-
-  def initialize_copy(_arg0); end
-
   class << self
     def for(_arg0); end
     def map(*_arg0); end
+    def new(*_arg0); end
     def size_of(_arg0); end
     def string(_arg0); end
   end
@@ -88,15 +79,44 @@ IO::Buffer::HOST_ENDIAN = T.let(T.unsafe(nil), Integer)
 IO::Buffer::INTERNAL = T.let(T.unsafe(nil), Integer)
 class IO::Buffer::InvalidatedError < ::RuntimeError; end
 IO::Buffer::LITTLE_ENDIAN = T.let(T.unsafe(nil), Integer)
-IO::Buffer::LOCKED = T.let(T.unsafe(nil), Integer)
 class IO::Buffer::LockedError < ::RuntimeError; end
 IO::Buffer::MAPPED = T.let(T.unsafe(nil), Integer)
+IO::Buffer::MAP_ALIGNMENT = T.let(T.unsafe(nil), Integer)
 class IO::Buffer::MaskError < ::ArgumentError; end
 IO::Buffer::NETWORK_ENDIAN = T.let(T.unsafe(nil), Integer)
 IO::Buffer::PAGE_SIZE = T.let(T.unsafe(nil), Integer)
 IO::Buffer::PRIVATE = T.let(T.unsafe(nil), Integer)
 IO::Buffer::READONLY = T.let(T.unsafe(nil), Integer)
 IO::Buffer::SHARED = T.let(T.unsafe(nil), Integer)
+
+class IO::Buffer::Slice < ::IO::Buffer
+  def initialize(*_arg0); end
+
+  def resize(_arg0); end
+
+  private
+
+  def initialize_copy(_arg0); end
+end
+
+class IO::Buffer::Storage < ::IO::Buffer
+  def initialize(*_arg0); end
+
+  def external?; end
+  def free; end
+  def internal?; end
+  def mapped?; end
+  def private?; end
+  def resize(_arg0); end
+  def shared?; end
+  def transfer; end
+
+  private
+
+  def initialize_copy(_arg0); end
+end
+
+IO::Buffer::VERSION = T.let(T.unsafe(nil), Integer)
 
 class IO::EAGAINWaitReadable < ::Errno::EAGAIN
   include ::IO::WaitReadable
@@ -484,13 +504,13 @@ class IO::Event::Selector::KQueue
   def idle_duration; end
 
   # pkg:gem/io-event#lib/io/event/native.rb:7
-  def io_read(*_arg0); end
+  def io_read(_arg0, _arg1, _arg2, _arg3, _arg4); end
 
   # pkg:gem/io-event#lib/io/event/native.rb:7
   def io_wait(_arg0, _arg1, _arg2); end
 
   # pkg:gem/io-event#lib/io/event/native.rb:7
-  def io_write(*_arg0); end
+  def io_write(_arg0, _arg1, _arg2, _arg3, _arg4); end
 
   # pkg:gem/io-event#lib/io/event/native.rb:7
   def loop; end
@@ -556,8 +576,8 @@ class IO::Event::Selector::Select
   # @parameter length [Integer] The minimum number of bytes to read.
   # @parameter offset [Integer] The offset into the buffer to read to.
   #
-  # pkg:gem/io-event#lib/io/event/selector/select.rb:237
-  def io_read(fiber, io, buffer, length, offset = T.unsafe(nil)); end
+  # pkg:gem/io-event#lib/io/event/selector/select.rb:205
+  def io_read(fiber, io, buffer, offset, length); end
 
   # Wait for multiple IO objects to become readable or writable.
   #
@@ -586,8 +606,8 @@ class IO::Event::Selector::Select
   # @parameter length [Integer] The minimum number of bytes to write.
   # @parameter offset [Integer] The offset into the buffer to write from.
   #
-  # pkg:gem/io-event#lib/io/event/selector/select.rb:274
-  def io_write(fiber, io, buffer, length, offset = T.unsafe(nil)); end
+  # pkg:gem/io-event#lib/io/event/selector/select.rb:221
+  def io_write(fiber, io, buffer, offset, length); end
 
   # @attribute [Fiber] The event loop fiber.
   #

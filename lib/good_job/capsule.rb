@@ -145,7 +145,9 @@ module GoodJob
     # @param force Allow starting after a shutdown.
     #: (?force: bool) -> bool
     def startable?(force: false)
-      !@started_at && (@startable || force)
+      return false if @started_at
+
+      @startable || force
     end
   end
 end

@@ -31,17 +31,9 @@ class Thread::Pool
   # A default block can be passed, which will be used to {#process} the passed
   # data.
   #
-  # @return [Pool] a new instance of Pool
-  #
   # pkg:gem/thread#lib/thread/pool.rb:124
   def initialize(min, max = T.unsafe(nil), &block); end
 
-  # Add a task to the pool which will execute the block with the given
-  # argument.
-  #
-  # If no block is passed the default block will be used if present, an
-  # ArgumentError will be raised otherwise.
-  #
   # pkg:gem/thread#lib/thread/pool.rb:279
   def <<(*args, &block); end
 
@@ -53,8 +45,6 @@ class Thread::Pool
 
   # Check if auto trimming is enabled.
   #
-  # @return [Boolean]
-  #
   # pkg:gem/thread#lib/thread/pool.rb:159
   def auto_trim?; end
 
@@ -65,14 +55,10 @@ class Thread::Pool
 
   # Are all tasks consumed?
   #
-  # @return [Boolean]
-  #
   # pkg:gem/thread#lib/thread/pool.rb:214
   def done?; end
 
   # Check if there are idle workers.
-  #
-  # @return [Boolean]
   #
   # pkg:gem/thread#lib/thread/pool.rb:246
   def idle?; end
@@ -85,18 +71,12 @@ class Thread::Pool
 
   # Check if idle trimming is enabled.
   #
-  # @return [Boolean]
-  #
   # pkg:gem/thread#lib/thread/pool.rb:179
   def idle_trim?; end
 
-  # Returns the value of attribute max.
-  #
   # pkg:gem/thread#lib/thread/pool.rb:115
   def max; end
 
-  # Returns the value of attribute min.
-  #
   # pkg:gem/thread#lib/thread/pool.rb:115
   def min; end
 
@@ -136,8 +116,6 @@ class Thread::Pool
 
   # Check if the pool has been shut down.
   #
-  # @return [Boolean]
-  #
   # pkg:gem/thread#lib/thread/pool.rb:154
   def shutdown?; end
 
@@ -146,8 +124,6 @@ class Thread::Pool
   # pkg:gem/thread#lib/thread/pool.rb:334
   def shutdown_after(timeout); end
 
-  # Returns the value of attribute spawned.
-  #
   # pkg:gem/thread#lib/thread/pool.rb:115
   def spawned; end
 
@@ -167,20 +143,14 @@ class Thread::Pool
   # pkg:gem/thread#lib/thread/pool.rb:221
   def wait(what = T.unsafe(nil)); end
 
-  # Returns the value of attribute waiting.
-  #
   # pkg:gem/thread#lib/thread/pool.rb:115
   def waiting; end
 
   private
 
-  # @return [Boolean]
-  #
   # pkg:gem/thread#lib/thread/pool.rb:458
   def _done?; end
 
-  # @return [Boolean]
-  #
   # pkg:gem/thread#lib/thread/pool.rb:462
   def _idle?; end
 
@@ -224,13 +194,9 @@ class Thread::Pool::Task
   # Create a task in the given pool which will pass the arguments to the
   # block.
   #
-  # @return [Task] a new instance of Task
-  #
   # pkg:gem/thread#lib/thread/pool.rb:29
   def initialize(pool, *args, &block); end
 
-  # Returns the value of attribute exception.
-  #
   # pkg:gem/thread#lib/thread/pool.rb:25
   def exception; end
 
@@ -239,13 +205,9 @@ class Thread::Pool::Task
   # pkg:gem/thread#lib/thread/pool.rb:57
   def execute; end
 
-  # @return [Boolean]
-  #
   # pkg:gem/thread#lib/thread/pool.rb:44
   def finished?; end
 
-  # Returns the value of attribute pool.
-  #
   # pkg:gem/thread#lib/thread/pool.rb:25
   def pool; end
 
@@ -254,18 +216,12 @@ class Thread::Pool::Task
   # pkg:gem/thread#lib/thread/pool.rb:85
   def raise(exception); end
 
-  # Returns the value of attribute result.
-  #
   # pkg:gem/thread#lib/thread/pool.rb:25
   def result; end
 
-  # @return [Boolean]
-  #
   # pkg:gem/thread#lib/thread/pool.rb:40
   def running?; end
 
-  # Returns the value of attribute started_at.
-  #
   # pkg:gem/thread#lib/thread/pool.rb:25
   def started_at; end
 
@@ -274,18 +230,12 @@ class Thread::Pool::Task
   # pkg:gem/thread#lib/thread/pool.rb:90
   def terminate!(exception = T.unsafe(nil)); end
 
-  # @return [Boolean]
-  #
   # pkg:gem/thread#lib/thread/pool.rb:52
   def terminated?; end
 
-  # Returns the value of attribute thread.
-  #
   # pkg:gem/thread#lib/thread/pool.rb:25
   def thread; end
 
-  # Returns the value of attribute timeout.
-  #
   # pkg:gem/thread#lib/thread/pool.rb:25
   def timeout; end
 
@@ -294,8 +244,6 @@ class Thread::Pool::Task
   # pkg:gem/thread#lib/thread/pool.rb:101
   def timeout!; end
 
-  # @return [Boolean]
-  #
   # pkg:gem/thread#lib/thread/pool.rb:48
   def timeout?; end
 

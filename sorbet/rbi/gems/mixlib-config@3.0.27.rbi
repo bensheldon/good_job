@@ -5,6 +5,56 @@
 # Please instead update this file by running `bin/tapioca gem mixlib-config`.
 
 
+# Author:: John Keiser (<jkeiser@chef.io>)
+# Copyright:: Copyright (c) 2013-2018, Chef Software Inc.
+# License:: Apache License, Version 2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+#
+# Author:: John Keiser (<jkeiser@chef.io>)
+# Copyright:: Copyright (c) 2013-2016 Chef Software, Inc.
+# License:: Apache License, Version 2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+#
+# Author:: Daniel DeLeo (<dan@chef.io>)
+# Copyright:: Copyright (c) 2013-2018, Chef Software Inc.
+# License:: Apache License, Version 2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 # pkg:gem/mixlib-config#lib/mixlib/config/version.rb:19
 module Mixlib; end
 
@@ -179,8 +229,6 @@ module Mixlib::Config
   # === Parameters
   # block<Block>:: A block that is called with self.configuration as the argument.
   #
-  # @yield [configuration]
-  #
   # pkg:gem/mixlib-config#lib/mixlib/config.rb:102
   def configure(&block); end
 
@@ -240,17 +288,6 @@ module Mixlib::Config
   # pkg:gem/mixlib-config#lib/mixlib/config.rb:71
   def from_yaml(filename); end
 
-  # Check if Mixlib::Config has a config option.
-  #
-  # === Parameters
-  # key<Symbol>:: The config option to check for
-  #
-  # === Returns
-  # <True>:: If the config option exists
-  # <False>:: If the config option does not exist
-  #
-  # @return [Boolean]
-  #
   # pkg:gem/mixlib-config#lib/mixlib/config.rb:147
   def has_key?(key); end
 
@@ -267,8 +304,6 @@ module Mixlib::Config
   # pkg:gem/mixlib-config#lib/mixlib/config.rb:44
   def initialize_mixlib_config; end
 
-  # @return [Boolean]
-  #
   # pkg:gem/mixlib-config#lib/mixlib/config.rb:149
   def is_default?(key); end
 
@@ -280,8 +315,6 @@ module Mixlib::Config
   # === Returns
   # <True>:: If the config option exists
   # <False>:: If the config option does not exist
-  #
-  # @return [Boolean]
   #
   # pkg:gem/mixlib-config#lib/mixlib/config.rb:143
   def key?(key); end
@@ -387,49 +420,6 @@ module Mixlib::Config
   # pkg:gem/mixlib-config#lib/mixlib/config.rb:215
   def save(include_defaults = T.unsafe(nil)); end
 
-  # Makes a copy of any non-default values.
-  #
-  # This returns a shallow copy of the hash; while the hash itself is
-  # duplicated a la dup, modifying data inside arrays and hashes may modify
-  # the original Config object.
-  #
-  # === Returns
-  #
-  # Hash of values the user has set.
-  #
-  # === Examples
-  #
-  # For example, this config class:
-  #
-  #     class MyConfig < Mixlib::Config
-  #       default :will_be_set, 1
-  #       default :will_be_set_to_default, 1
-  #       default :will_not_be_set, 1
-  #       configurable(:computed_value) { |x| x*2 }
-  #       config_context :group do
-  #         default :will_not_be_set, 1
-  #       end
-  #       config_context :group_never_set
-  #     end
-  #
-  #     MyConfig.x = 2
-  #     MyConfig.will_be_set = 2
-  #     MyConfig.will_be_set_to_default = 1
-  #     MyConfig.computed_value = 2
-  #     MyConfig.group.x = 3
-  #
-  # produces this:
-  #
-  #     MyConfig.save == {
-  #       :x => 2,
-  #       :will_be_set => 2,
-  #       :will_be_set_to_default => 1,
-  #       :computed_value => 4,
-  #       :group => {
-  #         :x => 3
-  #       }
-  #     }
-  #
   # pkg:gem/mixlib-config#lib/mixlib/config.rb:243
   def to_hash(include_defaults = T.unsafe(nil)); end
 
@@ -490,8 +480,6 @@ module Mixlib::Config
   def to_dotted_hash(hash, recursive_key = T.unsafe(nil)); end
 
   class << self
-    # @private
-    #
     # pkg:gem/mixlib-config#lib/mixlib/config.rb:29
     def extended(base); end
   end
@@ -499,26 +487,18 @@ end
 
 # pkg:gem/mixlib-config#lib/mixlib/config/configurable.rb:21
 class Mixlib::Config::Configurable
-  # @return [Configurable] a new instance of Configurable
-  #
   # pkg:gem/mixlib-config#lib/mixlib/config/configurable.rb:26
   def initialize(symbol); end
 
   # pkg:gem/mixlib-config#lib/mixlib/config/configurable.rb:69
   def default; end
 
-  # Returns the value of attribute default_block.
-  #
   # pkg:gem/mixlib-config#lib/mixlib/config/configurable.rb:24
   def default_block; end
 
-  # @return [Boolean]
-  #
   # pkg:gem/mixlib-config#lib/mixlib/config/configurable.rb:38
   def default_block?; end
 
-  # Returns the value of attribute default_value.
-  #
   # pkg:gem/mixlib-config#lib/mixlib/config/configurable.rb:23
   def default_value; end
 
@@ -528,34 +508,24 @@ class Mixlib::Config::Configurable
   # pkg:gem/mixlib-config#lib/mixlib/config/configurable.rb:55
   def get(config); end
 
-  # @return [Boolean]
-  #
   # pkg:gem/mixlib-config#lib/mixlib/config/configurable.rb:42
   def has_default; end
 
-  # @return [Boolean]
-  #
   # pkg:gem/mixlib-config#lib/mixlib/config/configurable.rb:30
   def has_default?; end
 
-  # @return [Boolean]
-  #
   # pkg:gem/mixlib-config#lib/mixlib/config/configurable.rb:77
   def is_default?(config); end
 
   # pkg:gem/mixlib-config#lib/mixlib/config/configurable.rb:65
   def set(config, value); end
 
-  # Returns the value of attribute symbol.
-  #
   # pkg:gem/mixlib-config#lib/mixlib/config/configurable.rb:22
   def symbol; end
 
   # pkg:gem/mixlib-config#lib/mixlib/config/configurable.rb:50
   def writes_value(&block); end
 
-  # @return [Boolean]
-  #
   # pkg:gem/mixlib-config#lib/mixlib/config/configurable.rb:34
   def writes_value?; end
 

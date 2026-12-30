@@ -85,7 +85,10 @@ module GoodJob # :nodoc:
     # @return Whether the scheduler is shut down.
     #: -> bool
     def shutdown?
-      @executor.nil? || (executor.shutdown? && !executor.shuttingdown?)
+      return true if @executor.nil?
+      return false unless executor.shutdown?
+
+      !executor.shuttingdown?
     end
 
     # Shut down the scheduler.

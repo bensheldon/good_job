@@ -89,7 +89,9 @@ module GoodJob
         #: () -> bool
         def open?
           transaction = @ref[:transaction]
-          !transaction.nil? && transaction.open?
+          return false if transaction.nil?
+
+          transaction.open?
         end
       end
 

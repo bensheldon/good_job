@@ -8,24 +8,25 @@
 # pkg:gem/fiber-local#lib/fiber/local/version.rb:7
 module Fiber::Local
   # Get the current thread-local instance. Create it if required.
+  # @returns [Object] The thread-local instance.
   #
   # pkg:gem/fiber-local#lib/fiber/local.rb:33
   def instance; end
 
   # Assigns to the fiber-local instance.
+  # @parameter instance [Object] The object that will become the thread-local instance.
   #
   # pkg:gem/fiber-local#lib/fiber/local.rb:52
   def instance=(instance); end
 
   # Instantiate a new thread-local object.
   # By default, invokes {new} to generate the instance.
+  # @returns [Object]
   #
   # pkg:gem/fiber-local#lib/fiber/local.rb:27
   def local; end
 
   class << self
-    # @private
-    #
     # pkg:gem/fiber-local#lib/fiber/local.rb:11
     def extended(klass); end
   end
