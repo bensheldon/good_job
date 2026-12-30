@@ -11,8 +11,7 @@ describe 'Content Security Policy', :js do
 
     visit good_job.jobs_path
     expect(page).to have_text "Jobs"
-    # es-module-shims feature detection runs asynchronously after page load
-    sleep 1
+    wait_for_turbo_load
 
     expect(log_entries.grep(/Content Security Policy/)).to be_empty
   end
