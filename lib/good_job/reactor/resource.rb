@@ -162,7 +162,8 @@ module GoodJob
       #: ((Numeric | ActiveSupport::Duration) seconds, ?jitter: Numeric) { (Resource) -> untyped } -> self
       def every(seconds, jitter: 0, &block)
         @recurring << [seconds, jitter, block]
-        @loop.dispatch { start_recurring(seconds, jitter, block) } if @loop.running?
+        # The next start of a stopped or failed `Resource` starts all its timers.
+        @loop.dispatch { start_recurring(seconds, jitter, block) if @running } if @loop.running?
         self
       end
 
@@ -269,7 +270,10 @@ module GoodJob
         @failed = false
         @last_promoted = nil
         @recurring.each { |(seconds, jitter, block)| start_recurring(seconds, jitter, block) }
-        start_next(nil)
+        # An exclusive `Resource` can still have a generation that retires from
+        # before a stop. As in a rotation, the start waits for it to finish.
+        @awaiting_finish = @retiring.first if exclusive?
+        start_next(nil) unless @awaiting_finish
       end
 
       #: () -> void
@@ -326,7 +330,7 @@ module GoodJob
         @retiring.delete(generation)
         @awaiting_finish = nil if awaited
         finish(generation, :fault, generation.fault_error)
-        after_fault(generation, generation) if @running && (was_current || awaited)
+        after_fault(@last_promoted, generation) if @running && (was_current || awaited)
       end
 
       #: (Generation generation) -> void
@@ -339,7 +343,8 @@ module GoodJob
         return unless generation.equal?(@awaiting_finish)
 
         @awaiting_finish = nil
-        start_next(generation) if @running
+        # In a rotation, this is the generation that finished. In a start, it is nil.
+        start_next(@last_promoted) if @running
       end
 
       #: (Exception error) -> void

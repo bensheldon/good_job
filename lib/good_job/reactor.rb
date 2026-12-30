@@ -16,7 +16,7 @@ require_relative "reactor/outcome"
 require_relative "reactor/resource"
 
 module GoodJob
-  # Vendored from https://github.com/bensheldon/pebble_bed at commit 42dc26fc.
+  # Vendored from https://github.com/bensheldon/pebble_bed at commit cdf85a65.
   #
   # A set of `Resource`s sharing one loop and one thread, started and stopped
   # together.
@@ -44,6 +44,7 @@ module GoodJob
       @failure_handlers = []
       @transition = Mutex.new
       @starts = 0
+      @resources_started = false
       @run = 0
       @finished = Concurrent::Event.new
       @stop_when_finished = nil
@@ -61,11 +62,18 @@ module GoodJob
     # successful promotion). It returns the number of seconds to wait before
     # starting a new generation, or nil to start none; it is also where to stop the
     # reactor or exit the process. If it raises, the `Resource` fails.
+    #
+    # A started reactor starts the `Resource` immediately. If the reactor is
+    # stopped, or a stop is in progress, the next start starts it.
     #: (?name: (Symbol | String)?, ?retirement_age: untyped, ?on_fault: Proc | Method, ?exclusive: bool) -> Resource
     def create_resource(name: nil, retirement_age: nil, on_fault: Resource::DEFAULT_ON_FAULT, exclusive: false)
       resource = Resource.new(self, @loop, name, retirement_age: retirement_age, on_fault: on_fault, exclusive: exclusive)
       @resources << resource
-      @loop.post { resource.start! }.value! if started?
+      begin
+        @loop.post { start_created(resource) }.value! if started?
+      rescue NotRunningError
+        # The loop stopped after the check. The next start starts the `Resource`.
+      end
       resource
     end
 
@@ -107,7 +115,10 @@ module GoodJob
         if @starts == 1
           @run += 1
           @loop.start
-          result = @loop.post { @resources.each(&:start!) }
+          result = @loop.post do
+            @resources.each(&:start!)
+            @resources_started = true
+          end
           result.value! if wait
         end
       end
@@ -197,6 +208,15 @@ module GoodJob
 
     private
 
+    # Called on the reactor thread. The loop also runs while a stop waits, and
+    # then nothing stops a `Resource` that starts. During a start,
+    # @resources_started is false, and that start includes the `Resource`. It can
+    # also include it before this call, and must not start it twice.
+    #: (Resource resource) -> void
+    def start_created(resource)
+      resource.start! if @resources_started && !resource.running? && !resource.failed?
+    end
+
     # With a run, counts the stop only in that run. A stop from the reactor
     # thread continues on a new thread, and a stop and a start can come before
     # it.
@@ -222,6 +242,7 @@ module GoodJob
       # @finished.
       run = @run
       @retiring = @loop.post do
+        @resources_started = false
         @finished.reset
         @stop_when_finished = (run if timeout.nil?)
         @resources.each(&:begin_stop!)
