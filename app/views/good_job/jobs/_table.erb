@@ -1,7 +1,7 @@
 <%= form_with(id: "job_action_form", method: :put, model: false, local: true) { nil } %>
 <%= form_with(id: "job_destroy_form", method: :delete, model: false, local: true) { nil } %>
 
-<%= form_with(model: false, url: mass_update_jobs_path(filter.to_params), method: :put, local: true, data: { controller: "checkbox-toggle" }) do |form| %>
+<%= form_with(model: false, url: mass_update_jobs_path(filter.to_params), method: :put, local: true, html: { autocomplete: "off" }, data: { controller: "checkbox-toggle" }) do |form| %>
   <div class="my-3 card" data-gj-poll-replace id="jobs-table">
     <div class="list-group list-group-flush text-nowrap table-jobs" role="table">
       <header class="list-group-item bg-body-tertiary">
