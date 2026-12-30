@@ -209,8 +209,8 @@ module GoodJob
     private
 
     # Called on the reactor thread. The loop also runs while a stop waits, and
-    # then nothing stops a `Resource` that starts. During a start,
-    # @resources_started is false, and that start includes the `Resource`. It can
+    # then nothing stops a `Resource` that starts. During a
+    # start, @resources_started is false, and that start includes the `Resource`. It can
     # also include it before this call, and must not start it twice.
     #: (Resource resource) -> void
     def start_created(resource)
