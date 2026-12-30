@@ -129,6 +129,27 @@ RSpec.describe GoodJob::Job do
     end
   end
 
+  describe '.scheduled and .retried' do
+    before do
+      stub_const 'ErrorJob', (Class.new(ActiveJob::Base) do
+        retry_on StandardError, wait: 1.hour, attempts: 3
+
+        def perform
+          raise StandardError, "Ran this job"
+        end
+      end)
+    end
+
+    it 'separates jobs that wait for their first execution from jobs that wait for a retry' do
+      scheduled_job = described_class.find(TestJob.set(wait: 1.hour).perform_later.provider_job_id)
+      retried_job = described_class.find(ErrorJob.perform_later.provider_job_id)
+      GoodJob.perform_inline
+
+      expect(described_class.scheduled).to contain_exactly(scheduled_job).and all(have_attributes(status: :scheduled))
+      expect(described_class.retried).to contain_exactly(retried_job).and all(have_attributes(status: :retried))
+    end
+  end
+
   describe '#running?' do
     context 'when advisory_locks are NOT eagerloaded' do
       it 'is true if the job is Advisory Locked' do
