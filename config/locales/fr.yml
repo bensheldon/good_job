@@ -67,6 +67,7 @@ fr:
       enable:
         notice: L'entrée Cron a été activée.
       enqueue:
+        alert: L'entrée Cron n'a pas été mise en file d'attente.
         notice: L'entrée Cron a été mise en file d'attente.
       index:
         no_cron_schedules_found: Aucune planification cron trouvée.

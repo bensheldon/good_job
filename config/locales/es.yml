@@ -67,6 +67,7 @@ es:
       enable:
         notice: La tarea programada ha sido habilitada.
       enqueue:
+        alert: La tarea programada no ha sido encolada.
         notice: La tarea programada ha sido encolada.
       index:
         no_cron_schedules_found: No hay tareas programadas.

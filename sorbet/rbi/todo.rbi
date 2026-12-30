@@ -64,6 +64,8 @@ module ::ENTERED; end
 module ::HOLD; end
 module ::HoldingJob; end
 module ::LimitedJob; end
+module ::MOVE_JOB; end
+module ::JOBS_SEEN; end
 module ::AfterCommitCallbackJob; end
 module ::ImmediateTestJob; end
 module ::ENQUEUE_CALLBACKS; end
@@ -73,3 +75,13 @@ module ::ImmediateJob; end
 module ::MovingJob; end
 module ::LateCallbackJob; end
 module ::ProbeJob; end
+module ::BatchCallbackJob; end
+module ::ContinuableJob; end
+module ::DISCARDED; end
+module ::FAILING; end
+module ::FlakyJob; end
+module ::OPEN_TRANSACTIONS; end
+module ::STARTED; end
+module ::UnhandledJob; end
+module ::RetryStoppedJob; end
+module ::InterruptedJob; end

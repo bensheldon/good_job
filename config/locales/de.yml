@@ -67,6 +67,7 @@ de:
       enable:
         notice: Cron-Eintrag wurde aktiviert.
       enqueue:
+        alert: Cron-Eintrag wurde nicht in die Warteschlange eingereiht.
         notice: Cron-Eintrag wurde in die Warteschlange eingereiht.
       index:
         no_cron_schedules_found: Keine Cron-Zeitpläne gefunden.

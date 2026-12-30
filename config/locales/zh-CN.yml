@@ -67,6 +67,7 @@ zh-CN:
       enable:
         notice: 定时任务已启用
       enqueue:
+        alert: 定时任务未入队
         notice: 定时任务已入队
       index:
         no_cron_schedules_found: 未找到定时任务

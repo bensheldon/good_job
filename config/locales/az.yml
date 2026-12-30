@@ -67,6 +67,7 @@ az:
       enable:
         notice: Cron qeydi aktivləşdirildi.
       enqueue:
+        alert: Cron qeydi növbəyə əlavə edilmədi.
         notice: Cron qeydi növbəyə əlavə edildi.
       index:
         no_cron_schedules_found: Cron cədvəli tapılmadı.

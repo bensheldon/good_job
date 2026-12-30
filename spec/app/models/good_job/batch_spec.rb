@@ -23,6 +23,10 @@ describe GoodJob::Batch do
     end)
   end
 
+  def callback_events(batch)
+    GoodJob::Job.where(batch_callback_id: batch.id).map { |job| job.active_job.arguments.last[:event] }
+  end
+
   it 'is a valid GlobalId' do
     batch = described_class.new
     batch.save
@@ -295,6 +299,115 @@ describe GoodJob::Batch do
     ensure
       GoodJob::CurrentThread.job = nil
     end
+
+    describe 'warning about running jobs' do
+      let(:warned_job_ids) { Concurrent::Array.new }
+
+      before do
+        stub_const 'ENTERED', Concurrent::Event.new
+        stub_const 'HOLD', Concurrent::Event.new
+        stub_const 'HoldingJob', (Class.new(ActiveJob::Base) do
+          def perform
+            ENTERED.set
+            HOLD.wait(10)
+          end
+        end)
+      end
+
+      around do |example|
+        callback = ->(*args) { warned_job_ids.concat(args.last[:jobs].map(&:id)) }
+        ActiveSupport::Notifications.subscribed(callback, 'move_running_jobs_to_batch.good_job') { example.run }
+      end
+
+      def batch_id_of(active_job)
+        GoodJob::Job.find(active_job.job_id).batch_id
+      end
+
+      def perform_one(lock_strategy)
+        Rails.application.executor.wrap do
+          GoodJob::Job.perform_with_lock(lock_id: SecureRandom.uuid, lock_strategy: lock_strategy)
+        end
+      end
+
+      # Runs the block while another thread is performing the next job.
+      def while_performing(lock_strategy)
+        worker = Thread.new { perform_one(lock_strategy) }
+        expect(ENTERED.wait(10)).to be true
+        yield
+      ensure
+        HOLD.set
+        worker.join
+      end
+
+      [:advisory, :skiplocked, :hybrid].each do |lock_strategy|
+        context "with the #{lock_strategy} lock strategy" do
+          it 'warns about a job that another worker is running, and still moves every job' do
+            running_job = HoldingJob.perform_later
+            queued_job = TestJob.set(wait: 1.hour).perform_later
+
+            while_performing(lock_strategy) { batch.add([queued_job, running_job]) }
+
+            expect(warned_job_ids).to eq [running_job.job_id]
+            expect([running_job, queued_job].map { |job| batch_id_of(job) }).to all eq(batch.id)
+          end
+
+          it 'does not warn about a running job that is already in the batch' do
+            job = nil
+            batch.add { job = HoldingJob.perform_later }
+
+            while_performing(lock_strategy) { batch.add(job) }
+
+            expect(warned_job_ids).to be_empty
+          end
+
+          it 'does not warn when a job adds itself while performing' do
+            target = batch
+            stub_const 'MovingJob', (Class.new(ActiveJob::Base) do
+              define_method(:perform) { target.enqueue(self) }
+            end)
+            job = MovingJob.perform_later
+
+            perform_one(lock_strategy)
+
+            expect(warned_job_ids).to be_empty
+            expect(batch_id_of(job)).to eq batch.id
+            expect(batch.reload).to be_finished
+          end
+        end
+      end
+
+      it 'does not warn about new, queued, scheduled, finished or discarded jobs' do
+        jobs = [TestJob.perform_later, DiscardOnceJob.perform_later]
+        GoodJob.perform_inline
+        jobs += [TestJob.perform_later, TestJob.set(wait: 1.hour).perform_later]
+
+        batch.add(jobs + [TestJob.new]) { TestJob.perform_later }
+
+        expect(warned_job_ids).to be_empty
+        expect(jobs.map { |job| batch_id_of(job) }).to all eq(batch.id)
+      end
+
+      it 'warns about a job whose worker died, until its lock is released' do
+        job = TestJob.perform_later
+        GoodJob::Job.find(job.job_id).update!(locked_by_id: SecureRandom.uuid, locked_at: 1.day.ago)
+
+        batch.add(job)
+
+        expect(warned_job_ids).to eq [job.job_id]
+        expect(batch_id_of(job)).to eq batch.id
+      end
+
+      it 'checks and moves any number of jobs with two queries' do
+        jobs = Array.new(3) { TestJob.perform_later }
+        batch.save
+        queries = []
+        record_query = ->(*args) { queries << args.last[:sql] if args.last[:sql].include?('"good_jobs"') && args.last[:name] != 'SCHEMA' }
+        ActiveSupport::Notifications.subscribed(record_query, 'sql.active_record') { batch.add(jobs) }
+
+        expect(queries).to match [/\ASELECT/, /\AUPDATE/]
+        expect(queries.join).not_to match(/FOR (NO KEY )?UPDATE|advisory/)
+      end
+    end
   end
 
   describe '#enqueue' do
@@ -319,24 +432,76 @@ describe GoodJob::Batch do
       expect { batch.enqueue(TestJob.new) }.to change(batch, :enqueued_at).and change(batch, :finished_at).to(nil)
     end
 
-    it 'does not finish a re-enqueued batch before its new jobs are added' do
-      batch = described_class.new(on_finish: "CallbackJob")
-      batch.enqueue { TestJob.perform_later }
-      GoodJob.perform_inline(limit: 1) # the job finishes and enqueues the first on_finish callback job
-      expect(batch.callback_active_jobs.count).to eq 1
+    context 'when the batch has never been enqueued' do
+      it 'keeps the discard of a job that was already added' do
+        batch = described_class.new(on_success: "CallbackJob", on_finish: "CallbackJob")
+        batch.add { DiscardOnceJob.perform_later }
+        GoodJob.perform_inline
+        batch.reload
 
-      # The first callback job finishes after the re-enqueue has reset the batch but before it adds the new job.
-      allow(batch).to receive(:add).and_wrap_original do |original, *args, &block|
-        GoodJob.perform_inline(limit: 1)
-        original.call(*args, &block)
+        batch.enqueue
+
+        expect(batch.reload).to be_discarded
+        expect(callback_events(batch)).to eq [:finish]
       end
-      batch.enqueue { TestJob.perform_later }
+    end
 
-      expect(batch.callback_active_jobs.count).to eq 1
-      expect(batch.reload.jobs_finished_at).to be_nil
+    context 'when the batch has been enqueued at least once' do
+      it 'does not finish a re-enqueued batch before its new jobs are added' do
+        batch = described_class.new(on_finish: "CallbackJob")
+        batch.enqueue { TestJob.perform_later }
+        GoodJob.perform_inline(limit: 1) # the job finishes and enqueues the first on_finish callback job
+        expect(batch.callback_active_jobs.count).to eq 1
 
-      GoodJob.perform_inline
-      expect(batch.callback_active_jobs.count).to eq 2
+        # The first callback job finishes after the re-enqueue has reset the batch but before it adds the new job.
+        allow(batch).to receive(:add).and_wrap_original do |original, *args, &block|
+          GoodJob.perform_inline(limit: 1)
+          original.call(*args, &block)
+        end
+        batch.enqueue { TestJob.perform_later }
+
+        expect(batch.callback_active_jobs.count).to eq 1
+        expect(batch.reload.jobs_finished_at).to be_nil
+
+        GoodJob.perform_inline
+        expect(batch.callback_active_jobs.count).to eq 2
+      end
+
+      it 'starts a fresh round while an earlier job is still discarded' do
+        batch = described_class.enqueue(on_discard: "CallbackJob", on_success: "CallbackJob", on_finish: "CallbackJob") { DiscardOnceJob.perform_later }
+        GoodJob.perform_inline
+        expect(callback_events(batch)).to contain_exactly(:discard, :finish)
+
+        batch.reload
+        batch.enqueue { TestJob.perform_later }
+        expect(batch).to have_attributes(discarded_at: nil, jobs_finished_at: nil, finished_at: nil)
+        GoodJob.perform_inline
+
+        expect(callback_events(batch)).to contain_exactly(:discard, :finish, :success, :finish)
+        expect(batch.reload).to be_succeeded
+      end
+
+      it 'clears an earlier discard when called on a stale instance' do
+        batch.enqueue(on_success: "CallbackJob") { DiscardOnceJob.perform_later }
+        GoodJob.perform_inline
+        expect(described_class.find(batch.id)).to be_discarded
+        expect(batch).not_to be_discarded # stale
+
+        batch.enqueue { TestJob.perform_later }
+        GoodJob.perform_inline
+
+        expect(batch.reload).to be_succeeded
+        expect(callback_events(batch)).to eq [:success]
+      end
+    end
+
+    it 'keeps unsaved changes to a saved batch' do
+      batch.save
+      batch.on_finish = "CallbackJob"
+      batch.properties[:stage] = 2
+      batch.enqueue(TestJob.new, on_success: "CallbackJob", user: 1)
+
+      expect(described_class.find(batch.id)).to have_attributes(on_finish: "CallbackJob", on_success: "CallbackJob", properties: { stage: 2, user: 1 })
     end
 
     it 'can assign callback jobs' do
@@ -374,6 +539,19 @@ describe GoodJob::Batch do
       batch.reload
       expect(batch).to have_attributes(discarded_at: nil, jobs_finished_at: be_present, finished_at: be_present)
       expect(batch).to be_succeeded
+    end
+
+    it 'resets the batch when called on a stale instance' do
+      batch.enqueue(on_success: "CallbackJob") { DiscardOnceJob.perform_later }
+      GoodJob.perform_inline
+      expect(described_class.find(batch.id)).to be_discarded
+      expect(batch).not_to be_discarded # stale
+
+      batch.retry
+      GoodJob.perform_inline
+
+      expect(batch.reload).to be_succeeded
+      expect(callback_events(batch)).to eq [:success]
     end
 
     it 'retries discarded jobs whose job class enqueues after transaction commit', skip: !ActiveRecord.respond_to?(:after_all_transactions_commit) do

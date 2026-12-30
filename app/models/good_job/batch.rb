@@ -265,13 +265,19 @@ module GoodJob
       else
         record.transaction do
           record.with_advisory_lock(function: "pg_advisory_xact_lock") do
+            previously_enqueued_at = BatchRecord.where(id: id).lock.pick(:enqueued_at) # this instance may be stale
+
             record.enqueued_at_will_change!
             record.jobs_finished_at_will_change! if GoodJob::BatchRecord.jobs_finished_at_migrated?
             record.finished_at_will_change!
+            record.discarded_at_will_change! if previously_enqueued_at # clear it even if this instance is stale
 
-            update_attributes = { enqueued_at: nil, discarded_at: nil, finished_at: nil }
-            update_attributes[:jobs_finished_at] = nil if GoodJob::BatchRecord.jobs_finished_at_migrated?
-            record.update!(**update_attributes)
+            record.enqueued_at = nil
+            record.finished_at = nil
+            record.jobs_finished_at = nil if GoodJob::BatchRecord.jobs_finished_at_migrated?
+            # Keep a discard that happened while the batch was being filled, before it was first enqueued.
+            record.discarded_at = nil if previously_enqueued_at
+            record.save!
           end
         end
       end
@@ -282,10 +288,11 @@ module GoodJob
         buffer = GoodJob::Adapter::InlineBuffer.capture do
           record.transaction do
             record.with_advisory_lock(function: "pg_advisory_xact_lock") do
-              record.update!(enqueued_at: Time.current)
+              record.enqueued_at = Time.current #: as ActiveSupport::TimeWithZone
+              record.save!
 
               # During inline execution, this could enqueue and execute further jobs
-              record._continue_discard_or_finish(lock: false)
+              record._continue_discard_or_finish(enqueued: true, lock: false)
             end
           end
         end
@@ -299,6 +306,10 @@ module GoodJob
     # Already-enqueued jobs (those with a +provider_job_id+, e.g. the currently
     # executing job passed as +self+ from within +perform+) are added by updating
     # their +batch_id+ directly rather than re-enqueueing them.
+    #
+    # Logs a warning when it moves a job that another worker is running, because that worker
+    # won't check this batch when the job finishes, and the batch may never finish.
+    # The check is best effort: it doesn't lock the jobs, so a worker can still start one unnoticed.
     # @param active_jobs Jobs to add to the batch.
     # @yield Enqueue jobs within the block to add them to the batch
     # @return Active jobs added to the batch
@@ -321,7 +332,9 @@ module GoodJob
         job_ids = persisted_jobs.map(&:provider_job_id)
         # Moving jobs out of a batch may remove its last unfinished jobs, so those
         # batches are re-evaluated below to let them finish and run their callbacks.
-        previous_batch_ids = GoodJob::Job.where(id: job_ids).where.not(batch_id: nil).where.not(batch_id: id).distinct.pluck(:batch_id)
+        moving_jobs = GoodJob::Job.where(id: job_ids).merge(GoodJob::Job.where(batch_id: nil).or(GoodJob::Job.where.not(batch_id: id)))
+                                  .select(:id, :job_class, :batch_id, :locked_by_id).to_a
+        previous_batch_ids = moving_jobs.filter_map(&:batch_id).uniq
 
         if CurrentThread.job && job_ids.include?(CurrentThread.job.id)
           CurrentThread.job.batch_id = id
@@ -332,6 +345,9 @@ module GoodJob
         end
 
         GoodJob::Job.where(id: other_job_ids).update_all(batch_id: id) if other_job_ids.any? # rubocop:disable Rails/SkipsModelValidations
+
+        running_jobs = moving_jobs.select { |job| job.locked_by_id && other_job_ids.include?(job.id) }
+        ActiveSupport::Notifications.instrument("move_running_jobs_to_batch.good_job", { batch_id: id, jobs: running_jobs }) if running_jobs.any?
 
         BatchRecord.where(id: previous_batch_ids).find_each(&:_continue_discard_or_finish) if previous_batch_ids.any?
       end
@@ -346,15 +362,13 @@ module GoodJob
         buffer = GoodJob::Adapter::InlineBuffer.capture do
           record.transaction do
             record.with_advisory_lock(function: "pg_advisory_xact_lock") do
-              update_attributes = { discarded_at: nil, finished_at: nil }
-              update_attributes[:jobs_finished_at] = nil if GoodJob::BatchRecord.jobs_finished_at_migrated?
-              record.update!(update_attributes)
+              record.jobs.discarded.each(&:_retry_job)
 
-              discarded_jobs = record.jobs.discarded
-              Job.defer_after_commit_maybe(discarded_jobs) do
-                discarded_jobs.each(&:retry_job)
-                record._continue_discard_or_finish(lock: false)
-              end
+              # Write the columns even if this instance is stale and they already look nil.
+              record.jobs_finished_at_will_change! if GoodJob::BatchRecord.jobs_finished_at_migrated?
+              record.finished_at_will_change!
+              record._reopen_after_retry
+              record._continue_discard_or_finish(lock: false)
             end
           end
         end
