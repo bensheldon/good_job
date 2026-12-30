@@ -299,7 +299,7 @@ describe 'Jobs', :js, :without_executor do
     end
 
     it 'does not check a different job when the browser goes back to a list that has changed' do
-      # The browser must request the list again, not show a copy that it kept
+      # Chrome requests the list again only if the response has no-store and a cookie changes before the browser goes back
       allow_any_instance_of(GoodJob::JobsController).to receive(:index).and_wrap_original do |original, *args|
         original.receiver.response.headers["Cache-Control"] = "no-store"
         original.call(*args)
@@ -311,6 +311,7 @@ describe 'Jobs', :js, :without_executor do
 
       visit good_job.processes_path
       wait_for_turbo_load
+      page.execute_script("document.cookie = 'changed=1'")
       new_job = ExampleJob.set(wait: 10.minutes).perform_later
 
       page.go_back
