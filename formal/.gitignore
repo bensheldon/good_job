@@ -1,0 +1,3 @@
+# Trace files that a model checker writes when a hand-run check finds a violation
+*_TTrace_*
+states/

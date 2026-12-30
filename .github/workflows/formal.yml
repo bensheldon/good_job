@@ -1,0 +1,79 @@
+name: Formal specifications
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+jobs:
+  check:
+    name: Check every specification against its properties
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@v1
+
+      - name: Restore the model checkers
+        uses: actions/cache@v6
+        with:
+          path: tmp/formal
+          key: formal-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bin/formal') }}
+
+      # The specifications are written in PlusCal, and the checker runs the TLA+ that
+      # was translated from it. TLC's parser fails this step if an algorithm
+      # was edited and not translated again. It needs Java, which the runner has.
+      - name: Check that every PlusCal algorithm is translated
+        run: bin/formal translations
+
+      # Manyan, a model checker, checks each property of each specification in
+      # every model. A model is a specification with values for its constants.
+      - name: Check every specification against its properties
+        run: bin/formal check
+
+  replay:
+    name: Check the real code against the specifications
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      PGHOST: localhost
+      PGUSER: good_job
+      RAILS_ENV: test
+      BUNDLE_JOBS: 4
+      BUNDLE_RETRY: 3
+      BUNDLE_PATH: vendor/bundle
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: good_job
+          POSTGRES_DB: good_job_test
+          POSTGRES_PASSWORD: ""
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: [ "5432:5432" ]
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          bundler-cache: true
+          rubygems: latest
+
+      - name: Set up the database
+        run: bin/rails db:test:prepare
+
+      # The RSpec files under formal/ say how the real code should behave. An example
+      # that is tagged with a gap from formal/gaps.yml is expected to fail. This
+      # step fails if an example fails that no gap covers, and if an example
+      # passes while its gap is still declared.
+      - name: Run the RSpec files
+        run: bin/formal replay
