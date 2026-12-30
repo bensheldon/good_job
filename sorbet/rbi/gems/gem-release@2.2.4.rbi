@@ -29,8 +29,6 @@ class Gem::Release::Cmds::Base < ::Struct
   extend ::Gem::Release::Registry::ClassMethods
   extend ::Gem::Release::Helper::String
 
-  # @return [Base] a new instance of Base
-  #
   # pkg:gem/gem-release#lib/gem/release/cmds/base.rb:80
   def initialize(context, args, opts); end
 
@@ -40,8 +38,6 @@ class Gem::Release::Cmds::Base < ::Struct
   # pkg:gem/gem-release#lib/gem/release/cmds/base.rb:115
   def defaults; end
 
-  # Returns the value of attribute gem.
-  #
   # pkg:gem/gem-release#lib/gem/release/cmds/base.rb:78
   def gem; end
 
@@ -51,20 +47,12 @@ class Gem::Release::Cmds::Base < ::Struct
   # pkg:gem/gem-release#lib/gem/release/cmds/base.rb:92
   def in_gem_dirs; end
 
-  # Returns the value of attribute opts
-  #
-  # @return [Object] the current value of opts
-  #
   # pkg:gem/gem-release#lib/gem/release/cmds/base.rb:107
   def opts; end
 
-  # @return [Boolean]
-  #
   # pkg:gem/gem-release#lib/gem/release/cmds/base.rb:99
   def pretend?; end
 
-  # @return [Boolean]
-  #
   # pkg:gem/gem-release#lib/gem/release/cmds/base.rb:103
   def quiet?; end
 
@@ -84,8 +72,6 @@ class Gem::Release::Cmds::Base < ::Struct
     # pkg:gem/gem-release#lib/gem/release/cmds/base.rb:55
     def description(description = T.unsafe(nil)); end
 
-    # @private
-    #
     # pkg:gem/gem-release#lib/gem/release/cmds/base.rb:15
     def inherited(cmd); end
 
@@ -187,8 +173,6 @@ class Gem::Release::Cmds::Bump < ::Gem::Release::Cmds::Base
   # pkg:gem/gem-release#lib/gem/release/cmds/bump.rb:177
   def push; end
 
-  # @return [Boolean]
-  #
   # pkg:gem/gem-release#lib/gem/release/cmds/bump.rb:212
   def push?; end
 
@@ -277,8 +261,6 @@ class Gem::Release::Cmds::Github < ::Gem::Release::Cmds::Base
   # pkg:gem/gem-release#lib/gem/release/cmds/github.rb:57
   def tag_name; end
 
-  # @return [Boolean]
-  #
   # pkg:gem/gem-release#lib/gem/release/cmds/github.rb:38
   def tagged?; end
 
@@ -348,10 +330,6 @@ class Gem::Release::Cmds::Runner < ::Struct
 
   private
 
-  # Returns the value of attribute args
-  #
-  # @return [Object] the current value of args
-  #
   # pkg:gem/gem-release#lib/gem/release/cmds/runner.rb:26
   def args; end
 
@@ -361,20 +339,12 @@ class Gem::Release::Cmds::Runner < ::Struct
   # pkg:gem/gem-release#lib/gem/release/cmds/runner.rb:22
   def const; end
 
-  # Returns the value of attribute context
-  #
-  # @return [Object] the current value of context
-  #
   # pkg:gem/gem-release#lib/gem/release/cmds/runner.rb:38
   def context; end
 
   # pkg:gem/gem-release#lib/gem/release/cmds/runner.rb:42
   def except(hash, *keys); end
 
-  # Returns the value of attribute opts
-  #
-  # @return [Object] the current value of opts
-  #
   # pkg:gem/gem-release#lib/gem/release/cmds/runner.rb:30
   def opts; end
 
@@ -392,16 +362,12 @@ class Gem::Release::Cmds::Tag < ::Gem::Release::Cmds::Base
 
   private
 
-  # @return [Boolean]
-  #
   # pkg:gem/gem-release#lib/gem/release/cmds/tag.rb:85
   def exists?; end
 
   # pkg:gem/gem-release#lib/gem/release/cmds/tag.rb:93
   def push; end
 
-  # @return [Boolean]
-  #
   # pkg:gem/gem-release#lib/gem/release/cmds/tag.rb:101
   def push?; end
 
@@ -440,8 +406,6 @@ Gem::Release::Cmds::Tag::MSGS = T.let(T.unsafe(nil), Hash)
 class Gem::Release::Config
   include ::Gem::Release::Helper::Hash
 
-  # @return [Config] a new instance of Config
-  #
   # pkg:gem/gem-release#lib/gem/release/config.rb:14
   def initialize; end
 
@@ -454,8 +418,6 @@ class Gem::Release::Config
   # pkg:gem/gem-release#lib/gem/release/config.rb:22
   def for(key); end
 
-  # Returns the value of attribute opts.
-  #
   # pkg:gem/gem-release#lib/gem/release/config.rb:10
   def opts; end
 
@@ -523,50 +485,30 @@ Gem::Release::Config::SOURCES = T.let(T.unsafe(nil), Array)
 
 # pkg:gem/gem-release#lib/gem/release/context/github.rb:7
 class Gem::Release::Context
-  # @return [Context] a new instance of Context
-  #
   # pkg:gem/gem-release#lib/gem/release/context.rb:11
   def initialize(*args); end
 
   # pkg:gem/gem-release#lib/gem/release/context.rb:38
   def abort(str); end
 
-  # Returns the value of attribute config.
-  #
   # pkg:gem/gem-release#lib/gem/release/context.rb:9
   def config; end
 
-  # Sets the attribute config
-  #
-  # @param value the value to set the attribute config to.
-  #
   # pkg:gem/gem-release#lib/gem/release/context.rb:9
   def config=(_arg0); end
 
-  # Returns the value of attribute gem.
-  #
   # pkg:gem/gem-release#lib/gem/release/context.rb:9
   def gem; end
 
-  # Sets the attribute gem
-  #
-  # @param value the value to set the attribute gem to.
-  #
   # pkg:gem/gem-release#lib/gem/release/context.rb:9
   def gem=(_arg0); end
 
   # pkg:gem/gem-release#lib/gem/release/context.rb:24
   def gem_cmd(cmd, *args); end
 
-  # Returns the value of attribute git.
-  #
   # pkg:gem/gem-release#lib/gem/release/context.rb:9
   def git; end
 
-  # Sets the attribute git
-  #
-  # @param value the value to set the attribute git to.
-  #
   # pkg:gem/gem-release#lib/gem/release/context.rb:9
   def git=(_arg0); end
 
@@ -579,36 +521,24 @@ class Gem::Release::Context
   # pkg:gem/gem-release#lib/gem/release/context.rb:20
   def run(cmd); end
 
-  # Returns the value of attribute ui.
-  #
   # pkg:gem/gem-release#lib/gem/release/context.rb:9
   def ui; end
 
-  # Sets the attribute ui
-  #
-  # @param value the value to set the attribute ui to.
-  #
   # pkg:gem/gem-release#lib/gem/release/context.rb:9
   def ui=(_arg0); end
 end
 
 # pkg:gem/gem-release#lib/gem/release/context/gem.rb:6
 class Gem::Release::Context::Gem
-  # @return [Gem] a new instance of Gem
-  #
   # pkg:gem/gem-release#lib/gem/release/context/gem.rb:9
   def initialize(name); end
 
   # pkg:gem/gem-release#lib/gem/release/context/gem.rb:18
   def filename; end
 
-  # Returns the value of attribute name.
-  #
   # pkg:gem/gem-release#lib/gem/release/context/gem.rb:7
   def name; end
 
-  # Returns the value of attribute spec.
-  #
   # pkg:gem/gem-release#lib/gem/release/context/gem.rb:7
   def spec; end
 
@@ -621,18 +551,12 @@ end
 
 # pkg:gem/gem-release#lib/gem/release/context/gemspec.rb:4
 class Gem::Release::Context::Gemspec < ::Struct
-  # @return [Gemspec] a new instance of Gemspec
-  #
   # pkg:gem/gem-release#lib/gem/release/context/gemspec.rb:7
-  def initialize(*_arg0); end
+  def initialize(*); end
 
-  # @return [Boolean]
-  #
   # pkg:gem/gem-release#lib/gem/release/context/gemspec.rb:12
   def exists?; end
 
-  # Returns the value of attribute filename.
-  #
   # pkg:gem/gem-release#lib/gem/release/context/gemspec.rb:5
   def filename; end
 
@@ -662,8 +586,6 @@ end
 
 # pkg:gem/gem-release#lib/gem/release/context/git.rb:4
 class Gem::Release::Context::Git
-  # @return [Boolean]
-  #
   # pkg:gem/gem-release#lib/gem/release/context/git.rb:5
   def clean?; end
 
@@ -687,23 +609,15 @@ end
 class Gem::Release::Context::Github
   include ::Gem::Release::Helper::Http
 
-  # @return [Github] a new instance of Github
-  #
   # pkg:gem/gem-release#lib/gem/release/context/github.rb:19
   def initialize(repo, data); end
 
-  # Returns the value of attribute data.
-  #
   # pkg:gem/gem-release#lib/gem/release/context/github.rb:17
   def data; end
 
-  # @raise [Abort]
-  #
   # pkg:gem/gem-release#lib/gem/release/context/github.rb:24
   def release; end
 
-  # Returns the value of attribute repo.
-  #
   # pkg:gem/gem-release#lib/gem/release/context/github.rb:17
   def repo; end
 
@@ -715,8 +629,6 @@ class Gem::Release::Context::Github
   # pkg:gem/gem-release#lib/gem/release/context/github.rb:48
   def headers; end
 
-  # @return [Boolean]
-  #
   # pkg:gem/gem-release#lib/gem/release/context/github.rb:56
   def pre?(version); end
 
@@ -804,10 +716,6 @@ class Gem::Release::Context::Ui::Base < ::Struct
   # pkg:gem/gem-release#lib/gem/release/context/ui.rb:17
   def stdout; end
 
-  # Sets the attribute stdout
-  #
-  # @param value the value to set the attribute stdout to.
-  #
   # pkg:gem/gem-release#lib/gem/release/context/ui.rb:15
   def stdout=(_arg0); end
 end
@@ -827,7 +735,7 @@ class Gem::Release::Context::Ui::Pipe < ::Gem::Release::Context::Ui::Base
   def announce(msg, args = T.unsafe(nil), _ = T.unsafe(nil)); end
 
   # pkg:gem/gem-release#lib/gem/release/context/ui.rb:34
-  def cmd(*_arg0); end
+  def cmd(*); end
 
   # pkg:gem/gem-release#lib/gem/release/context/ui.rb:28
   def error(msg, args = T.unsafe(nil), _ = T.unsafe(nil)); end
@@ -839,7 +747,7 @@ class Gem::Release::Context::Ui::Pipe < ::Gem::Release::Context::Ui::Base
   def notice(msg, args = T.unsafe(nil), _ = T.unsafe(nil)); end
 
   # pkg:gem/gem-release#lib/gem/release/context/ui.rb:34
-  def success(*_arg0); end
+  def success(*); end
 
   # pkg:gem/gem-release#lib/gem/release/context/ui.rb:28
   def warn(msg, args = T.unsafe(nil), _ = T.unsafe(nil)); end
@@ -856,25 +764,25 @@ end
 # pkg:gem/gem-release#lib/gem/release/context/ui.rb:50
 class Gem::Release::Context::Ui::Quiet < ::Gem::Release::Context::Ui::Base
   # pkg:gem/gem-release#lib/gem/release/context/ui.rb:52
-  def announce(*_arg0); end
+  def announce(*); end
 
   # pkg:gem/gem-release#lib/gem/release/context/ui.rb:52
-  def cmd(*_arg0); end
+  def cmd(*); end
 
   # pkg:gem/gem-release#lib/gem/release/context/ui.rb:52
-  def error(*_arg0); end
+  def error(*); end
 
   # pkg:gem/gem-release#lib/gem/release/context/ui.rb:52
-  def info(*_arg0); end
+  def info(*); end
 
   # pkg:gem/gem-release#lib/gem/release/context/ui.rb:52
-  def notice(*_arg0); end
+  def notice(*); end
 
   # pkg:gem/gem-release#lib/gem/release/context/ui.rb:52
-  def success(*_arg0); end
+  def success(*); end
 
   # pkg:gem/gem-release#lib/gem/release/context/ui.rb:52
-  def warn(*_arg0); end
+  def warn(*); end
 end
 
 # pkg:gem/gem-release#lib/gem/release/context/ui.rb:71
@@ -974,64 +882,36 @@ module Gem::Release::Files; end
 
 # pkg:gem/gem-release#lib/gem/release/files/template/context.rb:4
 class Gem::Release::Files::Template
-  # @return [Template] a new instance of Template
-  #
   # pkg:gem/gem-release#lib/gem/release/files/template.rb:21
   def initialize(source, target, data, opts); end
 
-  # Returns the value of attribute data.
-  #
   # pkg:gem/gem-release#lib/gem/release/files/template.rb:19
   def data; end
 
-  # Sets the attribute data
-  #
-  # @param value the value to set the attribute data to.
-  #
   # pkg:gem/gem-release#lib/gem/release/files/template.rb:19
   def data=(_arg0); end
 
-  # @return [Boolean]
-  #
   # pkg:gem/gem-release#lib/gem/release/files/template.rb:43
   def exists?; end
 
   # pkg:gem/gem-release#lib/gem/release/files/template.rb:30
   def filename; end
 
-  # Returns the value of attribute opts.
-  #
   # pkg:gem/gem-release#lib/gem/release/files/template.rb:19
   def opts; end
 
-  # Sets the attribute opts
-  #
-  # @param value the value to set the attribute opts to.
-  #
   # pkg:gem/gem-release#lib/gem/release/files/template.rb:19
   def opts=(_arg0); end
 
-  # Returns the value of attribute source.
-  #
   # pkg:gem/gem-release#lib/gem/release/files/template.rb:19
   def source; end
 
-  # Sets the attribute source
-  #
-  # @param value the value to set the attribute source to.
-  #
   # pkg:gem/gem-release#lib/gem/release/files/template.rb:19
   def source=(_arg0); end
 
-  # Returns the value of attribute target.
-  #
   # pkg:gem/gem-release#lib/gem/release/files/template.rb:19
   def target; end
 
-  # Sets the attribute target
-  #
-  # @param value the value to set the attribute target to.
-  #
   # pkg:gem/gem-release#lib/gem/release/files/template.rb:19
   def target=(_arg0); end
 
@@ -1120,31 +1000,21 @@ Gem::Release::Files::Templates::EXECUTABLE = T.let(T.unsafe(nil), Array)
 
 # pkg:gem/gem-release#lib/gem/release/files/templates/group.rb:5
 class Gem::Release::Files::Templates::Group
-  # @return [Group] a new instance of Group
-  #
   # pkg:gem/gem-release#lib/gem/release/files/templates/group.rb:8
   def initialize(groups, data, sources, files); end
 
   # pkg:gem/gem-release#lib/gem/release/files/templates/group.rb:15
   def all; end
 
-  # Returns the value of attribute data.
-  #
   # pkg:gem/gem-release#lib/gem/release/files/templates/group.rb:6
   def data; end
 
-  # Returns the value of attribute files.
-  #
   # pkg:gem/gem-release#lib/gem/release/files/templates/group.rb:6
   def files; end
 
-  # Returns the value of attribute groups.
-  #
   # pkg:gem/gem-release#lib/gem/release/files/templates/group.rb:6
   def groups; end
 
-  # Returns the value of attribute sources.
-  #
   # pkg:gem/gem-release#lib/gem/release/files/templates/group.rb:6
   def sources; end
 
@@ -1171,8 +1041,6 @@ class Gem::Release::Files::Version < ::Struct
   # pkg:gem/gem-release#lib/gem/release/files/version.rb:17
   def bump; end
 
-  # @return [Boolean]
-  #
   # pkg:gem/gem-release#lib/gem/release/files/version.rb:13
   def exists?; end
 
@@ -1196,15 +1064,9 @@ class Gem::Release::Files::Version < ::Struct
   # pkg:gem/gem-release#lib/gem/release/files/version.rb:58
   def content; end
 
-  # Returns the value of attribute name
-  #
-  # @return [Object] the current value of name
-  #
   # pkg:gem/gem-release#lib/gem/release/files/version.rb:70
   def name; end
 
-  # @raise [Abort]
-  #
   # pkg:gem/gem-release#lib/gem/release/files/version.rb:46
   def not_found; end
 
@@ -1250,13 +1112,13 @@ module Gem::Release::Helper
   def error(msg, *args); end
 
   # pkg:gem/gem-release#lib/gem/release/helper.rb:7
-  def gem(*_arg0, **_arg1, &_arg2); end
+  def gem(*, **, &); end
 
   # pkg:gem/gem-release#lib/gem/release/helper.rb:24
   def gem_cmd(cmd, *args); end
 
   # pkg:gem/gem-release#lib/gem/release/helper.rb:7
-  def git(*_arg0, **_arg1, &_arg2); end
+  def git(*, **, &); end
 
   # pkg:gem/gem-release#lib/gem/release/helper.rb:31
   def info(msg, *args); end
@@ -1268,7 +1130,7 @@ module Gem::Release::Helper
   def run(cmd); end
 
   # pkg:gem/gem-release#lib/gem/release/helper.rb:7
-  def ui(*_arg0, **_arg1, &_arg2); end
+  def ui(*, **, &); end
 
   # pkg:gem/gem-release#lib/gem/release/helper.rb:31
   def warn(msg, *args); end
@@ -1351,8 +1213,6 @@ module Gem::Release::Registry
   mixes_in_class_methods ::Gem::Release::Registry::ClassMethods
 
   class << self
-    # @private
-    #
     # pkg:gem/gem-release#lib/gem/release/support/registry.rb:5
     def included(const); end
   end
@@ -1369,8 +1229,6 @@ module Gem::Release::Registry::ClassMethods
   # pkg:gem/gem-release#lib/gem/release/support/registry.rb:41
   def registry; end
 
-  # Returns the value of attribute registry_key.
-  #
   # pkg:gem/gem-release#lib/gem/release/support/registry.rb:30
   def registry_key; end
 
@@ -1413,25 +1271,17 @@ class Gem::Release::Version::Number < ::Struct
   # pkg:gem/gem-release#lib/gem/release/version/number.rb:10
   def bump; end
 
-  # @return [Boolean]
-  #
   # pkg:gem/gem-release#lib/gem/release/version/number.rb:18
   def pre?; end
 
   private
 
-  # @return [Boolean]
-  #
   # pkg:gem/gem-release#lib/gem/release/version/number.rb:72
   def fresh_pre_release?; end
 
-  # @return [Boolean]
-  #
   # pkg:gem/gem-release#lib/gem/release/version/number.rb:80
   def from_pre_release?; end
 
-  # @return [Boolean]
-  #
   # pkg:gem/gem-release#lib/gem/release/version/number.rb:76
   def from_release?; end
 
@@ -1450,8 +1300,6 @@ class Gem::Release::Version::Number < ::Struct
   # pkg:gem/gem-release#lib/gem/release/version/number.rb:59
   def num; end
 
-  # @raise [Abort]
-  #
   # pkg:gem/gem-release#lib/gem/release/version/number.rb:113
   def parse; end
 
@@ -1461,13 +1309,9 @@ class Gem::Release::Version::Number < ::Struct
   # pkg:gem/gem-release#lib/gem/release/version/number.rb:41
   def patch; end
 
-  # @return [Boolean]
-  #
   # pkg:gem/gem-release#lib/gem/release/version/number.rb:84
   def same_stage?; end
 
-  # @return [Boolean]
-  #
   # pkg:gem/gem-release#lib/gem/release/version/number.rb:24
   def specific?; end
 
@@ -1477,25 +1321,15 @@ class Gem::Release::Version::Number < ::Struct
   # pkg:gem/gem-release#lib/gem/release/version/number.rb:52
   def stage_delim; end
 
-  # Returns the value of attribute target
-  #
-  # @return [Object] the current value of target
-  #
   # pkg:gem/gem-release#lib/gem/release/version/number.rb:92
   def target; end
 
-  # @return [Boolean]
-  #
   # pkg:gem/gem-release#lib/gem/release/version/number.rb:64
   def to?(*targets); end
 
-  # @return [Boolean]
-  #
   # pkg:gem/gem-release#lib/gem/release/version/number.rb:68
   def to_release?; end
 
-  # @raise [Abort]
-  #
   # pkg:gem/gem-release#lib/gem/release/version/number.rb:96
   def validate_stage; end
 end

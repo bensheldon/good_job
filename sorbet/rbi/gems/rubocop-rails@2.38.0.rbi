@@ -9674,11 +9674,6 @@ end
 
 class RuboCop::Cop::Style::RedundantSelf < ::RuboCop::Cop::Base; end
 
-class RuboCop::Cop::Style::TrailingCommaInArguments < ::RuboCop::Cop::Base
-  include ::RuboCop::Cop::ConfigurableEnforcedStyle
-  include ::RuboCop::Cop::RangeHelp
-end
-
 # Common functionality for checking target rails version.
 #
 # pkg:gem/rubocop-rails#lib/rubocop/cop/mixin/target_rails_version.rb:6

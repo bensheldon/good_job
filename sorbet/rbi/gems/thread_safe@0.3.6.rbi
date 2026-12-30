@@ -22,8 +22,6 @@
 #
 # pkg:gem/thread_safe#lib/thread_safe/synchronized_delegator.rb:18
 class SynchronizedDelegator < ::SimpleDelegator
-  # @return [SynchronizedDelegator] a new instance of SynchronizedDelegator
-  #
   # pkg:gem/thread_safe#lib/thread_safe/synchronized_delegator.rb:28
   def initialize(obj); end
 
@@ -45,6 +43,8 @@ module ThreadSafe; end
 # ensuring only one thread can be reading or writing
 # at a time. This includes iteration methods like
 # #each.
+# Because MRI never runs code in parallel, the existing
+# non-thread-safe structures should usually work fine.
 #
 # pkg:gem/thread_safe#lib/thread_safe.rb:34
 ThreadSafe::Array = Array
@@ -232,8 +232,6 @@ ThreadSafe::Array = Array
 class ThreadSafe::AtomicReferenceCacheBackend
   extend ::ThreadSafe::Util::Volatile
 
-  # @return [AtomicReferenceCacheBackend] a new instance of AtomicReferenceCacheBackend
-  #
   # pkg:gem/thread_safe#lib/thread_safe/atomic_reference_cache_backend.rb:357
   def initialize(options = T.unsafe(nil)); end
 
@@ -266,21 +264,15 @@ class ThreadSafe::AtomicReferenceCacheBackend
   # pkg:gem/thread_safe#lib/thread_safe/atomic_reference_cache_backend.rb:493
   def each_pair; end
 
-  # @return [Boolean]
-  #
   # pkg:gem/thread_safe#lib/thread_safe/atomic_reference_cache_backend.rb:524
   def empty?; end
 
-  # internalPut in the original CHMV8
-  #
   # pkg:gem/thread_safe#lib/thread_safe/atomic_reference_cache_backend.rb:460
   def get_and_set(key, value); end
 
   # pkg:gem/thread_safe#lib/thread_safe/atomic_reference_cache_backend.rb:364
   def get_or_default(key, else_value = T.unsafe(nil)); end
 
-  # @return [Boolean]
-  #
   # pkg:gem/thread_safe#lib/thread_safe/atomic_reference_cache_backend.rb:386
   def key?(key); end
 
@@ -418,28 +410,18 @@ class ThreadSafe::AtomicReferenceCacheBackend::Node
   include ::ThreadSafe::Util::CheapLockable
   extend ::ThreadSafe::Util::Volatile
 
-  # @return [Node] a new instance of Node
-  #
   # pkg:gem/thread_safe#lib/thread_safe/atomic_reference_cache_backend.rb:243
   def initialize(hash, key, value, next_node = T.unsafe(nil)); end
 
-  # Returns the value of attribute key.
-  #
   # pkg:gem/thread_safe#lib/thread_safe/atomic_reference_cache_backend.rb:241
   def key; end
 
-  # @return [Boolean]
-  #
   # pkg:gem/thread_safe#lib/thread_safe/atomic_reference_cache_backend.rb:281
   def key?(key); end
 
-  # @return [Boolean]
-  #
   # pkg:gem/thread_safe#lib/thread_safe/atomic_reference_cache_backend.rb:303
   def locked?; end
 
-  # @return [Boolean]
-  #
   # pkg:gem/thread_safe#lib/thread_safe/atomic_reference_cache_backend.rb:285
   def matches?(key, hash); end
 
@@ -471,32 +453,33 @@ class ThreadSafe::AtomicReferenceCacheBackend::Node
   def force_aquire_lock(table, i); end
 
   class << self
-    # @return [Boolean]
-    #
     # pkg:gem/thread_safe#lib/thread_safe/atomic_reference_cache_backend.rb:326
     def locked_hash?(hash); end
   end
 end
 
-# usable bits of normal node hash
+# both bits set/tested together
 #
 # pkg:gem/thread_safe#lib/thread_safe/atomic_reference_cache_backend.rb:237
 ThreadSafe::AtomicReferenceCacheBackend::Node::HASH_BITS = T.let(T.unsafe(nil), Integer)
 
-# set/tested only as a bit
+# hash field for forwarding nodes
 #
 # pkg:gem/thread_safe#lib/thread_safe/atomic_reference_cache_backend.rb:235
 ThreadSafe::AtomicReferenceCacheBackend::Node::LOCKED = T.let(T.unsafe(nil), Integer)
 
+# need 2 bits for ourselves
 # Encodings for special uses of Node hash fields. See above for explanation.
 #
 # pkg:gem/thread_safe#lib/thread_safe/atomic_reference_cache_backend.rb:234
 ThreadSafe::AtomicReferenceCacheBackend::Node::MOVED = T.let(T.unsafe(nil), Integer)
 
+# usable bits of normal node hash
+#
 # pkg:gem/thread_safe#lib/thread_safe/atomic_reference_cache_backend.rb:239
 ThreadSafe::AtomicReferenceCacheBackend::Node::SPIN_LOCK_ATTEMPTS = T.let(T.unsafe(nil), Integer)
 
-# both bits set/tested together
+# set/tested only as a bit
 #
 # pkg:gem/thread_safe#lib/thread_safe/atomic_reference_cache_backend.rb:236
 ThreadSafe::AtomicReferenceCacheBackend::Node::WAITING = T.let(T.unsafe(nil), Integer)
@@ -528,8 +511,6 @@ ThreadSafe::AtomicReferenceCacheBackend::WAITING = T.let(T.unsafe(nil), Integer)
 
 # pkg:gem/thread_safe#lib/thread_safe/cache.rb:23
 class ThreadSafe::Cache < ::ThreadSafe::MriCacheBackend
-  # @return [Cache] a new instance of Cache
-  #
   # pkg:gem/thread_safe#lib/thread_safe/cache.rb:24
   def initialize(options = T.unsafe(nil), &block); end
 
@@ -542,8 +523,6 @@ class ThreadSafe::Cache < ::ThreadSafe::MriCacheBackend
   # pkg:gem/thread_safe#lib/thread_safe/cache.rb:102
   def each_value; end
 
-  # @return [Boolean]
-  #
   # pkg:gem/thread_safe#lib/thread_safe/cache.rb:112
   def empty?; end
 
@@ -562,8 +541,6 @@ class ThreadSafe::Cache < ::ThreadSafe::MriCacheBackend
   # pkg:gem/thread_safe#lib/thread_safe/cache.rb:86
   def keys; end
 
-  # @raise [TypeError]
-  #
   # pkg:gem/thread_safe#lib/thread_safe/cache.rb:123
   def marshal_dump; end
 
@@ -587,8 +564,6 @@ class ThreadSafe::Cache < ::ThreadSafe::MriCacheBackend
   # pkg:gem/thread_safe#lib/thread_safe/cache.rb:147
   def populate_from(hash); end
 
-  # @raise [KeyError]
-  #
   # pkg:gem/thread_safe#lib/thread_safe/cache.rb:138
   def raise_fetch_no_key; end
 
@@ -667,8 +642,6 @@ class ThreadSafe::NonConcurrentCacheBackend
   # SynchronizedCacheBackend which uses a non-reentrant mutex for perfomance
   # reasons.
   #
-  # @return [NonConcurrentCacheBackend] a new instance of NonConcurrentCacheBackend
-  #
   # pkg:gem/thread_safe#lib/thread_safe/non_concurrent_cache_backend.rb:7
   def initialize(options = T.unsafe(nil)); end
 
@@ -705,8 +678,6 @@ class ThreadSafe::NonConcurrentCacheBackend
   # pkg:gem/thread_safe#lib/thread_safe/non_concurrent_cache_backend.rb:104
   def get_or_default(key, default_value); end
 
-  # @return [Boolean]
-  #
   # pkg:gem/thread_safe#lib/thread_safe/non_concurrent_cache_backend.rb:67
   def key?(key); end
 
@@ -722,8 +693,6 @@ class ThreadSafe::NonConcurrentCacheBackend
   # pkg:gem/thread_safe#lib/thread_safe/non_concurrent_cache_backend.rb:100
   def size; end
 
-  # @return [Boolean]
-  #
   # pkg:gem/thread_safe#lib/thread_safe/non_concurrent_cache_backend.rb:71
   def value?(value); end
 
@@ -741,8 +710,6 @@ class ThreadSafe::NonConcurrentCacheBackend
   # pkg:gem/thread_safe#lib/thread_safe/non_concurrent_cache_backend.rb:112
   def initialize_copy(other); end
 
-  # @return [Boolean]
-  #
   # pkg:gem/thread_safe#lib/thread_safe/non_concurrent_cache_backend.rb:122
   def pair?(key, expected_value); end
 
@@ -802,8 +769,6 @@ end
 # pkg:gem/thread_safe#lib/thread_safe/util/atomic_reference.rb:3
 ThreadSafe::Util::AtomicReference = ThreadSafe::Util::FullLockingAtomicReference
 
-# is there a way to determine this?
-#
 # pkg:gem/thread_safe#lib/thread_safe/util.rb:5
 ThreadSafe::Util::CPU_COUNT = T.let(T.unsafe(nil), Integer)
 
@@ -839,6 +804,7 @@ module ThreadSafe::Util::CheapLockable
   # pkg:gem/thread_safe#lib/thread_safe/util/cheap_lockable.rb:98
   def cheap_broadcast; end
 
+  # Making use of the Rubinius' ability to lock via object headers to avoid the overhead of the extra Mutex objects.
   # Non-reentrant Mutex#syncrhonize
   #
   # pkg:gem/thread_safe#lib/thread_safe/util/cheap_lockable.rb:84
@@ -880,9 +846,6 @@ ThreadSafe::Util::MAX_INT = T.let(T.unsafe(nil), Integer)
 
 # pkg:gem/thread_safe#lib/thread_safe/util/power_of_two_tuple.rb:3
 class ThreadSafe::Util::PowerOfTwoTuple < ::ThreadSafe::Util::VolatileTuple
-  # @raise [ArgumentError]
-  # @return [PowerOfTwoTuple] a new instance of PowerOfTwoTuple
-  #
   # pkg:gem/thread_safe#lib/thread_safe/util/power_of_two_tuple.rb:4
   def initialize(size); end
 
@@ -965,11 +928,11 @@ end
 class ThreadSafe::Util::Striped64
   extend ::ThreadSafe::Util::Volatile
 
-  # @return [Striped64] a new instance of Striped64
-  #
   # pkg:gem/thread_safe#lib/thread_safe/util/striped64.rb:89
   def initialize; end
 
+  # Spinlock (locked via CAS) used when resizing and/or creating Cells.
+  #
   # pkg:gem/thread_safe#lib/thread_safe/util/striped64.rb:87
   def busy?; end
 
@@ -998,8 +961,6 @@ class ThreadSafe::Util::Striped64
   # pkg:gem/thread_safe#lib/thread_safe/util/striped64.rb:192
   def expand_table_unless_stale(current_cells); end
 
-  # @return [Boolean]
-  #
   # pkg:gem/thread_safe#lib/thread_safe/util/striped64.rb:176
   def free?; end
 
@@ -1092,8 +1053,6 @@ end
 class ThreadSafe::Util::VolatileTuple
   include ::Enumerable
 
-  # @return [VolatileTuple] a new instance of VolatileTuple
-  #
   # pkg:gem/thread_safe#lib/thread_safe/util/volatile_tuple.rb:15
   def initialize(size); end
 
@@ -1140,6 +1099,7 @@ module ThreadSafe::Util::XorShiftRandom
   # pkg:gem/thread_safe#lib/thread_safe/util/xor_shift_random.rb:19
   def get; end
 
+  # using the "yˆ=y>>a; yˆ=y<<b; yˆ=y>>c;" transform with the (a,b,c) tuple with values (3,1,14) to minimise Bignum overflows
   # using the "yˆ=y>>a; yˆ=y<<b; yˆ=y>>c;" transform with the (a,b,c) tuple with values (1,1,54) to minimise Bignum overflows
   #
   # pkg:gem/thread_safe#lib/thread_safe/util/xor_shift_random.rb:33
@@ -1153,7 +1113,6 @@ ThreadSafe::Util::XorShiftRandom::MAX_XOR_SHIFTABLE_INT = T.let(T.unsafe(nil), I
 ThreadSafe::VERSION = T.let(T.unsafe(nil), String)
 
 # NOTE: <= 0.2.0 used Threadsafe::VERSION
-#
 # @private
 #
 # pkg:gem/thread_safe#lib/thread_safe/version.rb:7

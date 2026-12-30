@@ -13,8 +13,6 @@ class Rails::Application < ::Rails::Engine
   # Called from asset helpers to alert you if you reference an asset URL that
   # isn't precompiled and hence won't be available in production.
   #
-  # @return [Boolean]
-  #
   # pkg:gem/sprockets-rails#lib/sprockets/railtie.rb:38
   def asset_precompiled?(logical_path); end
 
@@ -105,8 +103,6 @@ module Sprockets::Rails::Context
   def compute_asset_path(path, options = T.unsafe(nil)); end
 
   class << self
-    # @private
-    #
     # pkg:gem/sprockets-rails#lib/sprockets/rails/context.rb:10
     def included(klass); end
   end
@@ -208,8 +204,6 @@ module Sprockets::Rails::Helper
   # doesn't bleed into the tag attributes, but also check its value if
   # it's boolean-ish.
   #
-  # @return [Boolean]
-  #
   # pkg:gem/sprockets-rails#lib/sprockets/rails/helper.rb:197
   def compute_integrity?(options); end
 
@@ -232,8 +226,6 @@ module Sprockets::Rails::Helper
   # Enable split asset debugging. Eventually will be deprecated
   # and replaced by source maps in Sprockets 3.x.
   #
-  # @return [Boolean]
-  #
   # pkg:gem/sprockets-rails#lib/sprockets/rails/helper.rb:217
   def request_debug_assets?; end
 
@@ -245,19 +237,13 @@ module Sprockets::Rails::Helper
   # Only serve integrity metadata for HTTPS requests:
   #   http://www.w3.org/TR/SRI/#non-secure-contexts-remain-non-secure
   #
-  # @return [Boolean]
-  #
   # pkg:gem/sprockets-rails#lib/sprockets/rails/helper.rb:211
   def secure_subresource_integrity_context?; end
 
   class << self
-    # @private
-    #
     # pkg:gem/sprockets-rails#lib/sprockets/rails/helper.rb:60
     def extended(obj); end
 
-    # @private
-    #
     # pkg:gem/sprockets-rails#lib/sprockets/rails/helper.rb:43
     def included(klass); end
   end
@@ -339,8 +325,6 @@ class Sprockets::Rails::Helper::AssetNotPrecompiled < ::StandardError; end
 class Sprockets::Rails::Helper::AssetNotPrecompiledError < ::Sprockets::Rails::Helper::AssetNotPrecompiled
   include ::Sprockets::Rails::Utils
 
-  # @return [AssetNotPrecompiledError] a new instance of AssetNotPrecompiledError
-  #
   # pkg:gem/sprockets-rails#lib/sprockets/rails/helper.rb:14
   def initialize(source); end
 end
@@ -361,9 +345,6 @@ end
 
 # pkg:gem/sprockets-rails#lib/sprockets/rails/helper.rb:314
 class Sprockets::Rails::HelperAssetResolvers::Environment
-  # @raise [ArgumentError]
-  # @return [Environment] a new instance of Environment
-  #
   # pkg:gem/sprockets-rails#lib/sprockets/rails/helper.rb:315
   def initialize(view); end
 
@@ -384,22 +365,15 @@ class Sprockets::Rails::HelperAssetResolvers::Environment
 
   private
 
-  # @return [Boolean]
-  #
   # pkg:gem/sprockets-rails#lib/sprockets/rails/helper.rb:366
   def precompiled?(path); end
 
-  # @raise [Helper::AssetNotPrecompiledError]
-  #
   # pkg:gem/sprockets-rails#lib/sprockets/rails/helper.rb:370
   def raise_unless_precompiled_asset(path); end
 end
 
 # pkg:gem/sprockets-rails#lib/sprockets/rails/helper.rb:280
 class Sprockets::Rails::HelperAssetResolvers::Manifest
-  # @raise [ArgumentError]
-  # @return [Manifest] a new instance of Manifest
-  #
   # pkg:gem/sprockets-rails#lib/sprockets/rails/helper.rb:281
   def initialize(view); end
 
@@ -426,8 +400,6 @@ class Sprockets::Rails::LoggerSilenceError < ::StandardError; end
 
 # pkg:gem/sprockets-rails#lib/sprockets/rails/quiet_assets.rb:5
 class Sprockets::Rails::QuietAssets
-  # @return [QuietAssets] a new instance of QuietAssets
-  #
   # pkg:gem/sprockets-rails#lib/sprockets/rails/quiet_assets.rb:6
   def initialize(app); end
 
@@ -436,21 +408,15 @@ class Sprockets::Rails::QuietAssets
 
   private
 
-  # @raise [LoggerSilenceError]
-  #
   # pkg:gem/sprockets-rails#lib/sprockets/rails/quiet_assets.rb:22
   def raise_logger_silence_error; end
 end
 
 # pkg:gem/sprockets-rails#lib/sprockets/rails/route_wrapper.rb:3
 module Sprockets::Rails::RouteWrapper
-  # @return [Boolean]
-  #
   # pkg:gem/sprockets-rails#lib/sprockets/rails/route_wrapper.rb:8
   def internal?; end
 
-  # @return [Boolean]
-  #
   # pkg:gem/sprockets-rails#lib/sprockets/rails/route_wrapper.rb:4
   def internal_assets_path?; end
 end
@@ -484,8 +450,6 @@ Sprockets::Rails::SourcemappingUrlProcessor::REGEX = T.let(T.unsafe(nil), Regexp
 
 # pkg:gem/sprockets-rails#lib/sprockets/rails/utils.rb:5
 module Sprockets::Rails::Utils
-  # @return [Boolean]
-  #
   # pkg:gem/sprockets-rails#lib/sprockets/rails/utils.rb:6
   def using_sprockets4?; end
 end
@@ -511,8 +475,6 @@ Sprockets::Railtie::LOOSE_APP_ASSETS = T.let(T.unsafe(nil), Proc)
 
 # pkg:gem/sprockets-rails#lib/sprockets/railtie.rb:63
 class Sprockets::Railtie::ManifestNeededError < ::StandardError
-  # @return [ManifestNeededError] a new instance of ManifestNeededError
-  #
   # pkg:gem/sprockets-rails#lib/sprockets/railtie.rb:64
   def initialize; end
 end

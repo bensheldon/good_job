@@ -480,8 +480,8 @@ class Console::Filter
     # pkg:gem/console#lib/console/filter.rb:35
     def [](**levels); end
 
-    # Define a method.
     # Define a method which can be shared between ractors.
+    # Define a method.
     #
     # pkg:gem/console#lib/console/filter.rb:17
     def define_immutable_method(name, &block); end

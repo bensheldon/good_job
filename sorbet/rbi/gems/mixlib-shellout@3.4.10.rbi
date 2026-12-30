@@ -65,8 +65,6 @@ class Mixlib::ShellOut
   #   cmd = Mixlib::ShellOut.new("apachectl", "start", :user => 'www', :env => nil, :cwd => '/tmp')
   #   cmd.run_command # etc.
   #
-  # @return [ShellOut] a new instance of ShellOut
-  #
   # pkg:gem/mixlib-shellout#lib/mixlib/shellout.rb:173
   def initialize(*command_args); end
 
@@ -95,15 +93,9 @@ class Mixlib::ShellOut
   # pkg:gem/mixlib-shellout#lib/mixlib/shellout.rb:55
   def cwd=(_arg0); end
 
-  # Returns the value of attribute domain.
-  #
   # pkg:gem/mixlib-shellout#lib/mixlib/shellout.rb:42
   def domain; end
 
-  # Sets the attribute domain
-  #
-  # @param value the value to set the attribute domain to.
-  #
   # pkg:gem/mixlib-shellout#lib/mixlib/shellout.rb:42
   def domain=(_arg0); end
 
@@ -142,8 +134,6 @@ class Mixlib::ShellOut
   # === Returns
   # +true+ if +exitstatus+ is not in the list of +valid_exit_codes+, false
   # otherwise.
-  #
-  # @return [Boolean]
   #
   # pkg:gem/mixlib-shellout#lib/mixlib/shellout.rb:285
   def error?; end
@@ -209,8 +199,6 @@ class Mixlib::ShellOut
   # is highly encouraged.
   # === Raises
   # ShellCommandFailed  always
-  #
-  # @raise [ShellCommandFailed]
   #
   # pkg:gem/mixlib-shellout#lib/mixlib/shellout.rb:306
   def invalid!(msg = T.unsafe(nil)); end
@@ -295,20 +283,12 @@ class Mixlib::ShellOut
   # pkg:gem/mixlib-shellout#lib/mixlib/shellout.rb:49
   def login=(_arg0); end
 
-  # Returns the value of attribute password.
-  #
   # pkg:gem/mixlib-shellout#lib/mixlib/shellout.rb:43
   def password; end
 
-  # Sets the attribute password
-  #
-  # @param value the value to set the attribute password to.
-  #
   # pkg:gem/mixlib-shellout#lib/mixlib/shellout.rb:43
   def password=(_arg0); end
 
-  # Returns the value of attribute process_status_pipe.
-  #
   # pkg:gem/mixlib-shellout#lib/mixlib/shellout.rb:111
   def process_status_pipe; end
 
@@ -327,15 +307,9 @@ class Mixlib::ShellOut
   # pkg:gem/mixlib-shellout#lib/mixlib/shellout.rb:271
   def run_command; end
 
-  # Returns the value of attribute sensitive.
-  #
   # pkg:gem/mixlib-shellout#lib/mixlib/shellout.rb:116
   def sensitive; end
 
-  # Sets the attribute sensitive
-  #
-  # @param value the value to set the attribute sensitive to.
-  #
   # pkg:gem/mixlib-shellout#lib/mixlib/shellout.rb:116
   def sensitive=(_arg0); end
 
@@ -350,13 +324,9 @@ class Mixlib::ShellOut
   # pkg:gem/mixlib-shellout#lib/mixlib/shellout.rb:105
   def stderr; end
 
-  # Returns the value of attribute stderr_pipe.
-  #
   # pkg:gem/mixlib-shellout#lib/mixlib/shellout.rb:111
   def stderr_pipe; end
 
-  # Returns the value of attribute stdin_pipe.
-  #
   # pkg:gem/mixlib-shellout#lib/mixlib/shellout.rb:111
   def stdin_pipe; end
 
@@ -365,11 +335,12 @@ class Mixlib::ShellOut
   # pkg:gem/mixlib-shellout#lib/mixlib/shellout.rb:102
   def stdout; end
 
-  # Returns the value of attribute stdout_pipe.
-  #
   # pkg:gem/mixlib-shellout#lib/mixlib/shellout.rb:111
   def stdout_pipe; end
 
+  # The maximum time this command is allowed to run. Usually set via options
+  # to new
+  #
   # pkg:gem/mixlib-shellout#lib/mixlib/shellout.rb:233
   def timeout; end
 
@@ -511,8 +482,6 @@ module Mixlib::ShellOut::Unix
 
   # Whether we're simulating a login shell
   #
-  # @return [Boolean]
-  #
   # pkg:gem/mixlib-shellout#lib/mixlib/shellout/unix.rb:34
   def using_login?; end
 
@@ -531,8 +500,6 @@ module Mixlib::ShellOut::Unix
   # pkg:gem/mixlib-shellout#lib/mixlib/shellout/unix.rb:418
   def attempt_reap; end
 
-  # @return [Boolean]
-  #
   # pkg:gem/mixlib-shellout#lib/mixlib/shellout/unix.rb:320
   def cgroupv2_available?; end
 
@@ -628,8 +595,6 @@ module Mixlib::ShellOut::Unix
   # pkg:gem/mixlib-shellout#lib/mixlib/shellout/unix.rb:147
   def set_user; end
 
-  # @return [Boolean]
-  #
   # pkg:gem/mixlib-shellout#lib/mixlib/shellout/unix.rb:397
   def should_reap?; end
 

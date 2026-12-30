@@ -116,8 +116,6 @@ class WEBrick::BasicLog
   #
   # If no level is given INFO is chosen by default
   #
-  # @return [BasicLog] a new instance of BasicLog
-  #
   # pkg:gem/webrick#lib/webrick/log.rb:50
   def initialize(log_file = T.unsafe(nil), level = T.unsafe(nil)); end
 
@@ -138,8 +136,6 @@ class WEBrick::BasicLog
 
   # Will the logger output DEBUG messages?
   #
-  # @return [Boolean]
-  #
   # pkg:gem/webrick#lib/webrick/log.rb:108
   def debug?; end
 
@@ -149,8 +145,6 @@ class WEBrick::BasicLog
   def error(msg); end
 
   # Will the logger output ERROR messages?
-  #
-  # @return [Boolean]
   #
   # pkg:gem/webrick#lib/webrick/log.rb:102
   def error?; end
@@ -162,8 +156,6 @@ class WEBrick::BasicLog
 
   # Will the logger output FATAL messages?
   #
-  # @return [Boolean]
-  #
   # pkg:gem/webrick#lib/webrick/log.rb:100
   def fatal?; end
 
@@ -173,8 +165,6 @@ class WEBrick::BasicLog
   def info(msg); end
 
   # Will the logger output INFO messages?
-  #
-  # @return [Boolean]
   #
   # pkg:gem/webrick#lib/webrick/log.rb:106
   def info?; end
@@ -202,8 +192,6 @@ class WEBrick::BasicLog
 
   # Will the logger output WARN messages?
   #
-  # @return [Boolean]
-  #
   # pkg:gem/webrick#lib/webrick/log.rb:104
   def warn?; end
 
@@ -225,8 +213,6 @@ end
 # pkg:gem/webrick#lib/webrick/cookie.rb:20
 class WEBrick::Cookie
   # Creates a new cookie with the given +name+ and +value+
-  #
-  # @return [Cookie] a new instance of Cookie
   #
   # pkg:gem/webrick#lib/webrick/cookie.rb:66
   def initialize(name, value); end
@@ -355,9 +341,9 @@ class WEBrick::Daemon
   end
 end
 
-# pkg:gem/webrick#lib/webrick/httpproxy.rb:26
-WEBrick::FakeProxyURI = T.let(T.unsafe(nil), Object)
-
+# Base TCP server class.  You must subclass GenericServer and provide a #run
+# method.
+#
 # --
 # Updates WEBrick::GenericServer with SSL functionality
 #
@@ -365,8 +351,6 @@ WEBrick::FakeProxyURI = T.let(T.unsafe(nil), Object)
 class WEBrick::GenericServer
   # Creates a new generic server from +config+.  The default configuration
   # comes from +default+.
-  #
-  # @return [GenericServer] a new instance of GenericServer
   #
   # pkg:gem/webrick#lib/webrick/server.rb:88
   def initialize(config = T.unsafe(nil), default = T.unsafe(nil)); end
@@ -382,6 +366,9 @@ class WEBrick::GenericServer
   def config; end
 
   # Updates +listen+ to enable SSL when the SSL configuration is active.
+  #
+  # Adds listeners from +address+ and +port+ to the server.  See
+  # WEBrick::Utils::create_listeners for details.
   #
   # pkg:gem/webrick#lib/webrick/server.rb:129
   def listen(address, port); end
@@ -427,8 +414,6 @@ class WEBrick::GenericServer
   #   ensure
   #     server.shutdown
   #   end
-  #
-  # @raise [ServerError]
   #
   # pkg:gem/webrick#lib/webrick/server.rb:154
   def start(&block); end
@@ -496,8 +481,6 @@ module WEBrick::HTMLUtils
   def escape(string); end
 
   class << self
-    # Escapes &, ", > and < in +string+
-    #
     # pkg:gem/webrick#lib/webrick/htmlutils.rb:27
     def escape(string); end
   end
@@ -660,8 +643,6 @@ class WEBrick::HTTPAuth::BasicAuth
   # :UserDB:: A database of usernames and passwords.
   #           A WEBrick::HTTPAuth::Htpasswd instance should be used.
   #
-  # @return [BasicAuth] a new instance of BasicAuth
-  #
   # pkg:gem/webrick#lib/webrick/httpauth/basicauth.rb:61
   def initialize(config, default = T.unsafe(nil)); end
 
@@ -673,23 +654,15 @@ class WEBrick::HTTPAuth::BasicAuth
 
   # Returns a challenge response which asks for authentication information
   #
-  # @raise [@auth_exception]
-  #
   # pkg:gem/webrick#lib/webrick/httpauth/basicauth.rb:103
   def challenge(req, res); end
 
-  # Returns the value of attribute logger.
-  #
   # pkg:gem/webrick#lib/webrick/httpauth/basicauth.rb:48
   def logger; end
 
-  # Returns the value of attribute realm.
-  #
   # pkg:gem/webrick#lib/webrick/httpauth/basicauth.rb:48
   def realm; end
 
-  # Returns the value of attribute userdb.
-  #
   # pkg:gem/webrick#lib/webrick/httpauth/basicauth.rb:48
   def userdb; end
 
@@ -738,8 +711,6 @@ class WEBrick::HTTPAuth::DigestAuth
   # :UserDB:: A database of usernames and passwords.
   #           A WEBrick::HTTPAuth::Htdigest instance should be used.
   #
-  # @return [DigestAuth] a new instance of DigestAuth
-  #
   # pkg:gem/webrick#lib/webrick/httpauth/digestauth.rb:87
   def initialize(config, default = T.unsafe(nil)); end
 
@@ -755,8 +726,6 @@ class WEBrick::HTTPAuth::DigestAuth
   def authenticate(req, res); end
 
   # Returns a challenge response which asks for authentication information
-  #
-  # @raise [@auth_exception]
   #
   # pkg:gem/webrick#lib/webrick/httpauth/digestauth.rb:134
   def challenge(req, res, stale = T.unsafe(nil)); end
@@ -804,48 +773,21 @@ end
 #
 # pkg:gem/webrick#lib/webrick/httpauth/digestauth.rb:54
 class WEBrick::HTTPAuth::DigestAuth::OpaqueInfo < ::Struct
-  # Returns the value of attribute nc
-  #
-  # @return [Object] the current value of nc
-  #
   # pkg:gem/webrick#lib/webrick/httpauth/digestauth.rb:54
   def nc; end
 
-  # Sets the attribute nc
-  #
-  # @param value [Object] the value to set the attribute nc to.
-  # @return [Object] the newly set value
-  #
   # pkg:gem/webrick#lib/webrick/httpauth/digestauth.rb:54
   def nc=(_); end
 
-  # Returns the value of attribute nonce
-  #
-  # @return [Object] the current value of nonce
-  #
   # pkg:gem/webrick#lib/webrick/httpauth/digestauth.rb:54
   def nonce; end
 
-  # Sets the attribute nonce
-  #
-  # @param value [Object] the value to set the attribute nonce to.
-  # @return [Object] the newly set value
-  #
   # pkg:gem/webrick#lib/webrick/httpauth/digestauth.rb:54
   def nonce=(_); end
 
-  # Returns the value of attribute time
-  #
-  # @return [Object] the current value of time
-  #
   # pkg:gem/webrick#lib/webrick/httpauth/digestauth.rb:54
   def time; end
 
-  # Sets the attribute time
-  #
-  # @param value [Object] the value to set the attribute time to.
-  # @return [Object] the newly set value
-  #
   # pkg:gem/webrick#lib/webrick/httpauth/digestauth.rb:54
   def time=(_); end
 
@@ -884,8 +826,6 @@ class WEBrick::HTTPAuth::Htdigest
   include ::WEBrick::HTTPAuth::UserDB
 
   # Open a digest password database at +path+
-  #
-  # @return [Htdigest] a new instance of Htdigest
   #
   # pkg:gem/webrick#lib/webrick/httpauth/htdigest.rb:37
   def initialize(path); end
@@ -940,8 +880,6 @@ end
 class WEBrick::HTTPAuth::Htgroup
   # Open a group database at +path+
   #
-  # @return [Htgroup] a new instance of Htgroup
-  #
   # pkg:gem/webrick#lib/webrick/httpauth/htgroup.rb:35
   def initialize(path); end
 
@@ -985,8 +923,6 @@ class WEBrick::HTTPAuth::Htpasswd
   include ::WEBrick::HTTPAuth::UserDB
 
   # Open a password database at +path+
-  #
-  # @return [Htpasswd] a new instance of Htpasswd
   #
   # pkg:gem/webrick#lib/webrick/httpauth/htpasswd.rb:38
   def initialize(path, password_hash: T.unsafe(nil)); end
@@ -1089,124 +1025,9 @@ module WEBrick::HTTPAuth::UserDB
   def set_passwd(realm, user, pass); end
 end
 
-# An HTTP Proxy server which proxies GET, HEAD and POST requests.
+# An HTTP request.  This is consumed by service and do_* methods in
+# WEBrick servlets
 #
-# To create a simple proxy server:
-#
-#   require 'webrick'
-#   require 'webrick/httpproxy'
-#
-#   proxy = WEBrick::HTTPProxyServer.new Port: 8000
-#
-#   trap 'INT'  do proxy.shutdown end
-#   trap 'TERM' do proxy.shutdown end
-#
-#   proxy.start
-#
-# See ::new for proxy-specific configuration items.
-#
-# == Modifying proxied responses
-#
-# To modify content the proxy server returns use the +:ProxyContentHandler+
-# option:
-#
-#   handler = proc do |req, res|
-#     if res['content-type'] == 'text/plain' then
-#       res.body << "\nThis content was proxied!\n"
-#     end
-#   end
-#
-#   proxy =
-#     WEBrick::HTTPProxyServer.new Port: 8000, ProxyContentHandler: handler
-#
-# pkg:gem/webrick#lib/webrick/httpproxy.rb:69
-class WEBrick::HTTPProxyServer < ::WEBrick::HTTPServer
-  # Proxy server configurations.  The proxy server handles the following
-  # configuration items in addition to those supported by HTTPServer:
-  #
-  # :ProxyAuthProc:: Called with a request and response to authorize a
-  #                  request
-  # :ProxyVia:: Appended to the via header
-  # :ProxyURI:: The proxy server's URI
-  # :ProxyContentHandler:: Called with a request and response and allows
-  #                        modification of the response
-  # :ProxyTimeout:: Sets the proxy timeouts to 30 seconds for open and 60
-  #                 seconds for read operations
-  #
-  # @return [HTTPProxyServer] a new instance of HTTPProxyServer
-  #
-  # pkg:gem/webrick#lib/webrick/httpproxy.rb:84
-  def initialize(config = T.unsafe(nil), default = T.unsafe(nil)); end
-
-  # @raise [HTTPStatus::InternalServerError]
-  #
-  # pkg:gem/webrick#lib/webrick/httpproxy.rb:133
-  def do_CONNECT(req, res); end
-
-  # pkg:gem/webrick#lib/webrick/httpproxy.rb:213
-  def do_GET(req, res); end
-
-  # pkg:gem/webrick#lib/webrick/httpproxy.rb:217
-  def do_HEAD(req, res); end
-
-  # pkg:gem/webrick#lib/webrick/httpproxy.rb:225
-  def do_OPTIONS(req, res); end
-
-  # pkg:gem/webrick#lib/webrick/httpproxy.rb:221
-  def do_POST(req, res); end
-
-  # pkg:gem/webrick#lib/webrick/httpproxy.rb:101
-  def proxy_auth(req, res); end
-
-  # pkg:gem/webrick#lib/webrick/httpproxy.rb:113
-  def proxy_service(req, res); end
-
-  # pkg:gem/webrick#lib/webrick/httpproxy.rb:108
-  def proxy_uri(req, res); end
-
-  # :stopdoc:
-  #
-  # pkg:gem/webrick#lib/webrick/httpproxy.rb:91
-  def service(req, res); end
-
-  private
-
-  # pkg:gem/webrick#lib/webrick/httpproxy.rb:237
-  def choose_header(src, dst); end
-
-  # pkg:gem/webrick#lib/webrick/httpproxy.rb:298
-  def create_net_http(uri, upstream); end
-
-  # pkg:gem/webrick#lib/webrick/httpproxy.rb:302
-  def perform_proxy_request(req, res, req_class, body_stream = T.unsafe(nil)); end
-
-  # Net::HTTP is stupid about the multiple header fields.
-  # Here is workaround:
-  #
-  # pkg:gem/webrick#lib/webrick/httpproxy.rb:253
-  def set_cookie(src, dst); end
-
-  # pkg:gem/webrick#lib/webrick/httpproxy.rb:269
-  def set_via(h); end
-
-  # pkg:gem/webrick#lib/webrick/httpproxy.rb:279
-  def setup_proxy_header(req, res); end
-
-  # pkg:gem/webrick#lib/webrick/httpproxy.rb:287
-  def setup_upstream_proxy_authentication(req, res, header); end
-
-  # pkg:gem/webrick#lib/webrick/httpproxy.rb:235
-  def split_field(f); end
-end
-
-# Some header fields should not be transferred.
-#
-# pkg:gem/webrick#lib/webrick/httpproxy.rb:232
-WEBrick::HTTPProxyServer::HopByHop = T.let(T.unsafe(nil), Array)
-
-# pkg:gem/webrick#lib/webrick/httpproxy.rb:234
-WEBrick::HTTPProxyServer::ShouldNotTransfer = T.let(T.unsafe(nil), Array)
-
 # --
 # Adds SSL functionality to WEBrick::HTTPRequest
 #
@@ -1214,8 +1035,6 @@ WEBrick::HTTPProxyServer::ShouldNotTransfer = T.let(T.unsafe(nil), Array)
 class WEBrick::HTTPRequest
   # Creates a new HTTP request.  WEBrick::Config::HTTP is the default
   # configuration.
-  #
-  # @return [HTTPRequest] a new instance of HTTPRequest
   #
   # pkg:gem/webrick#lib/webrick/httprequest.rb:153
   def initialize(config); end
@@ -1318,8 +1137,6 @@ class WEBrick::HTTPRequest
   def keep_alive; end
 
   # Should the connection this request was made on be kept alive?
-  #
-  # @return [Boolean]
   #
   # pkg:gem/webrick#lib/webrick/httprequest.rb:375
   def keep_alive?; end
@@ -1432,8 +1249,6 @@ class WEBrick::HTTPRequest
 
   # Is this an SSL request?
   #
-  # @return [Boolean]
-  #
   # pkg:gem/webrick#lib/webrick/httprequest.rb:368
   def ssl?; end
 
@@ -1487,8 +1302,6 @@ class WEBrick::HTTPRequest
   # pkg:gem/webrick#lib/webrick/httprequest.rb:606
   def read_line(io, size = T.unsafe(nil)); end
 
-  # @raise [HTTPStatus::EOFError]
-  #
   # pkg:gem/webrick#lib/webrick/httprequest.rb:451
   def read_request_line(socket); end
 
@@ -1517,8 +1330,6 @@ WEBrick::HTTPRequest::MAX_HEADER_LENGTH = T.let(T.unsafe(nil), Integer)
 class WEBrick::HTTPResponse
   # Creates a new HTTP response object.  WEBrick::Config::HTTP is the
   # default configuration.
-  #
-  # @return [HTTPResponse] a new instance of HTTPResponse
   #
   # pkg:gem/webrick#lib/webrick/httpresponse.rb:117
   def initialize(config); end
@@ -1577,8 +1388,6 @@ class WEBrick::HTTPResponse
   def chunked=(val); end
 
   # Will this response body be returned using chunked transfer-encoding?
-  #
-  # @return [Boolean]
   #
   # pkg:gem/webrick#lib/webrick/httpresponse.rb:207
   def chunked?; end
@@ -1651,8 +1460,6 @@ class WEBrick::HTTPResponse
   def keep_alive=(_arg0); end
 
   # Will this response's connection be kept alive?
-  #
-  # @return [Boolean]
   #
   # pkg:gem/webrick#lib/webrick/httpresponse.rb:221
   def keep_alive?; end
@@ -1800,8 +1607,6 @@ end
 
 # pkg:gem/webrick#lib/webrick/httpresponse.rb:555
 class WEBrick::HTTPResponse::ChunkedWrapper
-  # @return [ChunkedWrapper] a new instance of ChunkedWrapper
-  #
   # pkg:gem/webrick#lib/webrick/httpresponse.rb:556
   def initialize(socket, resp); end
 
@@ -1812,6 +1617,9 @@ class WEBrick::HTTPResponse::ChunkedWrapper
   def write(buf); end
 end
 
+# --
+# Adds SSL functionality to WEBrick::HTTPServer
+#
 # An HTTP Server
 #
 # pkg:gem/webrick#lib/webrick/httpserver.rb:27
@@ -1832,8 +1640,6 @@ class WEBrick::HTTPServer < ::WEBrick::GenericServer
   # :ServerAlias:: Array of alternate names for this server for virtual
   #                hosting
   # :ServerName:: Name for this server for virtual hosting
-  #
-  # @return [HTTPServer] a new instance of HTTPServer
   #
   # pkg:gem/webrick#lib/webrick/httpserver.rb:46
   def initialize(config = T.unsafe(nil), default = T.unsafe(nil)); end
@@ -1876,8 +1682,6 @@ class WEBrick::HTTPServer < ::WEBrick::GenericServer
   # Mounts +proc+ or +block+ on +dir+ and calls it with a
   # WEBrick::HTTPRequest and WEBrick::HTTPResponse
   #
-  # @raise [HTTPServerError]
-  #
   # pkg:gem/webrick#lib/webrick/httpserver.rb:164
   def mount_proc(dir, proc = T.unsafe(nil), &block); end
 
@@ -1893,13 +1697,9 @@ class WEBrick::HTTPServer < ::WEBrick::GenericServer
 
   # Services +req+ and fills in +res+
   #
-  # @raise [HTTPStatus::NotFound]
-  #
   # pkg:gem/webrick#lib/webrick/httpserver.rb:125
   def service(req, res); end
 
-  # Unmounts +dir+
-  #
   # pkg:gem/webrick#lib/webrick/httpserver.rb:177
   def umount(dir); end
 
@@ -1921,8 +1721,6 @@ end
 #
 # pkg:gem/webrick#lib/webrick/httpserver.rb:247
 class WEBrick::HTTPServer::MountTable
-  # @return [MountTable] a new instance of MountTable
-  #
   # pkg:gem/webrick#lib/webrick/httpserver.rb:248
   def initialize; end
 
@@ -2007,14 +1805,10 @@ class WEBrick::HTTPServlet::AbstractServlet
   # Initializes a new servlet for +server+ using +options+ which are
   # stored as-is in +@options+.  +@logger+ is also provided.
   #
-  # @return [AbstractServlet] a new instance of AbstractServlet
-  #
   # pkg:gem/webrick#lib/webrick/httpservlet/abstract.rb:91
   def initialize(server, *options); end
 
   # Raises a NotFound exception
-  #
-  # @raise [HTTPStatus::NotFound]
   #
   # pkg:gem/webrick#lib/webrick/httpservlet/abstract.rb:115
   def do_GET(req, res); end
@@ -2064,22 +1858,14 @@ end
 class WEBrick::HTTPServlet::CGIHandler < ::WEBrick::HTTPServlet::AbstractServlet
   # Creates a new CGI script servlet for the script at +name+
   #
-  # @return [CGIHandler] a new instance of CGIHandler
-  #
   # pkg:gem/webrick#lib/webrick/httpservlet/cgihandler.rb:36
   def initialize(server, name); end
 
   # :stopdoc:
   #
-  # @raise [HTTPStatus::InternalServerError]
-  #
   # pkg:gem/webrick#lib/webrick/httpservlet/cgihandler.rb:50
   def do_GET(req, res); end
 
-  # :stopdoc:
-  #
-  # @raise [HTTPStatus::InternalServerError]
-  #
   # pkg:gem/webrick#lib/webrick/httpservlet/cgihandler.rb:120
   def do_POST(req, res); end
 end
@@ -2101,8 +1887,6 @@ WEBrick::HTTPServlet::CGIHandler::CGIRunnerArray = T.let(T.unsafe(nil), Array)
 class WEBrick::HTTPServlet::DefaultFileHandler < ::WEBrick::HTTPServlet::AbstractServlet
   # Creates a DefaultFileHandler instance for the file at +local_path+.
   #
-  # @return [DefaultFileHandler] a new instance of DefaultFileHandler
-  #
   # pkg:gem/webrick#lib/webrick/httpservlet/filehandler.rb:37
   def initialize(server, local_path); end
 
@@ -2119,8 +1903,6 @@ class WEBrick::HTTPServlet::DefaultFileHandler < ::WEBrick::HTTPServlet::Abstrac
   # pkg:gem/webrick#lib/webrick/httpservlet/filehandler.rb:90
   def multipart_body(body, parts, boundary, mtype, filesize); end
 
-  # @return [Boolean]
-  #
   # pkg:gem/webrick#lib/webrick/httpservlet/filehandler.rb:64
   def not_modified?(req, res, mtime, etag); end
 
@@ -2149,8 +1931,6 @@ class WEBrick::HTTPServlet::ERBHandler < ::WEBrick::HTTPServlet::AbstractServlet
   # Creates a new ERBHandler on +server+ that will evaluate and serve the
   # ERB file +name+
   #
-  # @return [ERBHandler] a new instance of ERBHandler
-  #
   # pkg:gem/webrick#lib/webrick/httpservlet/erbhandler.rb:42
   def initialize(server, name); end
 
@@ -2159,8 +1939,6 @@ class WEBrick::HTTPServlet::ERBHandler < ::WEBrick::HTTPServlet::AbstractServlet
   # pkg:gem/webrick#lib/webrick/httpservlet/erbhandler.rb:50
   def do_GET(req, res); end
 
-  # Handles GET requests
-  #
   # Handles POST requests
   #
   # pkg:gem/webrick#lib/webrick/httpservlet/erbhandler.rb:71
@@ -2194,8 +1972,6 @@ class WEBrick::HTTPServlet::FileHandler < ::WEBrick::HTTPServlet::AbstractServle
   # If +options+ is true or false then +:FancyIndexing+ is enabled or
   # disabled respectively.
   #
-  # @return [FileHandler] a new instance of FileHandler
-  #
   # pkg:gem/webrick#lib/webrick/httpservlet/filehandler.rb:203
   def initialize(server, root, options = T.unsafe(nil), default = T.unsafe(nil)); end
 
@@ -2224,16 +2000,12 @@ class WEBrick::HTTPServlet::FileHandler < ::WEBrick::HTTPServlet::AbstractServle
   # pkg:gem/webrick#lib/webrick/httpservlet/filehandler.rb:369
   def check_filename(req, res, name); end
 
-  # @raise [HTTPStatus::NotFound]
-  #
   # pkg:gem/webrick#lib/webrick/httpservlet/filehandler.rb:309
   def exec_handler(req, res); end
 
   # pkg:gem/webrick#lib/webrick/httpservlet/filehandler.rb:322
   def get_handler(req, res); end
 
-  # @return [Boolean]
-  #
   # pkg:gem/webrick#lib/webrick/httpservlet/filehandler.rb:428
   def nondisclosure_name?(name); end
 
@@ -2255,13 +2027,9 @@ class WEBrick::HTTPServlet::FileHandler < ::WEBrick::HTTPServlet::AbstractServle
   # pkg:gem/webrick#lib/webrick/httpservlet/filehandler.rb:376
   def shift_path_info(req, res, path_info, base = T.unsafe(nil)); end
 
-  # @return [Boolean]
-  #
   # pkg:gem/webrick#lib/webrick/httpservlet/filehandler.rb:277
   def trailing_pathsep?(path); end
 
-  # @return [Boolean]
-  #
   # pkg:gem/webrick#lib/webrick/httpservlet/filehandler.rb:422
   def windows_ambiguous_name?(name); end
 
@@ -2291,8 +2059,6 @@ end
 #
 # pkg:gem/webrick#lib/webrick/httpservlet/prochandler.rb:28
 class WEBrick::HTTPServlet::ProcHandler < ::WEBrick::HTTPServlet::AbstractServlet
-  # @return [ProcHandler] a new instance of ProcHandler
-  #
   # pkg:gem/webrick#lib/webrick/httpservlet/prochandler.rb:34
   def initialize(proc); end
 
@@ -2322,21 +2088,15 @@ module WEBrick::HTTPStatus
 
   # Is +code+ a client error status?
   #
-  # @return [Boolean]
-  #
   # pkg:gem/webrick#lib/webrick/httpstatus.rb:170
   def client_error?(code); end
 
   # Is +code+ an error status?
   #
-  # @return [Boolean]
-  #
   # pkg:gem/webrick#lib/webrick/httpstatus.rb:164
   def error?(code); end
 
   # Is +code+ an informational status?
-  #
-  # @return [Boolean]
   #
   # pkg:gem/webrick#lib/webrick/httpstatus.rb:146
   def info?(code); end
@@ -2351,21 +2111,15 @@ module WEBrick::HTTPStatus
 
   # Is +code+ a redirection status?
   #
-  # @return [Boolean]
-  #
   # pkg:gem/webrick#lib/webrick/httpstatus.rb:158
   def redirect?(code); end
 
   # Is +code+ a server error status?
   #
-  # @return [Boolean]
-  #
   # pkg:gem/webrick#lib/webrick/httpstatus.rb:176
   def server_error?(code); end
 
   # Is +code+ a successful status?
-  #
-  # @return [Boolean]
   #
   # pkg:gem/webrick#lib/webrick/httpstatus.rb:152
   def success?(code); end
@@ -2379,53 +2133,24 @@ module WEBrick::HTTPStatus
     # pkg:gem/webrick#lib/webrick/httpstatus.rb:186
     def [](code); end
 
-    # Is +code+ a client error status?
-    #
-    # @return [Boolean]
-    #
     # pkg:gem/webrick#lib/webrick/httpstatus.rb:192
     def client_error?(code); end
 
-    # Is +code+ an error status?
-    #
-    # @return [Boolean]
-    #
     # pkg:gem/webrick#lib/webrick/httpstatus.rb:191
     def error?(code); end
 
-    # Is +code+ an informational status?
-    #
-    # @return [Boolean]
-    #
     # pkg:gem/webrick#lib/webrick/httpstatus.rb:191
     def info?(code); end
 
-    # Returns the description corresponding to the HTTP status +code+
-    #
-    #   WEBrick::HTTPStatus.reason_phrase 404
-    #   => "Not Found"
-    #
     # pkg:gem/webrick#lib/webrick/httpstatus.rb:190
     def reason_phrase(code); end
 
-    # Is +code+ a redirection status?
-    #
-    # @return [Boolean]
-    #
     # pkg:gem/webrick#lib/webrick/httpstatus.rb:191
     def redirect?(code); end
 
-    # Is +code+ a server error status?
-    #
-    # @return [Boolean]
-    #
     # pkg:gem/webrick#lib/webrick/httpstatus.rb:192
     def server_error?(code); end
 
-    # Is +code+ a successful status?
-    #
-    # @return [Boolean]
-    #
     # pkg:gem/webrick#lib/webrick/httpstatus.rb:191
     def success?(code); end
   end
@@ -2445,8 +2170,6 @@ class WEBrick::HTTPStatus::Status < ::StandardError
   # pkg:gem/webrick#lib/webrick/httpstatus.rb:34
   def reason_phrase; end
 
-  # Returns the HTTP status code
-  #
   # pkg:gem/webrick#lib/webrick/httpstatus.rb:36
   def to_i; end
 
@@ -2581,8 +2304,6 @@ module WEBrick::HTTPUtils
     # pkg:gem/webrick#lib/webrick/httputils.rb:480
     def _unescape(str, regex); end
 
-    # Removes quotes and escapes from +str+
-    #
     # pkg:gem/webrick#lib/webrick/httputils.rb:259
     def dequote(str); end
 
@@ -2606,53 +2327,33 @@ module WEBrick::HTTPUtils
     # pkg:gem/webrick#lib/webrick/httputils.rb:528
     def escape_path(str); end
 
-    # Loads Apache-compatible mime.types in +file+.
-    #
     # pkg:gem/webrick#lib/webrick/httputils.rb:138
     def load_mime_types(file); end
 
-    # Returns the mime type of +filename+ from the list in +mime_tab+.  If no
-    # mime type was found application/octet-stream is returned.
-    #
     # pkg:gem/webrick#lib/webrick/httputils.rb:149
     def mime_type(filename, mime_tab); end
 
-    # Normalizes a request path.  Raises an exception if the path cannot be
-    # normalized.
-    #
     # pkg:gem/webrick#lib/webrick/httputils.rb:42
     def normalize_path(path); end
 
-    # Parses form data in +io+ with the given +boundary+
-    #
     # pkg:gem/webrick#lib/webrick/httputils.rb:452
     def parse_form_data(io, boundary); end
 
     # pkg:gem/webrick#lib/webrick/httputils.rb:201
     def parse_header(raw); end
 
-    # Parses the query component of a URI in +str+
-    #
     # pkg:gem/webrick#lib/webrick/httputils.rb:421
     def parse_query(str); end
 
-    # Parses q values in +value+ as used in Accept headers.
-    #
     # pkg:gem/webrick#lib/webrick/httputils.rb:249
     def parse_qvalues(value); end
 
-    # Parses a Range header value +ranges_specifier+
-    #
     # pkg:gem/webrick#lib/webrick/httputils.rb:228
     def parse_range_header(ranges_specifier); end
 
-    # Quotes and escapes quotes in +str+
-    #
     # pkg:gem/webrick#lib/webrick/httputils.rb:267
     def quote(str); end
 
-    # Splits a header value +str+ according to HTTP specification.
-    #
     # pkg:gem/webrick#lib/webrick/httputils.rb:210
     def split_header_value(str); end
 
@@ -2685,8 +2386,6 @@ class WEBrick::HTTPUtils::FormData < ::String
   # for each entry.
   #
   # This is called by WEBrick::HTTPUtils.parse_form_data for you
-  #
-  # @return [FormData] a new instance of FormData
   #
   # pkg:gem/webrick#lib/webrick/httputils.rb:298
   def initialize(*args); end
@@ -2744,8 +2443,6 @@ class WEBrick::HTTPUtils::FormData < ::String
   # pkg:gem/webrick#lib/webrick/httputils.rb:287
   def next_data=(_arg0); end
 
-  # Returns all the FormData as an Array
-  #
   # A FormData will behave like an Array
   #
   # pkg:gem/webrick#lib/webrick/httputils.rb:389
@@ -2781,8 +2478,6 @@ class WEBrick::HTTPVersion
   include ::Comparable
 
   # Creates a new HTTPVersion from +version+.
-  #
-  # @return [HTTPVersion] a new instance of HTTPVersion
   #
   # pkg:gem/webrick#lib/webrick/httpversion.rb:39
   def initialize(version); end
@@ -2835,8 +2530,6 @@ class WEBrick::Log < ::WEBrick::BasicLog
   #
   # You can set the timestamp format through #time_format
   #
-  # @return [Log] a new instance of Log
-  #
   # pkg:gem/webrick#lib/webrick/log.rb:143
   def initialize(log_file = T.unsafe(nil), level = T.unsafe(nil)); end
 
@@ -2857,9 +2550,6 @@ class WEBrick::Log < ::WEBrick::BasicLog
   # pkg:gem/webrick#lib/webrick/log.rb:137
   def time_format=(_arg0); end
 end
-
-# pkg:gem/webrick#lib/webrick/httpproxy.rb:18
-WEBrick::NullReader = T.let(T.unsafe(nil), Object)
 
 # Base server class
 #
@@ -2918,43 +2608,24 @@ module WEBrick::Utils
   def timeout(seconds, exception = T.unsafe(nil)); end
 
   class << self
-    # Creates TCP server sockets bound to +address+:+port+ and returns them.
-    #
-    # It will create IPV4 and IPV6 sockets on all interfaces.
-    #
     # pkg:gem/webrick#lib/webrick/utils.rb:69
     def create_listeners(address, port); end
 
-    # The server hostname
-    #
     # pkg:gem/webrick#lib/webrick/utils.rb:50
     def getservername; end
 
-    # Generates a random string of length +len+
-    #
     # pkg:gem/webrick#lib/webrick/utils.rb:85
     def random_string(len); end
 
-    # Sets the close on exec flag for +io+
-    #
     # pkg:gem/webrick#lib/webrick/utils.rb:30
     def set_close_on_exec(io); end
 
-    # Sets IO operations on +io+ to be non-blocking
-    #
     # pkg:gem/webrick#lib/webrick/utils.rb:23
     def set_non_blocking(io); end
 
-    # Changes the process's uid and gid to the ones of +user+
-    #
     # pkg:gem/webrick#lib/webrick/utils.rb:43
     def su(user); end
 
-    # Executes the passed block and raises +exception+ if execution takes more
-    # than +seconds+.
-    #
-    # If +seconds+ is zero or nil, simply executes the block
-    #
     # pkg:gem/webrick#lib/webrick/utils.rb:263
     def timeout(seconds, exception = T.unsafe(nil)); end
   end
@@ -2993,8 +2664,6 @@ class WEBrick::Utils::TimeoutHandler
 
   # Creates a new TimeoutHandler.  You should use ::register and ::cancel
   # instead of creating the timeout handler directly.
-  #
-  # @return [TimeoutHandler] a new instance of TimeoutHandler
   #
   # pkg:gem/webrick#lib/webrick/utils.rb:148
   def initialize; end

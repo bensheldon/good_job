@@ -5,6 +5,12 @@
 # Please instead update this file by running `bin/tapioca gem kramdown-parser-gfm`.
 
 
+# --
+# Copyright (C) 2019 Thomas Leitner <t_leitner@gmx.at>
+#
+# This file is part of kramdown-parser-gfm which is licensed under the MIT.
+# ++
+#
 # pkg:gem/kramdown-parser-gfm#lib/kramdown/parser/gfm/options.rb:10
 module Kramdown; end
 
@@ -18,16 +24,12 @@ module Kramdown::Parser; end
 #
 # pkg:gem/kramdown-parser-gfm#lib/kramdown/parser/gfm.rb:19
 class Kramdown::Parser::GFM < ::Kramdown::Parser::Kramdown
-  # @return [GFM] a new instance of GFM
-  #
   # pkg:gem/kramdown-parser-gfm#lib/kramdown/parser/gfm.rb:25
   def initialize(source, options); end
 
   # pkg:gem/kramdown-parser-gfm#lib/kramdown/parser/gfm.rb:108
   def generate_gfm_header_id(text); end
 
-  # Returns the value of attribute paragraph_end.
-  #
   # pkg:gem/kramdown-parser-gfm#lib/kramdown/parser/gfm.rb:23
   def paragraph_end; end
 

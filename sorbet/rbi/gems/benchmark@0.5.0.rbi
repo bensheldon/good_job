@@ -258,147 +258,21 @@ module Benchmark
   def realtime; end
 
   class << self
-    # Invokes the block with a Benchmark::Report object, which
-    # may be used to collect and report on the results of individual
-    # benchmark tests. Reserves +label_width+ leading spaces for
-    # labels on each line. Prints +caption+ at the top of the
-    # report, and uses +format+ to format each line.
-    # (Note: +caption+ must contain a terminating newline character,
-    # see the default Benchmark::Tms::CAPTION for an example.)
-    #
-    # Returns an array of Benchmark::Tms objects.
-    #
-    # If the block returns an array of
-    # Benchmark::Tms objects, these will be used to format
-    # additional lines of output. If +labels+ parameter are
-    # given, these are used to label these extra lines.
-    #
-    # _Note_: Other methods provide a simpler interface to this one, and are
-    # suitable for nearly all benchmarking requirements.  See the examples in
-    # Benchmark, and the #bm and #bmbm methods.
-    #
-    # Example:
-    #
-    #     require 'benchmark'
-    #     include Benchmark          # we need the CAPTION and FORMAT constants
-    #
-    #     n = 5000000
-    #     Benchmark.benchmark(CAPTION, 7, FORMAT, ">total:", ">avg:") do |x|
-    #       tf = x.report("for:")   { for i in 1..n; a = "1"; end }
-    #       tt = x.report("times:") { n.times do   ; a = "1"; end }
-    #       tu = x.report("upto:")  { 1.upto(n) do ; a = "1"; end }
-    #       [tf+tt+tu, (tf+tt+tu)/3]
-    #     end
-    #
-    # Generates:
-    #
-    #                     user     system      total        real
-    #       for:      0.970000   0.000000   0.970000 (  0.970493)
-    #       times:    0.990000   0.000000   0.990000 (  0.989542)
-    #       upto:     0.970000   0.000000   0.970000 (  0.972854)
-    #       >total:   2.930000   0.000000   2.930000 (  2.932889)
-    #       >avg:     0.976667   0.000000   0.976667 (  0.977630)
-    #
     # pkg:gem/benchmark#lib/benchmark.rb:341
     def benchmark(caption = T.unsafe(nil), label_width = T.unsafe(nil), format = T.unsafe(nil), *labels); end
 
-    # A simple interface to the #benchmark method, #bm generates sequential
-    # reports with labels. +label_width+ and +labels+ parameters have the same
-    # meaning as for #benchmark.
-    #
-    #     require 'benchmark'
-    #
-    #     n = 5000000
-    #     Benchmark.bm(7) do |x|
-    #       x.report("for:")   { for i in 1..n; a = "1"; end }
-    #       x.report("times:") { n.times do   ; a = "1"; end }
-    #       x.report("upto:")  { 1.upto(n) do ; a = "1"; end }
-    #     end
-    #
-    # Generates:
-    #
-    #                     user     system      total        real
-    #       for:      0.960000   0.000000   0.960000 (  0.957966)
-    #       times:    0.960000   0.000000   0.960000 (  0.960423)
-    #       upto:     0.950000   0.000000   0.950000 (  0.954864)
-    #
     # pkg:gem/benchmark#lib/benchmark.rb:341
     def bm(label_width = T.unsafe(nil), *labels, &blk); end
 
-    # Sometimes benchmark results are skewed because code executed
-    # earlier encounters different garbage collection overheads than
-    # that run later. #bmbm attempts to minimize this effect by running
-    # the tests twice, the first time as a rehearsal in order to get the
-    # runtime environment stable, the second time for
-    # real. GC.start is executed before the start of each of
-    # the real timings; the cost of this is not included in the
-    # timings. In reality, though, there's only so much that #bmbm can
-    # do, and the results are not guaranteed to be isolated from garbage
-    # collection and other effects.
-    #
-    # Because #bmbm takes two passes through the tests, it can
-    # calculate the required label width.
-    #
-    #       require 'benchmark'
-    #
-    #       array = (1..1000000).map { rand }
-    #
-    #       Benchmark.bmbm do |x|
-    #         x.report("sort!") { array.dup.sort! }
-    #         x.report("sort")  { array.dup.sort  }
-    #       end
-    #
-    # Generates:
-    #
-    #        Rehearsal -----------------------------------------
-    #        sort!   1.440000   0.010000   1.450000 (  1.446833)
-    #        sort    1.440000   0.000000   1.440000 (  1.448257)
-    #        -------------------------------- total: 2.890000sec
-    #
-    #                    user     system      total        real
-    #        sort!   1.460000   0.000000   1.460000 (  1.458065)
-    #        sort    1.450000   0.000000   1.450000 (  1.455963)
-    #
-    # #bmbm yields a Benchmark::Job object and returns an array of
-    # Benchmark::Tms objects.
-    #
     # pkg:gem/benchmark#lib/benchmark.rb:341
     def bmbm(width = T.unsafe(nil)); end
 
-    # Returns the time used to execute the given block as a
-    # Benchmark::Tms object. Takes +label+ option.
-    #
-    #       require 'benchmark'
-    #
-    #       n = 1000000
-    #
-    #       time = Benchmark.measure do
-    #         n.times { a = "1" }
-    #       end
-    #       puts time
-    #
-    # Generates:
-    #
-    #        0.220000   0.000000   0.220000 (  0.227313)
-    #
     # pkg:gem/benchmark#lib/benchmark.rb:341
     def measure(label = T.unsafe(nil)); end
 
-    # Returns the elapsed real time used to execute the given block.
-    # The unit of time is milliseconds.
-    #
-    #       Benchmark.ms { "a" * 1_000_000_000 }
-    #       #=> 509.8029999935534
-    #
     # pkg:gem/benchmark#lib/benchmark.rb:341
     def ms; end
 
-    # Returns the elapsed real time used to execute the given block.
-    # The unit of time is seconds.
-    #
-    #       Benchmark.realtime { "a" * 1_000_000_000 }
-    #       #=> 0.5098029999935534
-    #
     # pkg:gem/benchmark#lib/benchmark.rb:341
     def realtime; end
   end
@@ -415,14 +289,10 @@ class Benchmark::Job
   # +width+ is a initial value for the label offset used in formatting;
   # the #bmbm method passes its +width+ argument to this constructor.
   #
-  # @return [Job] a new instance of Job
-  #
   # pkg:gem/benchmark#lib/benchmark.rb:355
   def initialize(width); end
 
   # Registers the given label and block pair in the job list.
-  #
-  # @raise [ArgumentError]
   #
   # pkg:gem/benchmark#lib/benchmark.rb:363
   def item(label = T.unsafe(nil), &blk); end
@@ -432,10 +302,6 @@ class Benchmark::Job
   # pkg:gem/benchmark#lib/benchmark.rb:375
   def list; end
 
-  # Registers the given label and block pair in the job list.
-  #
-  # @raise [ArgumentError]
-  #
   # pkg:gem/benchmark#lib/benchmark.rb:372
   def report(label = T.unsafe(nil), &blk); end
 
@@ -455,8 +321,6 @@ class Benchmark::Report
   # Report objects are created by the #benchmark and #bm methods.
   # +width+ and +format+ are the label offset and
   # format string used by Tms#format.
-  #
-  # @return [Report] a new instance of Report
   #
   # pkg:gem/benchmark#lib/benchmark.rb:393
   def initialize(width = T.unsafe(nil), format = T.unsafe(nil)); end
@@ -478,10 +342,6 @@ class Benchmark::Report
   # pkg:gem/benchmark#lib/benchmark.rb:412
   def list; end
 
-  # Prints the +label+ and measured time for the block,
-  # formatted by +format+. See Tms#format for the
-  # formatting rules.
-  #
   # pkg:gem/benchmark#lib/benchmark.rb:409
   def report(label = T.unsafe(nil), *format, &blk); end
 
@@ -500,8 +360,6 @@ class Benchmark::Tms
   # +utime+ as the user CPU time, +stime+ as the system CPU time,
   # +cutime+ as the children's user CPU time, +cstime+ as the children's
   # system CPU time, +real+ as the elapsed real time and +label+ as the label.
-  #
-  # @return [Tms] a new instance of Tms
   #
   # pkg:gem/benchmark#lib/benchmark.rb:456
   def initialize(utime = T.unsafe(nil), stime = T.unsafe(nil), cutime = T.unsafe(nil), cstime = T.unsafe(nil), real = T.unsafe(nil), label = T.unsafe(nil)); end
