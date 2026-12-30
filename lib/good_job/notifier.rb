@@ -96,7 +96,9 @@ module GoodJob # :nodoc:
     # Whether the notifier is running.
     #: -> bool
     def running?
-      @executor.running? && @running.true?
+      return false unless @executor.running?
+
+      @running.true?
     end
 
     # Tests whether the notifier is active and has acquired a dedicated database connection.

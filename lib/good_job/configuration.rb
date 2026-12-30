@@ -525,7 +525,7 @@ module GoodJob
           rails_config[:lock_strategy] ||
           env['GOOD_JOB_LOCK_STRATEGY'] ||
           :advisory
-      )&.to_sym
+      ).to_sym
     end
 
     # Whether running in a web server process.
