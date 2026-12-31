@@ -23,7 +23,6 @@ module GoodJob
       js: {
         bootstrap: asset_path("vendor", "bootstrap", "bootstrap.bundle.min.js"),
         chartjs: asset_path("vendor", "chartjs", "chart.min.js"),
-        turbo: asset_path("vendor", "turbo.js"),
       },
       svg: {
         icons: asset_path("icons.svg"),

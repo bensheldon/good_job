@@ -9,7 +9,7 @@ describe 'Cron Schedules' do
     ActiveJob::Base.queue_adapter = GoodJob::Adapter.new(execution_mode: :external)
   end
 
-  it 'can enqueue a cron_entry immediately' do
+  it 'can enqueue a cron_entry immediately', :js do
     visit '/good_job/cron_entries'
     expect(page).to have_text cron_entry.job_class
     expect(cron_entry.last_job_at).to be_nil
